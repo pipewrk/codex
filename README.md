@@ -79,3 +79,7 @@ You can also use Codex with an API key, but this requires [additional setup](htt
 - [**Open source fund**](./docs/open-source-fund.md)
 
 This repository is licensed under the [Apache-2.0 License](LICENSE).
+
+## Federated workers (fork development)
+
+See the [federated workers architecture and implementation plan](docs/federated-workers.md) for the current design, research, delivery sequence and production acceptance criteria. The native multi-account runtime is not yet implemented.
