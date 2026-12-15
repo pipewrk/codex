@@ -1592,6 +1592,45 @@ impl ThreadManager {
     pub async fn start_thread(&self, options: StartThreadOptions) -> CodexResult<NewThread> {
         Box::pin(self.start_thread_inner(
             options, /*forked_from_thread_id*/ None, /*startup*/ None,
+            /*root_auth_manager*/ None,
+        ))
+        .await
+    }
+
+    /// Starts a fresh root using an account context resolved by the trusted host.
+    ///
+    /// The caller owns account admission and must resolve configuration, requirements and
+    /// transport for this credential source before starting the thread. This does not change
+    /// the manager's default login, admit a different account, or authorize a resume or fork.
+    pub async fn start_thread_with_auth(
+        &self,
+        options: StartThreadOptions,
+        auth_manager: Arc<AuthManager>,
+    ) -> CodexResult<NewThread> {
+        let (session_source, _) = options.effective_sources(&self.state.session_source);
+        if options.internal_parent.is_some()
+            || !matches!(options.initial_history, InitialHistory::New)
+            || matches!(
+                session_source,
+                SessionSource::Internal(_) | SessionSource::SubAgent(_)
+            )
+        {
+            return Err(CodexErr::InvalidRequest(
+                "explicit root authentication requires a fresh root thread".to_owned(),
+            ));
+        }
+        // Do not pair credentials with a different account's managed policy controller.
+        if options.config.application_network_policy != auth_manager.application_network_policy() {
+            return Err(CodexErr::InvalidRequest(
+                "root configuration and authentication must share the account network policy"
+                    .to_owned(),
+            ));
+        }
+        Box::pin(self.start_thread_inner(
+            options,
+            /*forked_from_thread_id*/ None,
+            /*startup*/ None,
+            Some(auth_manager),
         ))
         .await
     }
@@ -1667,6 +1706,7 @@ impl ThreadManager {
         mut options: StartThreadOptions,
         forked_from_thread_id: Option<ThreadId>,
         startup: Option<Arc<crate::session::startup::SessionStartup>>,
+        root_auth_manager: Option<Arc<AuthManager>>,
     ) -> CodexResult<NewThread> {
         let (session_source, thread_source) = options.effective_sources(&self.state.session_source);
         options.session_source = Some(session_source);
@@ -1692,7 +1732,7 @@ impl ThreadManager {
             let agent_control = self.agent_control_for_config(&options.config);
             let mut request = ThreadSpawnRequest::new(
                 options,
-                Arc::clone(&self.state.auth_manager),
+                root_auth_manager.unwrap_or_else(|| Arc::clone(&self.state.auth_manager)),
                 agent_control,
             );
             request.forked_from_thread_id = forked_from_thread_id;
@@ -1738,8 +1778,13 @@ impl ThreadManager {
                 inherited_multi_agent_version,
             ),
         );
-        self.start_thread_inner(options, Some(forked_from_thread_id), /*startup*/ None)
-            .await
+        self.start_thread_inner(
+            options,
+            Some(forked_from_thread_id),
+            /*startup*/ None,
+            /*root_auth_manager*/ None,
+        )
+        .await
     }
 
     /// Resume a legacy thread by reading its full rollout history.
