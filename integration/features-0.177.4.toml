@@ -1,0 +1,18 @@
+# Proposed shared explicit overrides; leave enabled-by-default stable features alone.
+# Existing app compatibility flags retained until their native client tests pass.
+[features]
+multi_agent_v2 = true
+agent_message_board = true
+agent_message_board_mcp = true
+apps_early_resource_discovery = true
+catalog_apps_instructions = true
+codex_apps_mcp_2026_07_28 = true
+enable_mcp_apps = true
+mcp_2026_07_28 = true
+prevent_idle_sleep = true
+analytics_plan_history = true
+wake_on_agent_messages = true
+mcp_tool_list_changed = true
+runtime_metrics = true
+app_server_websocket_compression = true
+interrupt_on_cancel = true
