@@ -29,6 +29,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("profile", type=Path)
+    parser.add_argument("--reconcile", action="store_true", help="Report retired switches rather than blocking the release")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     profile = args.profile.read_text()
@@ -38,16 +39,24 @@ def main():
     with tempfile.TemporaryDirectory(prefix=".features.", dir=root) as tmp:
         home = Path(tmp)
         defaults = inventory(binary, home)
-        (home / "config.toml").write_text(profile)
+        if args.reconcile:
+            eligible = {k:v for k,v in requested.items() if k in defaults and defaults[k][0] not in ("removed","deprecated")}
+            (home / "config.toml").write_text("[features]\n"+"".join(f"{k} = {str(v).lower()}\n" for k,v in eligible.items()))
+        else:
+            (home / "config.toml").write_text(profile)
         effective = inventory(binary, home)
     print(subprocess.check_output([str(binary), "--version"], text=True).strip())
     failures = []
     for key, wanted in requested.items():
         if key not in defaults:
-            failures.append(f"UNKNOWN {key}")
+            if args.reconcile: print(f"RETIRED/UNKNOWN {key}: omit managed override; review release changes")
+            else: failures.append(f"UNKNOWN {key}")
             continue
         stage, default = defaults[key]
         actual = effective[key][1]
+        if args.reconcile and stage in ("removed","deprecated"):
+            print(f"RETIRED {key}: omit managed override ({stage})")
+            continue
         if stage in ("removed", "deprecated") or actual != wanted:
             failures.append(f"REVIEW {key}: {stage}, requested={wanted}, effective={actual}")
         print(f"{key:40} {stage:18} default={str(default):5} candidate={actual}")
@@ -57,7 +66,7 @@ def main():
             print(f"{key:40} {stage}")
     if failures:
         raise SystemExit("\n".join(failures))
-    print(f"\nVerified {len(requested)} explicit overrides; no removed or deprecated switches.")
+    print("\nVerified all applicable explicit overrides; review retired/new flags above.")
 
 if __name__ == "__main__":
     main()
