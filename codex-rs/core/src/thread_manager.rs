@@ -3556,6 +3556,7 @@ impl ThreadManagerState {
                         _ => None,
                     })
             && meta.account_scoped
+            && (meta.creator_user_id.is_some() || meta.creator_account_id.is_some())
         {
             let auth = auth_manager
                 .auth_cached()

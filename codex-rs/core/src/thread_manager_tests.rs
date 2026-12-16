@@ -334,7 +334,7 @@ async fn guardian_publication_is_account_bound() -> anyhow::Result<()> {
     let history = InitialHistory::Resumed(ResumedHistory {
         history_revision: None,
         conversation_id: scoped_id,
-        history: Arc::new(vec![RolloutItem::SessionMeta(SessionMetaLine {
+        history: Arc::new(vec![RolloutItem::SessionMeta(Box::new(SessionMetaLine {
             meta: SessionMeta {
                 id: scoped_id,
                 session_id: scoped_id.into(),
@@ -344,7 +344,7 @@ async fn guardian_publication_is_account_bound() -> anyhow::Result<()> {
                 ..Default::default()
             },
             git: None,
-        })]),
+        }))]),
         rollout_path: None,
     });
     let result = manager
