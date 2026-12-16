@@ -5,6 +5,7 @@ umask 077
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/.." && pwd)
 cd "$repo"
+export CODEX_REPO_ROOT="$repo"
 state="$HOME/.local/state/codex-release/builds"
 mkdir -p -m700 "$state"
 revision=$(git rev-parse HEAD)

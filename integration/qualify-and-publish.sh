@@ -63,9 +63,20 @@ if [[ -f "$request" ]]; then
         export CODEX_QUALIFY_PRIMARY_HOME CODEX_QUALIFY_SECONDARY_HOME CODEX_QUALIFY_PROJECT CODEX_QUALIFY_BINARY
         export CODEX_QUALIFY_RECEIPT="$build/real-accounts.json"
         # Build first; if compilation fails, the unconsumed request remains.
-        cargo test --locked -p codex-app-server --lib --no-run
+        cargo test --locked -p codex-app-server --lib --no-run --message-format=json > "$build/app-server-test-artifacts.jsonl"
+        test_binary=$(python3 - "$build/app-server-test-artifacts.jsonl" <<'PYARTIFACT'
+import json, sys
+with open(sys.argv[1]) as f:
+    matches = {a["executable"] for line in f if (a := json.loads(line)).get("reason") == "compiler-artifact"
+               and a.get("executable") and a.get("target", {}).get("name") == "codex_app_server"
+               and a.get("profile", {}).get("test")}
+assert len(matches) == 1, "expected exactly one native App Server test executable"
+print(matches.pop())
+PYARTIFACT
+        )
+        test -x "$test_binary"
         mv "$request" "$build/real-account-qualification.consumed"
-        cargo test --locked -p codex-app-server --lib real_account_qualification::two_real_accounts_one_native_runtime -- --ignored --exact --nocapture | tee "$build/real-account-test.log"
+        (cd "$work/codex-rs/app-server"; "$test_binary" real_account_qualification::two_real_accounts_one_native_runtime --ignored --exact --nocapture) | tee "$build/real-account-test.log"
         test -s "$CODEX_QUALIFY_RECEIPT"
         cat "$CODEX_QUALIFY_RECEIPT"
     )
@@ -75,10 +86,11 @@ grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$build/core-test.log"
 cargo build --locked --profile dev --bin codex --bin codex-exec-server --bin codex-code-mode-host
 # Package the actual built binaries; no second target compilation.
 cd "$work"
+export CODEX_REPO_ROOT="$work"
 python3 scripts/build_codex_package.py --target x86_64-unknown-linux-gnu --cargo-profile dev \
     --package-dir "$build/package" --entrypoint-bin "$out/codex" \
     --exec-server-bin "$out/codex-exec-server" --code-mode-host-bin "$out/codex-code-mode-host" \
-    --bwrap-bin "$build/bwrap" --strip none
+    --bwrap-bin "$build/bwrap" --strip all --strip-tool /usr/bin/strip
 node "$work/integration/tests/native-runtime-smoke.mjs" "$build/package/bin/codex"
 python3 "$work/integration/audit-features.py" "$build/package/bin/codex" "$work/integration/features.toml" --reconcile
 # The release coordinator independently transfers and qualifies Fedora; an
