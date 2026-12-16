@@ -3390,10 +3390,11 @@ impl ThreadManagerState {
                 )
             } else {
                 let runtime_auth = inherited_runtime_auth.unwrap_or_default();
-                let plugins = Arc::new(
-                    self.plugins_manager
-                        .for_auth_context(Arc::clone(&auth_manager), Arc::clone(&runtime_auth)),
-                );
+                let plugins = Arc::new(self.plugins_manager.for_auth_context_in_home(
+                    config.codex_home.to_path_buf(),
+                    Arc::clone(&auth_manager),
+                    Arc::clone(&runtime_auth),
+                ));
                 let runtime_provider = config
                     .features
                     .enabled(Feature::RuntimeAgentInstances)

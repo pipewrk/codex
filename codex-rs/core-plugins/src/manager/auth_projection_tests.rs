@@ -100,6 +100,42 @@ fn sorted_effective_mcp_server_names(outcome: &PluginLoadOutcome) -> Vec<String>
 }
 
 #[tokio::test]
+async fn explicit_account_home_selects_its_own_plugin_installations() {
+    let primary = TempDir::new().unwrap();
+    let secondary = TempDir::new().unwrap();
+    // Both configurations enable both names. Only one installation exists
+    // in each home. No primary plugin should appear in the secondary view.
+    write_auth_projection_plugin(primary.path(), "sample", false);
+    write_auth_projection_plugin(secondary.path(), "docs", false);
+    let primary_config = auth_projection_config(primary.path()).await;
+    let secondary_config = auth_projection_config(secondary.path()).await;
+    let manager = test_plugins_manager_with_options(
+        primary.path().to_path_buf(),
+        Some(Product::Codex),
+        Some(AuthMode::ApiKey),
+    );
+    let secondary_auth = test_auth_manager(Some(AuthMode::ApiKey));
+    let other = manager.for_auth_context_in_home(
+        secondary.path().to_path_buf(),
+        Arc::clone(&secondary_auth),
+        manager.runtime_auth_slot(),
+    );
+    assert_eq!(other.store.codex_home().as_path(), secondary.path());
+    assert!(Arc::ptr_eq(&other.auth_manager, &secondary_auth));
+    assert_eq!(
+        sorted_effective_mcp_server_names(&manager.plugins_for_config(&primary_config).await),
+        vec!["sample".to_string()],
+    );
+    assert_eq!(
+        sorted_effective_mcp_server_names(&other.plugins_for_config(&secondary_config).await),
+        vec!["docs".to_string()],
+    );
+    // The existing one-home constructor still retains its original semantics.
+    let legacy = manager.for_auth_context(secondary_auth, manager.runtime_auth_slot());
+    assert_eq!(legacy.store.codex_home().as_path(), primary.path());
+}
+
+#[tokio::test]
 async fn plugin_auth_projection_hides_apps_without_chatgpt_auth() {
     let codex_home = TempDir::new().unwrap();
     write_auth_projection_plugin(codex_home.path(), "sample", /*include_app*/ true);

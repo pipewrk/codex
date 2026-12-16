@@ -946,8 +946,20 @@ impl PluginsManager {
         auth_manager: Arc<AuthManager>,
         runtime_auth: RuntimeAuthSlot,
     ) -> Self {
+        self.for_auth_context_in_home(self.codex_home.clone(), auth_manager, runtime_auth)
+    }
+
+    /// Select the installation and data home resolved by the trusted host.
+    /// Keep the shared host skill-root loader (it scans explicitly supplied
+    /// plugin roots), but create a fresh native store and account caches.
+    pub fn for_auth_context_in_home(
+        &self,
+        codex_home: PathBuf,
+        auth_manager: Arc<AuthManager>,
+        runtime_auth: RuntimeAuthSlot,
+    ) -> Self {
         Self::new_with_options(
-            self.codex_home.clone(),
+            codex_home,
             self.restriction_product,
             auth_manager,
             runtime_auth,

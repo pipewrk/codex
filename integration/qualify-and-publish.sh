@@ -81,6 +81,8 @@ PYARTIFACT
         cat "$CODEX_QUALIFY_RECEIPT"
     )
 fi
+cargo test --locked -p codex-core-plugins --lib explicit_account_home_selects_its_own_plugin_installations -- --nocapture | tee "$build/plugin-home-test.log"
+grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$build/plugin-home-test.log"
 cargo test --locked -p codex-core --test all suite::runtime_auth::explicitly_authenticated_roots_keep_their_own_credentials -- --exact --nocapture | tee "$build/core-test.log"
 grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$build/core-test.log"
 cargo build --locked --profile dev --bin codex --bin codex-exec-server --bin codex-code-mode-host
