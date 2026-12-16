@@ -65,7 +65,6 @@ pub use crate::openai_headers::RUNTIME_AUTH_HEADERS;
 pub use crate::outbound_proxy::BuildRouteAwareHttpClientError;
 pub use crate::outbound_proxy::ClientRouteClass;
 pub use crate::outbound_proxy::HttpClientFactory;
-pub use crate::outbound_proxy::HttpClientReuseKey;
 #[cfg(target_os = "macos")]
 pub use crate::outbound_proxy::MacosSystemProxyConfiguration;
 pub use crate::outbound_proxy::OutboundProxyPolicy;

@@ -237,7 +237,7 @@ pub enum Feature {
     DeferredExecutor,
     /// Describe each selected environment's filesystem and permissions separately.
     PerEnvironmentContext,
-    /// Removed compatibility flag. Environment context deferral is controlled by the model catalog.
+    /// Keep environment IDs in the prompt and expose details through the info tool.
     DeferEnvironmentContext,
     /// Describe uniform workspace-write permissions without repeating paths or nested XML.
     CompactFilesystemContext,
@@ -852,10 +852,7 @@ impl Features {
                     self.record_legacy_usage_force("features.transcript_v2", Feature::TranscriptV2);
                     continue;
                 }
-                "tui_app_server"
-                | "worktrees"
-                | "realtime_conversation"
-                | "defer_environment_context" => {
+                "tui_app_server" | "worktrees" | "realtime_conversation" => {
                     continue;
                 }
                 "undo" => {
@@ -1422,7 +1419,7 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::DeferEnvironmentContext,
         key: "defer_environment_context",
-        stage: Stage::Removed,
+        stage: Stage::UnderDevelopment,
         default_enabled: false,
     },
     FeatureSpec {

@@ -4,14 +4,8 @@ use codex_protocol::permissions::FileSystemPolicyProjection;
 use codex_protocol::permissions::FileSystemSandboxKind;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use rustix::fs::AtFlags;
-use rustix::fs::StatVfsMountFlags;
-use rustix::fs::StatxAttributes;
-use rustix::fs::StatxFlags;
 use std::cell::OnceCell;
-use std::collections::HashSet;
 use std::ffi::CString;
-use std::io;
 use std::io::ErrorKind;
 use std::io::Read;
 use std::os::fd::AsRawFd;
@@ -209,8 +203,11 @@ pub fn find_system_bwrap_in_path(
     file_system_policy: &FileSystemSandboxPolicy,
     sandbox_policy_cwd: &Path,
 ) -> Option<PathBuf> {
-    ExecutableCandidate::system_bwrap(file_system_policy, sandbox_policy_cwd)
-        .map(|candidate| candidate.program)
+    find_pre_sandbox_executable_in_path(
+        SYSTEM_BWRAP_PROGRAM,
+        file_system_policy,
+        sandbox_policy_cwd,
+    )
 }
 
 /// Finds the first canonical PATH executable for use before sandbox construction.
@@ -221,108 +218,9 @@ pub fn find_pre_sandbox_executable_in_path(
     file_system_policy: &FileSystemSandboxPolicy,
     sandbox_policy_cwd: &Path,
 ) -> Option<PathBuf> {
-    find_executable_candidate_in_path(program, file_system_policy, sandbox_policy_cwd)
-        .map(|candidate| candidate.program)
-}
-
-/// The canonical executable and the PATH entries that led to it.
-#[derive(Debug)]
-pub struct ExecutableCandidate {
-    lookup: PathBuf,
-    resolved_alias: PathBuf,
-    program: PathBuf,
-}
-
-impl ExecutableCandidate {
-    pub fn system_bwrap(policy: &FileSystemSandboxPolicy, cwd: &Path) -> Option<Self> {
-        find_executable_candidate_in_path(SYSTEM_BWRAP_PROGRAM, policy, cwd)
-    }
-
-    pub fn program(&self) -> &Path {
-        &self.program
-    }
-
-    /// Shadow the host permission check on the exact PATH entry that won discovery,
-    /// including replaceable symlinks and directories on the way to the executable.
-    pub fn host_modifiable(&self) -> io::Result<bool> {
-        let mut seen = HashSet::new();
-        let replacements = [&self.lookup, &self.resolved_alias, &self.program]
-            .into_iter()
-            .flat_map(|path| path.ancestors())
-            .filter(|child| child.file_name().is_some() && seen.insert(*child))
-            .map(host_can_replace_entry);
-        let mut unknown = None;
-        for check in std::iter::once_with(|| host_writable(&self.program)).chain(replacements) {
-            match check {
-                Ok(true) => return Ok(true),
-                Ok(false) => {}
-                Err(err) => unknown = Some(err),
-            }
-        }
-        unknown.map_or(Ok(false), Err)
-    }
-}
-
-// These extra filesystem checks are for observation only. Discovery keeps its
-// existing conservative treatment of ownership and uncertain permissions.
-fn host_writable(path: &Path) -> io::Result<bool> {
-    if !current_user_can_modify(path)?
-        || rustix::fs::statvfs(path)?
-            .f_flag
-            .contains(StatVfsMountFlags::RDONLY)
-    {
-        return Ok(false);
-    }
-    let stat = rustix::fs::statx(rustix::fs::CWD, path, AtFlags::empty(), StatxFlags::empty())?;
-    if stat
-        .stx_attributes
-        .intersects(StatxAttributes::IMMUTABLE | StatxAttributes::APPEND | StatxAttributes::VERITY)
-    {
-        return Err(io::ErrorKind::Unsupported.into());
-    }
-    Ok(true)
-}
-
-fn host_can_replace_entry(child: &Path) -> io::Result<bool> {
-    let Some(parent) = child.parent() else {
-        return Ok(false);
-    };
-    if !host_writable(parent)? || !sticky_directory_allows_replacement(parent, child)? {
-        return Ok(false);
-    }
-    // Even with a writable parent, a mount point itself cannot be renamed.
-    let stat = rustix::fs::statx(
-        rustix::fs::CWD,
-        child,
-        AtFlags::SYMLINK_NOFOLLOW,
-        StatxFlags::empty(),
-    )?;
-    if stat
-        .stx_attributes
-        .intersects(StatxAttributes::IMMUTABLE | StatxAttributes::APPEND)
-    {
-        return Err(io::ErrorKind::Unsupported.into());
-    }
-    if std::fs::symlink_metadata(child)?.is_symlink() {
-        return Ok(true);
-    }
-    if !stat
-        .stx_attributes_mask
-        .contains(StatxAttributes::MOUNT_ROOT)
-    {
-        return Err(io::ErrorKind::Unsupported.into());
-    }
-    Ok(!stat.stx_attributes.contains(StatxAttributes::MOUNT_ROOT))
-}
-
-fn find_executable_candidate_in_path(
-    program: &str,
-    file_system_policy: &FileSystemSandboxPolicy,
-    sandbox_policy_cwd: &Path,
-) -> Option<ExecutableCandidate> {
     let search_path = std::env::var_os("PATH")?;
     let cwd = std::env::current_dir().ok()?;
-    find_candidate_in_search_paths(
+    find_executable_in_search_paths(
         program,
         std::env::split_paths(&search_path),
         &cwd,
@@ -339,23 +237,6 @@ pub fn find_executable_in_search_paths(
     file_system_policy: &FileSystemSandboxPolicy,
     sandbox_policy_cwd: &Path,
 ) -> Option<PathBuf> {
-    find_candidate_in_search_paths(
-        program,
-        search_paths,
-        cwd,
-        file_system_policy,
-        sandbox_policy_cwd,
-    )
-    .map(|candidate| candidate.program)
-}
-
-fn find_candidate_in_search_paths(
-    program: &str,
-    search_paths: impl IntoIterator<Item = PathBuf>,
-    cwd: &Path,
-    file_system_policy: &FileSystemSandboxPolicy,
-    sandbox_policy_cwd: &Path,
-) -> Option<ExecutableCandidate> {
     let search_path = std::env::join_paths(search_paths).ok()?;
     let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let cwd_is_root = cwd.parent().is_none();
@@ -429,7 +310,7 @@ fn find_candidate_in_search_paths(
             || {
                 std::fs::symlink_metadata(path)
                     .map_or(true, |metadata| !metadata.file_type().is_symlink())
-                    && current_user_can_modify(path).unwrap_or(true)
+                    && current_user_can_modify(path)
             },
         )
     };
@@ -488,12 +369,12 @@ fn find_candidate_in_search_paths(
             {
                 return None;
             }
-            let resolved_program = std::fs::canonicalize(&path).ok()?;
+            let path = std::fs::canonicalize(path).ok()?;
             // The parent itself can switch profiles before the first child
             // resume. A checkout on PATH is not a system Bubblewrap install.
             if program == SYSTEM_BWRAP_PROGRAM
-                && current_user_can_modify(&resolved_program).unwrap_or(true)
-                && resolved_program.ancestors().skip(1).any(|dir| {
+                && current_user_can_modify(&path)
+                && path.ancestors().skip(1).any(|dir| {
                     let git = dir.join(".git");
                     git.is_file() || git.join("HEAD").try_exists().unwrap_or(true)
                 })
@@ -503,17 +384,13 @@ fn find_candidate_in_search_paths(
             // Preserve read-only carveouts, but also check ancestors: a protected
             // file can still be replaced by renaming a writable parent directory.
             // Host-protected installations remain usable even with full-disk writes.
-            if (!cwd_is_root && resolved_program.starts_with(&cwd))
-                || file_is_writable(&resolved_program)
-                || path_is_replaceable(&resolved_program)
+            if (!cwd_is_root && path.starts_with(&cwd))
+                || file_is_writable(&path)
+                || path_is_replaceable(&path)
             {
                 None
             } else {
-                Some(ExecutableCandidate {
-                    lookup: path,
-                    resolved_alias,
-                    program: resolved_program,
-                })
+                Some(path)
             }
         });
     // A failed policy resolution disqualifies the entire lookup.
@@ -524,31 +401,35 @@ fn find_candidate_in_search_paths(
 }
 
 fn current_user_can_replace_child(parent: &Path, child: &Path) -> bool {
-    current_user_can_modify(parent).unwrap_or(true)
-        && sticky_directory_allows_replacement(parent, child).unwrap_or(true)
-}
-
-fn sticky_directory_allows_replacement(parent: &Path, child: &Path) -> io::Result<bool> {
+    if !current_user_can_modify(parent) {
+        return false;
+    }
     // SAFETY: geteuid has no preconditions.
     let euid = unsafe { libc::geteuid() };
     if euid == 0 {
-        return Ok(true);
+        return true;
     }
-    let parent_metadata = std::fs::metadata(parent)?;
+    let Ok(parent_metadata) = std::fs::metadata(parent) else {
+        return true;
+    };
     if parent_metadata.mode() & libc::S_ISVTX == 0 || parent_metadata.uid() == euid {
-        return Ok(true);
+        return true;
     }
-    Ok(std::fs::symlink_metadata(child)?.uid() == euid)
+    std::fs::symlink_metadata(child).map_or(true, |metadata| metadata.uid() == euid)
 }
 
-fn current_user_can_modify(path: &Path) -> io::Result<bool> {
-    let metadata = std::fs::metadata(path)?;
+fn current_user_can_modify(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return true;
+    };
     // Owners can chmod a currently read-only file or directory before writing it.
     // SAFETY: geteuid has no preconditions.
     if metadata.uid() == unsafe { libc::geteuid() } {
-        return Ok(true);
+        return true;
     }
-    let path = CString::new(path.as_os_str().as_bytes())?;
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return true;
+    };
     // Ask the kernel to check effective credentials, including POSIX ACLs. Older
     // libc faccessat emulation ignores ACLs, which could misclassify a writable path.
     // SAFETY: path is a live, NUL-terminated string, and no pointer is retained.
@@ -562,13 +443,13 @@ fn current_user_can_modify(path: &Path) -> io::Result<bool> {
         )
     } == 0
     {
-        return Ok(true);
+        return true;
     }
-    let err = io::Error::last_os_error();
-    match err.raw_os_error() {
-        Some(libc::EACCES | libc::EROFS) => Ok(false),
-        _ => Err(err),
-    }
+    // Unknown errors must not turn an unverified candidate into a trusted one.
+    !matches!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::EACCES | libc::EROFS)
+    )
 }
 
 #[cfg(test)]

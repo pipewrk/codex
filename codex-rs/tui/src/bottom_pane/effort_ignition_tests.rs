@@ -43,7 +43,7 @@ fn frame(area: Rect, buf: &Buffer) -> Vec<String> {
 fn style_name(style: IgnitionStyle) -> &'static str {
     match style {
         IgnitionStyle::Wave => "wave",
-        IgnitionStyle::Ribbon => "ribbon",
+        IgnitionStyle::Aurora => "aurora",
         IgnitionStyle::Pulse => "pulse",
     }
 }

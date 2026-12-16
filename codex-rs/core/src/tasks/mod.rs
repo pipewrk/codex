@@ -27,7 +27,7 @@ use tracing::trace;
 use tracing::trace_span;
 use tracing::warn;
 
-use crate::agent::helper_daybreak::turn::DaybreakTurnAdmission;
+use crate::agent::helper_daybreak::turn::HelperTurnAdmission;
 use crate::codex_thread::BackgroundTerminalInfo;
 use crate::config::Config;
 use crate::context::ContextualUserFragment;
@@ -343,7 +343,6 @@ impl Session {
                 reason: NotSubmittedReason::Superseded,
             };
         }
-        self.end_cloud_plugin_prewarm_idle();
         self.activate_plugin_selection(&turn_context).await;
         // Inherited or recovered roots are applied before task start. Otherwise this
         // task owns its turn, including background work. Later mail cannot change it.
@@ -648,7 +647,7 @@ impl Session {
         let turn_state = reservation.turn_state;
         let previous_options = reservation.previous_options;
 
-        let daybreak_admission = DaybreakTurnAdmission::for_helper(self);
+        let helper_admission = HelperTurnAdmission::capture(self);
         self.services
             .models_manager
             .refresh_after_auth_change(self.get_config().await.http_client_factory())
@@ -666,7 +665,8 @@ impl Session {
             final_output_json_schema: start_options.final_output_json_schema,
             prompt_cache_ttl: start_options.prompt_cache_ttl,
             cyber_access_program: start_options.cyber_access_program,
-            daybreak_admission: triggered.then_some(daybreak_admission).flatten(),
+            helper_admission: triggered.then_some(helper_admission).flatten(),
+            goal_daybreak: None,
         };
         let turn_context = self
             .new_turn_with_configuration(sub_id, configuration, options)

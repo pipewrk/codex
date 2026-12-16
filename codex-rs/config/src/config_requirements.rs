@@ -37,7 +37,6 @@ use crate::ManagedHooksRequirementsToml;
 use crate::McpServerRequirement;
 use crate::PluginRequirementsToml;
 use crate::RequirementsExecPolicy;
-use crate::WorkspaceAnnouncementToml;
 use crate::browser_computer_use_requirements::BrowserUseRequirementsToml;
 use crate::browser_computer_use_requirements::ComputerUseRequirementsToml;
 use crate::config_toml::ConfigToml;
@@ -1292,12 +1291,6 @@ pub struct ConfigRequirementsToml {
     pub hooks: Option<ManagedHooksRequirementsToml>,
     pub mcp_servers: Option<BTreeMap<String, McpServerRequirement>>,
     pub plugins: Option<BTreeMap<String, PluginRequirementsToml>>,
-    /// Ordered workspace announcements. A higher-priority list replaces the entire list.
-    #[serde(
-        default,
-        deserialize_with = "crate::workspace_announcements::deserialize"
-    )]
-    pub workspace_announcements: Option<Vec<WorkspaceAnnouncementToml>>,
     pub marketplaces: Option<MarketplaceRequirementsToml>,
     pub otel: Option<Box<OtelRequirementsToml>>,
     pub apps: Option<AppsRequirementsToml>,
@@ -1502,7 +1495,6 @@ pub struct ConfigRequirementsWithSources {
     pub hooks: Option<Sourced<ManagedHooksRequirementsToml>>,
     pub mcp_servers: Option<Sourced<BTreeMap<String, McpServerRequirement>>>,
     pub plugins: Option<Sourced<BTreeMap<String, PluginRequirementsToml>>>,
-    pub workspace_announcements: Option<Sourced<Vec<WorkspaceAnnouncementToml>>>,
     pub marketplaces: Option<Sourced<MarketplaceRequirementsToml>>,
     pub otel: Option<Box<Sourced<OtelRequirementsToml>>>,
     pub apps: Option<Sourced<AppsRequirementsToml>>,
@@ -1593,7 +1585,6 @@ impl ConfigRequirementsWithSources {
             hooks: _,
             mcp_servers: _,
             plugins: _,
-            workspace_announcements: _,
             marketplaces: _,
             otel: _,
             apps: _,
@@ -1668,7 +1659,6 @@ impl ConfigRequirementsWithSources {
                 hooks,
                 mcp_servers,
                 plugins,
-                workspace_announcements,
                 marketplaces,
                 rules,
                 enforce_residency,
@@ -1768,7 +1758,6 @@ impl ConfigRequirementsWithSources {
             hooks,
             mcp_servers,
             plugins,
-            workspace_announcements,
             marketplaces,
             otel,
             apps,
@@ -1834,7 +1823,6 @@ impl ConfigRequirementsWithSources {
             hooks: hooks.map(|sourced| sourced.value),
             mcp_servers: mcp_servers.map(|sourced| sourced.value),
             plugins: plugins.map(|sourced| sourced.value),
-            workspace_announcements: workspace_announcements.map(|sourced| sourced.value),
             marketplaces: marketplaces.map(|sourced| sourced.value),
             otel: otel.map(|sourced| Box::new(sourced.value)),
             apps: apps.map(|sourced| sourced.value),
@@ -2001,7 +1989,6 @@ impl ConfigRequirementsToml {
                 .plugins
                 .as_ref()
                 .is_none_or(|plugins| plugins.values().all(PluginRequirementsToml::is_empty))
-            && self.workspace_announcements.is_none()
             && self
                 .marketplaces
                 .as_ref()
@@ -2426,7 +2413,6 @@ impl TryFrom<ConfigRequirementsWithSources> for ConfigRequirements {
             hooks,
             mcp_servers,
             plugins,
-            workspace_announcements: _,
             marketplaces,
             otel,
             apps: _apps,

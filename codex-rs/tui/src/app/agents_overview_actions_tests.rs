@@ -48,11 +48,7 @@ async fn pin_action_updates_shared_section_state() -> Result<()> {
         Box::pin(app.handle_event(
             &mut tui,
             &mut app_server,
-            AppEvent::ToggleAgentsOverviewPin {
-                thread_id,
-                pinned,
-                target: PinTarget::Shared,
-            },
+            AppEvent::ToggleAgentsOverviewPin { thread_id, pinned },
         ))
         .await?;
         let (pending, _) = app
@@ -227,7 +223,7 @@ async fn pin_completion_cancels_the_originating_backends_stale_refresh() -> Resu
     app.backend_registry.observe(backend_id, thread_id);
     app.agents_overview
         .pins_by_backend
-        .insert(backend_id, OverviewPins::shared(Vec::new()));
+        .insert(backend_id, Some(Vec::new()));
     let pin_request = Uuid::new_v4();
     app.agents_overview.pending_pin_change = Some((pin_request, backend_id));
     let stale_refresh = Uuid::new_v4();
@@ -242,15 +238,15 @@ async fn pin_completion_cancels_the_originating_backends_stale_refresh() -> Resu
             request_id: pin_request,
             thread_id,
             pinned: true,
-            result: Ok(PinTarget::Shared),
+            result: Ok(()),
         },
     ))
     .await?;
 
     assert_eq!(app.agents_overview.active_refresh, None);
     assert_eq!(
-        app.agents_overview.pins_by_backend[&backend_id].shared,
-        SharedPins::Listed(vec![thread_id])
+        app.agents_overview.pins_by_backend[&backend_id],
+        Some(vec![thread_id])
     );
     app_server.shutdown().await?;
     Ok(())

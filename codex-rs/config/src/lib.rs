@@ -57,7 +57,6 @@ mod tui_keymap;
 mod tui_mouse_scroll;
 mod tui_rendering;
 pub mod types;
-mod workspace_announcements;
 
 pub const CONFIG_TOML_FILE: &str = "config.toml";
 
@@ -268,4 +267,3 @@ pub use thread_config::ThreadConfigLoaderFuture;
 pub use thread_config::ThreadConfigSource;
 pub use thread_config::UserThreadConfig;
 pub use toml::Value as TomlValue;
-pub use workspace_announcements::WorkspaceAnnouncementToml;

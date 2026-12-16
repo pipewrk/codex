@@ -136,10 +136,7 @@ impl Drop for Permit {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct BudgetCache {
-    pub(super) exhausted: Mutex<bool>,
-    checks: std::sync::atomic::AtomicUsize,
-}
+pub(super) struct BudgetCache(pub(super) Mutex<bool>);
 
 impl ModelRequestContributor for BudgetCache {
     fn request(&self, _input: ModelRequestInput<'_>) -> Option<Box<dyn ModelResponseInterceptor>> {
@@ -147,9 +144,7 @@ impl ModelRequestContributor for BudgetCache {
     }
 
     fn budget_exhausted<'a>(&'a self, _thread_id: &'a str) -> ExtensionFuture<'a, bool> {
-        self.checks
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Box::pin(async { *self.exhausted.lock().await })
+        Box::pin(async { *self.0.lock().await })
     }
 }
 
@@ -300,8 +295,7 @@ async fn budget_is_checked_again_after_tool_call(exhausted: bool) -> Result<()> 
         |event| matches!(event, EventMsg::DynamicToolCallRequest(call) if call.call_id == CALL_ID),
     )
     .await;
-    *budget.exhausted.lock().await = exhausted;
-    budget.checks.store(0, std::sync::atomic::Ordering::Relaxed);
+    *budget.0.lock().await = exhausted;
     thread
         .submit(Op::DynamicToolResponse {
             id: CALL_ID.into(),
@@ -319,19 +313,6 @@ async fn budget_is_checked_again_after_tool_call(exhausted: bool) -> Result<()> 
         unreachable!();
     };
     let request_count = responses::received_responses_requests(&server).await.len();
-    // The macOS trust check runs on the blocking pool even for a cached client.
-    let immediate = !cfg!(target_os = "macos")
-        && test
-            .config
-            .http_client_factory()
-            .reuse_key()
-            .await
-            .is_some();
-    let expected_checks = if exhausted || immediate { 1 } else { 2 };
-    assert_eq!(
-        budget.checks.load(std::sync::atomic::Ordering::Relaxed),
-        expected_checks
-    );
     if exhausted {
         assert_eq!(
             completed.error.and_then(|error| error.codex_error_info),

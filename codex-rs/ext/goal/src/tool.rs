@@ -28,6 +28,7 @@ use crate::analytics::GoalAnalytics;
 use crate::analytics::GoalEventAttribution;
 use crate::events::GoalEventEmitter;
 use crate::metrics::GoalMetrics;
+use crate::runtime::GoalDaybreakSelection;
 use crate::runtime::GoalRuntimeHandle;
 use crate::steering::GOAL_OBJECTIVE_CONTEXT;
 
@@ -227,6 +228,7 @@ impl GoalToolExecutor {
             .goal_state_permit()
             .await
             .map_err(FunctionCallError::RespondToModel)?;
+        let thread = runtime.live_thread().await;
         let goal = self
             .state_db
             .thread_goals()
@@ -248,7 +250,19 @@ impl GoalToolExecutor {
         let turn_id = self
             .accounting_state
             .mark_current_turn_goal_active(goal.goal_id.clone());
-        if let Some(thread) = runtime.live_thread().await {
+        if let Some(thread) = thread {
+            let snapshot = if let Some(program) = thread
+                .active_turn_continuation_program(&invocation.turn_id)
+                .await
+            {
+                Some(GoalDaybreakSelection::Explicit(program))
+            } else {
+                thread
+                    .capture_originating_saved_goal_daybreak(&invocation.turn_id)
+                    .await
+                    .map(GoalDaybreakSelection::Saved)
+            };
+            runtime.set_daybreak_snapshot(&goal.goal_id, snapshot);
             thread
                 .inject_untrusted_context_for_turn(
                     &invocation.turn_id,

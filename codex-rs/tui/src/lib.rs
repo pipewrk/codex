@@ -243,7 +243,6 @@ mod streaming;
 mod style;
 mod subscription;
 mod system_motion;
-mod system_sleep;
 mod task_mentions;
 mod temporary_structured_request;
 mod terminal_capabilities;
@@ -1206,38 +1205,18 @@ pub async fn run_main(
     loader_overrides: LoaderOverrides,
     explicit_remote_endpoint: Option<RemoteAppServerEndpoint>,
 ) -> std::io::Result<AppExitInfo> {
-    #[cfg(not(target_os = "linux"))]
     system_motion::initialize().await;
     startup_recovery::scope(async move {
-        // The Linux portal can stall. Overlap its bounded lookup with validation and
-        // bootstrap loading, but join it before deriving any animation settings.
-        #[cfg(target_os = "linux")]
-        let mut motion = tokio::task::JoinSet::new();
-        #[cfg(target_os = "linux")]
-        motion.spawn(system_motion::initialize());
-        let motion_ready = async {
-            #[cfg(target_os = "linux")]
-            motion
-                .join_next()
-                .await
-                .transpose()
-                .map_err(std::io::Error::other)?;
-            Ok(system_motion::mode())
-        };
         // Startup retains a large future for the whole session. Keep it off callers' stacks,
         // which also need room to construct a replacement chat widget on `/new`.
-        let result = boxed_future!(startup_orchestration::run_main_inner(
+        match boxed_future!(startup_orchestration::run_main_inner(
             cli,
             arg0_paths,
             loader_overrides,
             explicit_remote_endpoint,
-            motion_ready,
         ))
-        .await;
-        // An early return must cancel and drain the lookup without waiting for the portal.
-        #[cfg(target_os = "linux")]
-        motion.shutdown().await;
-        match result {
+        .await
+        {
             Err(err) if startup_draft::StartupCancelled::matches(&err) => {
                 Ok(AppExitInfo::default())
             }

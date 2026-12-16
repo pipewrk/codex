@@ -18,7 +18,7 @@ impl ChatWidget {
         self.clear_pending_rate_limit_reset_hint();
         let should_refresh_reset_availability = self.available_rate_limit_reset_credits == Some(0);
         self.bottom_pane
-            .show_selection_view(self.usage_menu_params(chrono::Local::now().date_naive()));
+            .show_selection_view(self.usage_menu_params());
         if should_refresh_reset_availability {
             let request_id = self.take_next_rate_limit_reset_request_id();
             self.pending_usage_menu_rate_limit_request_id = Some(request_id);
@@ -29,7 +29,7 @@ impl ChatWidget {
         self.request_redraw();
     }
 
-    pub(super) fn usage_menu_params(&self, today: chrono::NaiveDate) -> SelectionViewParams {
+    fn usage_menu_params(&self) -> SelectionViewParams {
         let reset_eligible = self.has_chatgpt_account;
         let (reset_action_enabled, reset_description) =
             match (reset_eligible, self.available_rate_limit_reset_credits) {
@@ -40,7 +40,7 @@ impl ChatWidget {
                 (true, Some(_)) | (false, _) => (false, "None available".to_string()),
             };
 
-        let mut menu = SelectionViewParams {
+        SelectionViewParams {
             view_id: Some(USAGE_MENU_VIEW_ID),
             title: Some("Usage".to_string()),
             subtitle: Some("Account usage and resets.".to_string()),
@@ -67,9 +67,7 @@ impl ChatWidget {
                 },
             ],
             ..SelectionViewParams::picker()
-        };
-        menu.items.extend(self.year_recap_usage_item(today));
-        menu
+        }
     }
 
     pub(crate) fn finish_usage_menu_rate_limit_refresh(
@@ -88,7 +86,7 @@ impl ChatWidget {
         if let Ok(response) = result {
             self.available_rate_limit_reset_credits = Some(response.available_count);
         }
-        let params = self.usage_menu_params(chrono::Local::now().date_naive());
+        let params = self.usage_menu_params();
         if self
             .bottom_pane
             .replace_selection_view_if_present(USAGE_MENU_VIEW_ID, params)

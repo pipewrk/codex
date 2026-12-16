@@ -69,6 +69,10 @@ pub enum SandboxErr {
     /// Command was killed by a signal
     #[error("command was killed by a signal")]
     Signal(i32),
+
+    /// Error from linux landlock
+    #[error("Landlock was not able to fully enforce all sandbox rules")]
+    LandlockRestrict,
 }
 
 /// Which audio input, if any, the provider's validation error identifies.
@@ -192,9 +196,6 @@ pub enum CodexErrorDetails {
     /// The provider denied the access program required for this request.
     #[error("{0}")]
     AccessProgramNotEnabled(ProviderRejection),
-    /// The current sign-in cannot authorize the requested access program.
-    #[error("{0}")]
-    StrongSessionRequired(ProviderRejection),
     /// Unexpected HTTP status code.
     #[error("{0}")]
     UnexpectedStatus(UnexpectedResponseError),
@@ -302,6 +303,12 @@ pub enum CodexErrorDetails {
     Io(#[from] io::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[cfg(target_os = "linux")]
+    #[error(transparent)]
+    LandlockRuleset(#[from] landlock::RulesetError),
+    #[cfg(target_os = "linux")]
+    #[error(transparent)]
+    LandlockPathFd(#[from] landlock::PathFdError),
     #[error(transparent)]
     TokioJoin(#[from] JoinError),
     #[error("{0}")]
@@ -380,6 +387,20 @@ impl From<JoinError> for CodexErr {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl From<landlock::RulesetError> for CodexErr {
+    fn from(error: landlock::RulesetError) -> Self {
+        CodexErrorDetails::from(error).into()
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl From<landlock::PathFdError> for CodexErr {
+    fn from(error: landlock::PathFdError) -> Self {
+        CodexErrorDetails::from(error).into()
+    }
+}
+
 impl From<CancelErr> for CodexErrorDetails {
     fn from(_: CancelErr) -> Self {
         CodexErrorDetails::TurnAborted
@@ -452,6 +473,10 @@ impl CodexErr {
         UsageAccountingFailed(message: String),
         Io(error: io::Error),
         Json(error: serde_json::Error),
+        #[cfg(target_os = "linux")]
+        LandlockRuleset(error: landlock::RulesetError),
+        #[cfg(target_os = "linux")]
+        LandlockPathFd(error: landlock::PathFdError),
         TokioJoin(error: JoinError),
         EnvVar(error: EnvVarError),
     );
@@ -549,7 +574,6 @@ impl CodexErr {
             | CodexErrorDetails::BioPolicy { .. }
             | CodexErrorDetails::WorkspaceAccessDenied(_)
             | CodexErrorDetails::AccessProgramNotEnabled(_)
-            | CodexErrorDetails::StrongSessionRequired(_)
             | CodexErrorDetails::MisalignmentPolicyViolation { .. } => RetryPolicy::Never,
             CodexErrorDetails::ServerOverloaded
             | CodexErrorDetails::PolicyCapacityUnavailable
@@ -568,6 +592,10 @@ impl CodexErr {
             | CodexErrorDetails::Io(_)
             | CodexErrorDetails::Json(_)
             | CodexErrorDetails::TokioJoin(_) => RetryPolicy::Backoff,
+            #[cfg(target_os = "linux")]
+            CodexErrorDetails::LandlockRuleset(_) | CodexErrorDetails::LandlockPathFd(_) => {
+                RetryPolicy::Never
+            }
         }
     }
 
@@ -636,7 +664,6 @@ impl CodexErr {
             CodexErrorDetails::ConnectionFailed(_)
             | CodexErrorDetails::WorkspaceAccessDenied(_)
             | CodexErrorDetails::AccessProgramNotEnabled(_)
-            | CodexErrorDetails::StrongSessionRequired(ProviderRejection::Http(_))
             | CodexErrorDetails::UnexpectedStatus(_) => CodexErrorInfo::HttpConnectionFailed {
                 http_status_code: self.http_status_code_value(),
             },
@@ -684,7 +711,6 @@ impl CodexErr {
             CodexErrorDetails::RetryLimit(err) => Some(err.status),
             CodexErrorDetails::WorkspaceAccessDenied(err)
             | CodexErrorDetails::AccessProgramNotEnabled(ProviderRejection::Http(err))
-            | CodexErrorDetails::StrongSessionRequired(ProviderRejection::Http(err))
             | CodexErrorDetails::UnexpectedStatus(err) => Some(err.status),
             CodexErrorDetails::ConnectionFailed(err) => err.source.status(),
             CodexErrorDetails::ResponseStreamFailed(err) => err.source.status(),

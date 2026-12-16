@@ -144,8 +144,7 @@ impl AppServerSession {
         thread: &mut Thread,
     ) {
         if self.uses_remote_workspace()
-            || thread.ephemeral
-            || !matches!(&thread.thread_source, Some(ThreadSource::Feature(source)) if source == SIDE_CHAT_SOURCE)
+            || !matches!(&thread.thread_source, Some(ThreadSource::Feature(source)) if source == ATTACHED_SIDE_CHAT_SOURCE)
         {
             return;
         }

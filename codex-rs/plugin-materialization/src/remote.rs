@@ -448,14 +448,6 @@ pub enum RemoteInstalledPluginScope {
 }
 
 impl RemotePluginScope {
-    pub fn telemetry_label(self) -> &'static str {
-        match self {
-            Self::Global => "marketplace",
-            Self::Workspace => "workspace",
-            Self::User => "user",
-        }
-    }
-
     pub fn api_value(self) -> &'static str {
         match self {
             Self::Global => "GLOBAL",

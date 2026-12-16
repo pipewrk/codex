@@ -95,7 +95,6 @@ async fn preview_reads_recent_items_while_the_conversation_worker_is_busy() -> c
     let (client, mut commands, _events) = CloudClient::channel_with_native(
         /*capacity*/ 1,
         Some(native),
-        /*viewer*/ None,
         /*title_client*/ None,
         Some(plugins),
     );
@@ -174,7 +173,6 @@ async fn saved_login_changes_while_loading_do_not_publish_history() -> color_eyr
     let (client, _commands, _events) = CloudClient::channel_with_native(
         /*capacity*/ 1,
         Some(native),
-        /*viewer*/ None,
         /*title_client*/ None,
         Some(plugins),
     );
@@ -241,7 +239,6 @@ async fn preview_scans_past_items_that_cannot_be_displayed() -> color_eyre::Resu
     let (transport, _commands, _events) = CloudClient::channel_with_native(
         /*capacity*/ 1,
         Some(client.clone()),
-        /*viewer*/ None,
         /*title_client*/ None,
         Some(plugins),
     );
@@ -287,7 +284,6 @@ async fn preview_scan_is_bounded_when_every_page_is_unrenderable() -> color_eyre
     let (transport, _commands, _events) = CloudClient::channel_with_native(
         /*capacity*/ 1,
         Some(client.clone()),
-        /*viewer*/ None,
         /*title_client*/ None,
         Some(plugins),
     );

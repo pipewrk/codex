@@ -24,7 +24,6 @@ use codex_app_server_protocol::ThreadReadStateChangedNotification;
 use codex_app_server_protocol::ThreadReadStateUpdateResponse;
 use codex_app_server_protocol::ThreadRevertParams;
 use codex_app_server_protocol::ThreadRevertResponse;
-use codex_app_server_protocol::ThreadSource;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::UserInput;
@@ -32,7 +31,6 @@ use codex_features::Feature;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use tempfile::TempDir;
-use test_case::test_case;
 use tokio::time::Duration;
 use tokio::time::timeout;
 
@@ -152,12 +150,8 @@ async fn read_state_methods_require_experimental_capability() -> Result<()> {
     Ok(())
 }
 
-#[test_case(None; "ordinary")]
-#[test_case(Some(ThreadSource::Feature("agent_created_thread".into())); "agent created")]
 #[tokio::test]
-async fn read_state_tracks_terminal_activity_and_reverted_history(
-    thread_source: Option<ThreadSource>,
-) -> Result<()> {
+async fn read_state_tracks_terminal_activity_and_reverted_history() -> Result<()> {
     let responses = create_mock_responses_server_repeating_assistant("Ready").await;
     let codex_home = TempDir::new()?;
     MockResponsesConfig::new(&responses.uri())
@@ -170,7 +164,6 @@ async fn read_state_tracks_terminal_activity_and_reverted_history(
     let started = server
         .start_thread(ThreadStartParams {
             model: Some("mock-model".into()),
-            thread_source,
             history_mode: Some(ThreadHistoryMode::Paginated),
             ..Default::default()
         })
@@ -199,7 +192,7 @@ async fn read_state_tracks_terminal_activity_and_reverted_history(
         .await?;
     let first = loaded
         .read_state
-        .context("durable completed chat should have read state")?;
+        .context("durable completed user thread should have read state")?;
     assert_eq!(
         first.first_unread,
         Some(codex_app_server_protocol::ThreadUnreadPosition::Turn {

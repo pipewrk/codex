@@ -24,7 +24,6 @@
 //! Shortcut help opens a grouped action list above the composer and can switch to a keyboard.
 //! Its close hint replaces the final shortcuts row so input and persistent status stay anchored.
 //! Escape dismisses visible shortcut help before editing, transcript backtracking, or interruption.
-//! A paste that creates a draft dismisses the guide just like typing.
 //! Fullscreen limits the composer height; wheel browsing preserves the caret until editor input.
 //! Transcript interactions borrow the hint footer through `ComposerRenderOptions`;
 //! its resolved presentation drives height, painting, and the focused cursor together.
@@ -61,16 +60,13 @@
 //!
 //! # Key Event Routing
 //!
-//! Move Left (including Vim Normal h) opens agents from an empty, active composer.
+//! Plain Left opens agents from an empty, active composer connected to a local daemon or remote App Server.
 //! Explicit editor remaps take precedence.
 //! Most key handling goes through [`ChatComposer::handle_key_event`], which dispatches to a
 //! popup-specific handler if a popup is visible and otherwise to
 //! [`ChatComposer::handle_key_event_without_popup`]. After every handled key, we call
 //! [`ChatComposer::sync_popups`] so UI state follows the latest buffer/cursor.
 //! The composer submit shortcut remains active while slash-argument suggestions are open.
-//! A server-name target opens the argument popup before inventory arrives. Tab accepts a
-//! selection without replacing later lines or stays in the popup when there is no match.
-//! Escape resumes ordinary key routing.
 //! A pending backend handoff uses the basic editor and paste detection while holding submission.
 //! Redraws preserve the paste detector's window so trailing keys stay with the outgoing composer.
 //! Fresh Vim drafts start in Insert; Normal `/` and `?` search the composer.
@@ -671,10 +667,8 @@ impl ChatComposerConfig {
 }
 
 pub(crate) struct ChatComposer {
-    enhanced_keys_supported: bool,
     draft: DraftState,
-    // Session switches rebuild the composer on the production stack.
-    popups: Box<PopupState>,
+    popups: PopupState,
     pub(super) picker_usage: PickerUsage,
     app_event_tx: AppEventSender,
     history: ChatComposerHistory,
@@ -790,9 +784,8 @@ impl ChatComposer {
         let default_keymap = RuntimeKeymap::defaults();
 
         let mut this = Self {
-            enhanced_keys_supported,
             draft: DraftState::new(default_keymap.clone()),
-            popups: Box::default(),
+            popups: PopupState::default(),
             picker_usage: PickerUsage::default(),
             app_event_tx,
             history: ChatComposerHistory::new(),
@@ -1096,14 +1089,12 @@ impl ChatComposer {
         });
     }
 
-    pub fn set_model_commands(
+    pub fn set_service_tier_commands(
         &mut self,
-        model_command_description: Option<String>,
         commands: Vec<ServiceTierCommand>,
         speeds: crate::slash_command_settings::ModelSpeeds,
     ) {
         self.update_slash_command_catalog(|composer| {
-            composer.popups.model_command_description = model_command_description;
             composer.service_tier_commands = commands;
             composer.model_speeds = speeds;
         });
@@ -4287,13 +4278,6 @@ impl ChatComposer {
                 }
             }
         }
-        if let ActivePopup::Command(popup) = &mut self.popups.active
-            && popup.model_command_description != self.popups.model_command_description
-        {
-            popup
-                .model_command_description
-                .clone_from(&self.popups.model_command_description);
-        }
     }
 
     /// Synchronize the legacy file-search popup with the current `@` token.
@@ -4815,7 +4799,7 @@ impl ChatComposer {
                         )
                     };
                     let right_line =
-                        if let Some(label) = self.visible_side_conversation_context_label() {
+                        if let Some(label) = self.footer.side_conversation_context_label.as_ref() {
                             Some(side_conversation_context_line(label))
                         } else if let Some(line) = self.shell_mode_footer_line() {
                             Some(line)
@@ -9539,8 +9523,7 @@ mod tests {
             /*disable_paste_burst*/ false,
         );
         composer.set_service_tier_commands_enabled(/*enabled*/ true);
-        composer.set_model_commands(
-            /*model_command_description*/ None,
+        composer.set_service_tier_commands(
             vec![ServiceTierCommand {
                 id: "priority".to_string(),
                 name: "fast".to_string(),

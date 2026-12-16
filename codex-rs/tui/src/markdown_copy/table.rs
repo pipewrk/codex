@@ -69,10 +69,6 @@ impl TableLine {
         Some(first.output.start..last.output.end)
     }
 
-    pub(crate) fn has_separate_label(&self) -> bool {
-        self.record_row.is_some() && self.fragments.iter().all(|fragment| fragment.row != 0)
-    }
-
     pub(crate) fn source_fragments(
         &self,
     ) -> impl Iterator<Item = (&Range<usize>, &LogicalLineSource)> {

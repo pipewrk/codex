@@ -196,7 +196,11 @@ impl App {
             }
             return result;
         }
-        if self.sidebar().is_some_and(sidebar::SidebarPane::can_hide) {
+        if self
+            .sidebar()
+            .and_then(sidebar::SidebarPane::visible_content)
+            .is_some()
+        {
             self.zoomed_thread = None;
             if self.panel_focus() == Some(PaneFocus::Sidebar) {
                 self.focus_current_parent_view(tui);

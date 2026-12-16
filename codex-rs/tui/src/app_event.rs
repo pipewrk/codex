@@ -307,17 +307,14 @@ pub(crate) enum SavedSideChatData {
     LatestPrompts(std::collections::HashMap<ThreadId, String>),
 }
 
-pub(crate) type OverviewThreads =
-    std::collections::HashMap<ThreadId, Option<(Thread, bool, Option<String>)>>;
-
 #[derive(Debug)]
 pub(crate) struct AgentsOverviewThreadRefresh {
     pub(crate) cleared_unread: Vec<ThreadId>,
-    pub(crate) threads: OverviewThreads,
+    pub(crate) threads: std::collections::HashMap<ThreadId, Option<(Thread, bool, Option<String>)>>,
     pub(crate) last_messages: std::collections::HashMap<ThreadId, String>,
     pub(crate) recent_seed_complete: bool,
     pub(crate) discovery: Option<crate::app::agents_overview_discovery::AgentsOverviewDiscovery>,
-    pub(crate) pinned_thread_ids: Option<crate::app::agents_overview_pins::OverviewPins>,
+    pub(crate) pinned_thread_ids: Option<Option<Vec<ThreadId>>>,
 }
 
 #[derive(Debug, Default)]
@@ -325,13 +322,6 @@ pub(crate) struct AgentPickerThreadRefresh {
     pub(crate) threads: Vec<Thread>,
     pub(crate) archived_threads:
         std::collections::HashMap<ThreadId, crate::multi_agents::AgentMetadata>,
-}
-
-/// A queued Cloud switch can only close the dock that requested it.
-#[derive(Debug, Clone)]
-pub(crate) struct CloudTaskFocus {
-    pub(crate) target: crate::resume_picker::SessionTarget,
-    pub(crate) close_dock_id: Option<Uuid>,
 }
 
 pub(crate) struct OriginRequestHandle(pub(crate) codex_app_server_client::AppServerRequestHandle);
@@ -345,8 +335,6 @@ impl std::fmt::Debug for OriginRequestHandle {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, IntoStaticStr)]
 pub(crate) enum AppEvent {
-    /// The local operating system is entering sleep.
-    SystemSleep,
     ThreadViewEvent {
         view_id: crate::backend_id::ThreadViewId,
         event: Box<AppEvent>,
@@ -389,10 +377,6 @@ pub(crate) enum AppEvent {
     CloseMisalignmentReview,
     /// Open the live command center for recent and locally retained root sessions.
     OpenAgentsOverview,
-    /// Carry the opening motion so a held key cannot act on the highlighted task.
-    OpenAgentsOverviewFromKey(crate::key_hint::KeyBinding),
-    /// Suppress held navigation while the modal hands focus back to a task.
-    GuardAgentsTaskKey(crate::key_hint::KeyBinding),
     ShowMoreAgentsOverview,
     SearchAgentsOverview(Uuid, usize),
     AgentsOverviewSearchPage {
@@ -454,22 +438,18 @@ pub(crate) enum AppEvent {
         key: crate::backend_id::ThreadKey,
         saved: crate::reactive::edits::Saved,
     },
-    /// Change the pin in the store advertised for the selected task.
+    /// Move a task into or out of the shared pinned section.
     ToggleAgentsOverviewPin {
         thread_id: ThreadId,
         pinned: bool,
-        target: crate::app::agents_overview_pins::PinTarget,
     },
-    /// Apply only pin changes the owning backend or device confirmed.
+    /// Finish moving a task into or out of the shared pinned section.
     AgentsOverviewPinToggled {
         backend_id: BackendId,
         request_id: Uuid,
         thread_id: ThreadId,
         pinned: bool,
-        result: Result<
-            crate::app::agents_overview_pins::PinTarget,
-            crate::app::agents_overview_pins::PinError,
-        >,
+        result: Result<(), String>,
     },
     /// Generate an editable title suggestion for the active rename prompt.
     SuggestThreadName {
@@ -898,10 +878,6 @@ pub(crate) enum AppEvent {
     /// Reattach an externally unarchived thread only while it remains displayed and unarchived.
     ResumeUnarchivedThread(ThreadId),
 
-    /// Focus a Command Center conversation while its Cloud subscription prepares.
-    FocusCloudTask(CloudTaskFocus),
-    RetryCloudTask(crate::backend_id::ThreadKey),
-
     /// Attach a conversation through the registered backend that owns it.
     ResumeBackendSession(crate::resume_picker::SessionTarget),
 
@@ -910,10 +886,7 @@ pub(crate) enum AppEvent {
     /// Show the loss warning for the displayed side chat before archiving.
     RequestSideArchive(ThreadId),
     /// Archive the confirmed side chat, provided it is still displayed.
-    ArchiveSideThread {
-        thread_id: ThreadId,
-        key: crate::key_hint::KeyBinding,
-    },
+    ArchiveSideThread(ThreadId),
     ArchiveFinished {
         backend_id: crate::backend_id::BackendId,
         thread_id: ThreadId,
@@ -1464,16 +1437,6 @@ pub(crate) enum AppEvent {
         thread_id: Option<ThreadId>,
     },
 
-    /// Load names only for the originating composer popup, without transcript output.
-    FetchMcpServerNames {
-        request_id: Uuid,
-        environment_id: Option<String>,
-    },
-    McpServerNamesLoaded {
-        request_id: Uuid,
-        names: Option<Vec<String>>,
-    },
-
     StartMcpLogin {
         name: String,
         environment_id: Option<String>,
@@ -1549,10 +1512,6 @@ pub(crate) enum AppEvent {
         control: VoiceControl,
     },
     RealtimeConversationStateChanged,
-    RealtimeSleepStopTimeout {
-        thread_id: ThreadId,
-        attempt_id: u64,
-    },
     RealtimeSessionLockStopped {
         thread_id: ThreadId,
     },
@@ -1587,14 +1546,6 @@ pub(crate) enum AppEvent {
         inline_visualization_context: Option<InlineVisualizationContext>,
         scrollback_reflow: ConsolidationScrollbackReflow,
         deferred_history_cell: Option<Box<dyn HistoryCell>>,
-    },
-
-    /// Remove a superseded Cloud fragment, preserving its slot for a late completion.
-    DiscardCloudFragment {
-        item: (String, String),
-        before_item: Option<String>,
-        /// Only the active stream can have unconsolidated cells.
-        emitted_cells: Option<usize>,
     },
 
     /// Update a message already committed before a tool started with its completed text.
@@ -1659,19 +1610,6 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
         attempt_id: u64,
         result: color_eyre::Result<crate::realtime_call::CreatedCall>,
-    },
-
-    /// Cloud accepted or rejected the sideband attachment for this voice attempt.
-    CloudRealtimeAttached {
-        thread_id: ThreadId,
-        attempt_id: u64,
-        result: color_eyre::Result<()>,
-    },
-
-    CloudRealtimeStopFailed {
-        thread_id: ThreadId,
-        attempt_id: u64,
-        error: color_eyre::Report,
     },
 
     /// Result of establishing the WebRTC connection for an active voice attempt.
@@ -1774,11 +1712,6 @@ pub(crate) enum AppEvent {
     PersistDaybreakSelection {
         thread_id: ThreadId,
         enabled: bool,
-    },
-    /// Switch models and enable Daybreak for this thread without resending the refused request.
-    SwitchToDaybreakModel {
-        thread_id: ThreadId,
-        model: String,
     },
     /// Disable Daybreak after explicit account-scoped metadata excludes it for the selected model.
     DisableUnavailableDaybreak {
@@ -2046,7 +1979,7 @@ pub(crate) enum AppEvent {
     /// Open the feedback note entry overlay after the user selects a category.
     OpenFeedbackNote {
         category: FeedbackCategory,
-        consent: FeedbackConsent,
+        include_logs: bool,
     },
 
     /// Open the attachment consent popup for feedback after selecting a category.
@@ -2059,12 +1992,9 @@ pub(crate) enum AppEvent {
         category: FeedbackCategory,
         reason: Option<String>,
         turn_id: Option<String>,
-        consent: FeedbackConsent,
+        include_logs: bool,
         destination: FeedbackDestination,
     },
-
-    /// A Cloud receipt or error can outlive the editor that requested it.
-    CloudFeedbackReady(crate::backend_id::ThreadKey, Box<dyn HistoryCell>),
 
     /// Delivery result for the thread that requested feedback.
     FeedbackSubmitted {
@@ -2205,8 +2135,6 @@ pub(crate) enum AppEvent {
         action: String,
     },
 
-    YearRecap(crate::chatwidget::year_recap::Action),
-
     /// Generate a recap for the displayed idle thread at the user's request.
     GenerateRecap {
         thread_id: ThreadId,
@@ -2291,13 +2219,6 @@ pub(crate) enum FeedbackCategory {
 pub(crate) enum FeedbackDestination {
     OpenAi,
     LocalZip,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum FeedbackConsent {
-    NoteOnly,
-    SessionLogs,
-    CloudHistory(ThreadId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

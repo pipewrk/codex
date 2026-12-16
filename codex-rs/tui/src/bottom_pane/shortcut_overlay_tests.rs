@@ -13,10 +13,7 @@ use crate::key_hint;
 use crate::key_hint::ShortcutHint;
 use crate::ui_consts::FOOTER_INDENT_COLS;
 use crossterm::event::KeyCode;
-use crossterm::event::KeyEvent;
-use crossterm::event::KeyEventKind;
 use crossterm::event::KeyModifiers;
-use crossterm::event::ModifierKeyCode;
 use pretty_assertions::assert_eq;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -24,7 +21,6 @@ use ratatui::backend::TestBackend;
 fn props() -> FooterProps {
     FooterProps {
         mode: FooterMode::ShortcutOverlay(Default::default()),
-        supports_modifier_key_reporting: true,
         esc_backtrack_hint: false,
         is_task_running: true,
         queue_submissions: false,
@@ -103,15 +99,9 @@ fn shortcut_overlay_uses_runtime_bindings_and_wsl_paste() {
         /*height*/ None,
         &props,
     );
-    let mut view = ShortcutView::Keyboard(ModifierLayers::default());
-    assert!(view.handle_key(
-        KeyEvent::new(
-            KeyCode::Modifier(ModifierKeyCode::LeftControl),
-            KeyModifiers::CONTROL,
-        ),
-        &props,
-    ));
-    props.mode = FooterMode::ShortcutOverlay(view);
+    props.mode = FooterMode::ShortcutOverlay(ShortcutView::Keyboard(ModifierLayers {
+        selected: KeyModifiers::CONTROL,
+    }));
     snapshot(
         "shortcut_keyboard_remapped_chord",
         /*width*/ 80,
@@ -183,7 +173,6 @@ fn shortcut_overlay_leaves_remapped_tab_and_function_keys_available() {
         view,
         ShortcutView::Keyboard(ModifierLayers {
             selected: KeyModifiers::SHIFT,
-            ..ModifierLayers::default()
         })
     );
     assert!(view.handle_key(KeyCode::F(5).into(), &props));
@@ -191,14 +180,14 @@ fn shortcut_overlay_leaves_remapped_tab_and_function_keys_available() {
 }
 
 #[test]
-fn shortcut_overlay_keyboard_follows_held_modifiers() {
+fn shortcut_overlay_keyboard_follows_selected_layer() {
     let mut props = props();
-    let mut view = ShortcutView::List;
-    let ctrl = KeyEvent::new(
-        KeyCode::Modifier(ModifierKeyCode::LeftControl),
-        KeyModifiers::CONTROL,
+    let all = ratatui::text::Text::from(lines(&props, /*width*/ 80)).to_string();
+    assert!(
+        all.lines()
+            .any(|row| row.contains("Paste image") && row.contains("⌃v"))
     );
-    assert!(!view.handle_key(ctrl, &props));
+    let mut view = ShortcutView::List;
     assert!(view.handle_key(KeyCode::Tab.into(), &props));
     props.mode = FooterMode::ShortcutOverlay(view);
     snapshot(
@@ -207,75 +196,24 @@ fn shortcut_overlay_keyboard_follows_held_modifiers() {
         /*height*/ None,
         &props,
     );
-    props.supports_modifier_key_reporting = false;
-    snapshot(
-        "shortcut_keyboard_no_modifier_reporting",
-        /*width*/ 80,
-        /*height*/ None,
-        &props,
-    );
-    props.supports_modifier_key_reporting = true;
     snapshot(
         "shortcut_keyboard_roomy",
         /*width*/ 96,
         /*height*/ None,
         &props,
     );
-
-    let layers = |view| match view {
-        ShortcutView::Keyboard(layers) => layers,
-        ShortcutView::List => panic!("expected keyboard view"),
-    };
-    let ctrl =
-        |key, kind| KeyEvent::new_with_kind(KeyCode::Modifier(key), KeyModifiers::CONTROL, kind);
-    let mut press = ctrl(ModifierKeyCode::LeftControl, KeyEventKind::Press);
-    press.modifiers |= KeyModifiers::SHIFT;
-    assert!(view.handle_key(press, &props));
-    assert_eq!(layers(view).active(), press.modifiers);
-    for (key, kind) in [
-        (ModifierKeyCode::RightControl, KeyEventKind::Press),
-        (ModifierKeyCode::LeftControl, KeyEventKind::Release),
-    ] {
-        assert!(view.handle_key(ctrl(key, kind), &props));
-    }
-    props.mode = FooterMode::ShortcutOverlay(view);
-    snapshot(
-        "shortcut_keyboard_ctrl",
-        /*width*/ 80,
-        /*height*/ None,
-        &props,
-    );
-
-    assert!(view.handle_key(
-        ctrl(ModifierKeyCode::RightControl, KeyEventKind::Release),
-        &props,
-    ));
-    assert_eq!(layers(view), ModifierLayers::default());
-    let layer_key = props.key_hints.shortcut_guide.layer.unwrap();
-    assert!(view.handle_key(layer_key.into(), &props));
-    assert_eq!(layers(view).active(), KeyModifiers::SHIFT);
-    props.mode = FooterMode::ShortcutOverlay(view);
-    snapshot(
-        "shortcut_keyboard_shift",
-        /*width*/ 80,
-        /*height*/ None,
-        &props,
-    );
-
-    assert!(view.handle_key(
-        KeyEvent::new(
-            KeyCode::Modifier(ModifierKeyCode::LeftSuper),
+    for (name, selected) in [
+        ("shortcut_keyboard_ctrl", KeyModifiers::CONTROL),
+        ("shortcut_keyboard_shift", KeyModifiers::SHIFT),
+        (
+            "shortcut_keyboard_no_bindings",
             KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::SUPER,
         ),
-        &props,
-    ));
-    props.mode = FooterMode::ShortcutOverlay(view);
-    snapshot(
-        "shortcut_keyboard_no_bindings",
-        /*width*/ 80,
-        /*height*/ None,
-        &props,
-    );
+    ] {
+        props.mode =
+            FooterMode::ShortcutOverlay(ShortcutView::Keyboard(ModifierLayers { selected }));
+        snapshot(name, /*width*/ 80, /*height*/ None, &props);
+    }
     props.mode = FooterMode::ShortcutOverlay(ShortcutView::Keyboard(ModifierLayers::default()));
     for width in [91, 92] {
         let rendered = super::guide_lines(&props, width, /*height*/ 18);
@@ -312,7 +250,6 @@ fn shortcut_keyboard_fallback_keeps_modifier_navigation_visible() {
     });
     let mut view = ShortcutView::Keyboard(ModifierLayers {
         selected: KeyModifiers::CONTROL,
-        ..ModifierLayers::default()
     });
     props.mode = FooterMode::ShortcutOverlay(view);
     let text = ratatui::text::Text::from(lines(&props, /*width*/ 78)).to_string();

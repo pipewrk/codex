@@ -88,7 +88,6 @@ struct DisclosureControl {
 }
 
 struct TextRow {
-    markdown_reply: Option<crate::style::ReplyColors>,
     visual: Option<Box<bidi::VisualRow>>,
     line: HyperlinkLine,
     source: Range<usize>,
@@ -412,7 +411,6 @@ impl TextLayout {
         self.rows.insert(
             index,
             TextRow {
-                markdown_reply: None,
                 visual: None,
                 line: HyperlinkLine::from(line),
                 source: offset..offset,
@@ -751,7 +749,6 @@ impl TextLayout {
                 } else {
                     let edge = if i < before_len { 0 } else { self.text.len() };
                     TextRow {
-                        markdown_reply: None,
                         visual: None,
                         line,
                         source: edge..edge,
@@ -821,32 +818,15 @@ impl TextLayout {
         for (screen_row, row) in self.visible_rows(area, start_row) {
             let mut row_area =
                 Rect::new(area.x, area.y + screen_row, area.width, /*height*/ 1);
-            // Selection and Find can keep this layout across palette changes.
-            let colors = row
-                .markdown_reply
-                .as_ref()
-                .filter(|_| crate::style::ReplyColors::enabled());
-            let line = row.painted_line();
-            let visual = row.visual.as_deref();
-            let source = || &self.text[row.source.clone()];
+            buf.set_style(row_area, row.line.line.style);
+            row_area.width = row.content_width;
             // The layout has already wrapped each row. Only links need the paragraph's
             // projection into terminal columns.
+            let line = row.painted_line();
             if line.hyperlinks.is_empty() {
-                let mut text = line_to_borrowed(&line.line);
-                if let Some(colors) = colors {
-                    colors.apply(&mut text, visual, source());
-                }
-                buf.set_style(row_area, text.style);
-                row_area.width = row.content_width;
-                Paragraph::new(text).render(row_area, buf);
+                Paragraph::new(line_to_borrowed(&line.line)).render(row_area, buf);
             } else {
-                let mut line = Cow::Borrowed(line);
-                if let Some(colors) = colors {
-                    colors.apply(&mut line.to_mut().line, visual, source());
-                }
-                buf.set_style(row_area, line.line.style);
-                row_area.width = row.content_width;
-                HyperlinkParagraph::new(std::slice::from_ref(line.as_ref()), line.line.style)
+                HyperlinkParagraph::new(std::slice::from_ref(line), row.line.line.style)
                     .render(row_area, buf);
             }
         }
@@ -1064,12 +1044,6 @@ impl TextLayout {
         start_row: usize,
     ) {
         for (screen_row, row) in self.visible_rows(area, start_row) {
-            // ReplyColors always underlines reversed code. Keep hits distinct
-            // from it whether the match lands on prose or on code.
-            let mut highlight = Style::default().reversed();
-            if row.markdown_reply.is_some() && crate::style::ReplyColors::enabled() {
-                highlight = highlight.not_underlined();
-            }
             if let Some(visual) = &row.visual {
                 for (column, bytes) in visual.offsets.iter().enumerate() {
                     let x = row.first_column + column;
@@ -1077,7 +1051,8 @@ impl TextLayout {
                         && row.source.start + bytes.start < range.end
                         && row.source.start + bytes.end > range.start
                     {
-                        buf[(area.x + x as u16, area.y + screen_row)].set_style(highlight);
+                        buf[(area.x + x as u16, area.y + screen_row)]
+                            .set_style(Style::default().add_modifier(Modifier::REVERSED));
                     }
                 }
                 continue;
@@ -1093,7 +1068,7 @@ impl TextLayout {
                         column..(column + width).min(usize::from(row.content_width))
                     {
                         buf[(area.x + selected_column as u16, area.y + screen_row)]
-                            .set_style(highlight);
+                            .set_style(Style::default().add_modifier(Modifier::REVERSED));
                     }
                 }
                 column += width;
@@ -1363,11 +1338,6 @@ fn layout_line(logical: &LogicalLine, text_start: usize, width: u16) -> Vec<Text
                 )
             });
             TextRow {
-                markdown_reply: crate::style::ReplyColors::new(
-                    &logical.origin,
-                    logical.origin.range.start + source.start,
-                    prefix_bytes,
-                ),
                 visual: visual.map(Box::new),
                 line: wrapped,
                 source: range,

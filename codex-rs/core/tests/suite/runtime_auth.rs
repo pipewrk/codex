@@ -746,6 +746,188 @@ async fn exercise_provider_destinations(
     Ok(())
 }
 
+/// Exercise the trusted host entry point without changing the harness default or
+/// involving real credentials. Different synthetic identities share one manager.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<()> {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    use wiremock::matchers::header;
+
+    skip_if_no_network!(Ok(()));
+    let server = MockServer::start().await;
+    let fixture = |user: &str, account: &str| {
+        let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(json!({"https://api.openai.com/auth": {"chatgpt_user_id": user}}).to_string());
+        let token = format!("e30.{claims}.sig");
+        let auth = CodexAuth::from_external_chatgpt_tokens(
+            &token, account, /*chatgpt_plan_type*/ None,
+        )?;
+        Ok::<_, std::io::Error>((auth, token))
+    };
+    let (primary, primary_token) = fixture("fixture-user-a", "fixture-account-a")?;
+    let (secondary, secondary_token) = fixture("fixture-user-b", "fixture-account-b")?;
+    let test = test_codex()
+        .with_auth(primary)
+        .with_config(|config| {
+            config
+                .features
+                .disable(Feature::RuntimeAgentInstances)
+                .unwrap();
+            config.features.enable(Feature::Sqlite).unwrap();
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let secondary_manager = codex_core::test_support::auth_manager_from_auth_with_home(
+        secondary,
+        test.codex_home_path().to_path_buf(),
+    );
+
+    // A separately managed policy cannot be combined with this credential source.
+    let mut incompatible = test.start_thread_options().await;
+    incompatible.config.application_network_policy =
+        codex_http_client::NetworkPolicyController::default().policy();
+    assert!(
+        test.thread_manager
+            .start_thread_with_auth(incompatible, Arc::clone(&secondary_manager))
+            .await
+            .is_err()
+    );
+
+    let mut internal = test.start_thread_options().await;
+    internal.session_source = Some(SessionSource::Internal(
+        InternalSessionSource::MemoryConsolidation,
+    ));
+    assert!(
+        test.thread_manager
+            .start_thread_with_auth(internal, Arc::clone(&secondary_manager))
+            .await
+            .is_err()
+    );
+
+    let other = test
+        .thread_manager
+        .start_thread_with_auth(
+            test.start_thread_options().await,
+            Arc::clone(&secondary_manager),
+        )
+        .await?;
+    // Check an ordinary root created afterwards still uses the original login.
+    let ordinary = test
+        .thread_manager
+        .start_thread(test.start_thread_options().await)
+        .await?;
+    assert_ne!(test.session_configured.thread_id, other.thread_id);
+    assert_ne!(ordinary.thread_id, other.thread_id);
+    let child = test
+        .thread_manager
+        .spawn_internal_session(
+            other.thread_id,
+            StartThreadOptions {
+                session_source: Some(SessionSource::Internal(
+                    InternalSessionSource::MemoryConsolidation,
+                )),
+                ..test.start_thread_options().await
+            },
+        )
+        .await?;
+
+    for (label, token, account) in [
+        ("parallel-primary", &primary_token, "fixture-account-a"),
+        ("parallel-secondary", &secondary_token, "fixture-account-b"),
+        (
+            "default-after-secondary",
+            &primary_token,
+            "fixture-account-a",
+        ),
+        ("secondary-child", &secondary_token, "fixture-account-b"),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/v1/responses"))
+            .and(body_string_contains(label))
+            .and(header("authorization", format!("Bearer {token}")))
+            .and(header("chatgpt-account-id", account))
+            .respond_with(
+                responses::sse_response(responses::sse(vec![
+                    responses::ev_response_created(label),
+                    responses::ev_completed(label),
+                ]))
+                .set_delay(Duration::from_secs(2)),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+
+    // Both requests must reach the server before either delayed turn completes.
+    let primary_done = AtomicBool::new(false);
+    let secondary_done = AtomicBool::new(false);
+    let parallel = async {
+        tokio::try_join!(
+            async {
+                let result = turn(&test.codex, "parallel-primary").await;
+                primary_done.store(true, Ordering::SeqCst);
+                result
+            },
+            async {
+                let result = turn(&other.thread, "parallel-secondary").await;
+                secondary_done.store(true, Ordering::SeqCst);
+                result
+            },
+        )?;
+        Ok::<_, anyhow::Error>(())
+    };
+    tokio::pin!(parallel);
+    tokio::select! {
+        result = &mut parallel => {
+            result?;
+            anyhow::bail!("parallel turns completed before overlap was observed");
+        }
+        result = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let requests = server.received_requests().await.unwrap_or_default();
+                let observed = |label: &str| {
+                    requests.iter().any(|request| {
+                        request.url.path() == "/v1/responses"
+                            && String::from_utf8_lossy(&request.body).contains(label)
+                    })
+                };
+                assert!(
+                    !primary_done.load(Ordering::SeqCst)
+                        && !secondary_done.load(Ordering::SeqCst),
+                    "one turn completed before both model requests were in flight"
+                );
+                if observed("parallel-primary") && observed("parallel-secondary") {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }) => { result?; }
+    }
+    tokio::time::timeout(Duration::from_secs(30), parallel).await??;
+    turn(&ordinary.thread, "default-after-secondary").await?;
+    turn(&child.thread, "secondary-child").await?;
+    child.thread.shutdown_and_wait().await?;
+
+    // Native history records the actual creator rather than the harness default.
+    for (thread, user, account) in [
+        (&test.codex, "fixture-user-a", "fixture-account-a"),
+        (&other.thread, "fixture-user-b", "fixture-account-b"),
+        (&ordinary.thread, "fixture-user-a", "fixture-account-a"),
+    ] {
+        thread.ensure_rollout_materialized().await;
+        thread.flush_rollout().await?;
+        let rollout = thread.rollout_path().context("persistent rollout")?;
+        thread.shutdown_and_wait().await?;
+        let meta = codex_rollout::read_session_meta_line(&rollout).await?.meta;
+        assert_eq!(meta.creator_user_id.as_deref(), Some(user));
+        assert_eq!(meta.creator_account_id.as_deref(), Some(account));
+    }
+    server.verify().await;
+    Ok(())
+}
+
 async fn turn(thread: &Arc<CodexThread>, label: &str) -> Result<()> {
     thread
         .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {

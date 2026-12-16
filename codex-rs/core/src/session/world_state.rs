@@ -1,4 +1,3 @@
-use std::cell::LazyCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -461,7 +460,11 @@ impl Session {
         }
         if turn_context.config.include_environment_context {
             world_state.host_roster_reader = self.host_roster_reader(turn_context).cloned();
-            let mode = if step_context.settings.model_info.defer_environment_context {
+            let mode = if turn_context
+                .config
+                .features
+                .enabled(Feature::DeferEnvironmentContext)
+            {
                 EnvironmentContextMode::Roster
             } else {
                 EnvironmentContextMode::Inline
@@ -507,23 +510,19 @@ impl Session {
                     .features
                     .enabled(Feature::DeferredExecutor),
         ));
-        // Guidance only needs one enabled app. Avoid constructing and sorting the
-        // full display catalog on every sampling step.
-        let apps_usage_instructions_available = model_info.include_apps_usage_instructions
-            && turn_context.config.include_apps_instructions
-            && turn_context.apps_enabled()
-            && {
-                // Skip merging config layers when no Apps tool has a connector ID.
-                let policy = LazyCell::new(|| {
-                    AppToolPolicyEvaluator::new(&turn_context.config.config_layer_stack)
-                });
-                step_context
-                    .mcp
-                    .tools()
-                    .iter()
-                    .filter_map(connectors::accessible_connector_id)
-                    .any(|id| policy.app_enabled(id))
+        let apps_available =
+            if turn_context.config.include_apps_instructions && turn_context.apps_enabled() {
+                AppToolPolicyEvaluator::new(&turn_context.config.config_layer_stack)
+                    .apply_app_enabled_state(connectors::accessible_connectors_from_mcp_tools(
+                        step_context.mcp.tools(),
+                    ))
+                    .into_iter()
+                    .any(|connector| connector.is_accessible && connector.is_enabled)
+            } else {
+                false
             };
+        let apps_usage_instructions_available =
+            apps_available && model_info.include_apps_usage_instructions;
         let apps_messages = if turn_context
             .config
             .features

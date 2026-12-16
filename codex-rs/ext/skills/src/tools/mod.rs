@@ -25,11 +25,8 @@ use codex_otel::SessionTelemetry;
 use codex_otel::SkillInvocationEvent;
 use codex_otel::SkillInvocationType;
 use codex_otel::sanitize_metric_tag_value;
-use codex_protocol::openai_models::ModelInfo;
-use codex_protocol::openai_models::ToolMode;
 use codex_tools::ResponsesApiNamespace;
 use codex_tools::ResponsesApiNamespaceTool;
-use codex_tools::ToolExposure;
 use codex_tools::default_namespace_description;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -84,23 +81,7 @@ pub(crate) fn skill_tools(
     let metrics = step_store
         .get::<Arc<dyn ExtensionMetrics>>()
         .map(|metrics| Arc::clone(metrics.as_ref()));
-    let model = step_store.get::<ModelInfo>();
-    let exposure = if model.as_ref().is_some_and(|model| {
-        model.defer_skill_tools == Some(true)
-            && (model.supports_search_tool
-                || matches!(
-                    model.tool_mode,
-                    Some(ToolMode::CodeMode | ToolMode::CodeModeOnly)
-                ))
-    }) {
-        ToolExposure::Deferred
-    } else {
-        ToolExposure::Direct
-    };
     let context = SkillToolContext {
-        exposure,
-        short_descriptions: model
-            .is_some_and(|model| model.short_skill_tool_descriptions == Some(true)),
         thread_id: thread_store.level_id().to_string(),
         providers,
         mcp_resources,
@@ -108,6 +89,9 @@ pub(crate) fn skill_tools(
         analytics,
         step_state,
     };
+    if !context.step_state.tools_enabled {
+        return vec![Arc::new(read::ReadTool { context, metrics })];
+    }
     let mut tools: Vec<Arc<dyn ToolExecutor>> = vec![
         Arc::new(list::ListTool {
             context: context.clone(),
@@ -236,8 +220,6 @@ impl SkillAnalytics {
 
 #[derive(Clone)]
 struct SkillToolContext {
-    exposure: ToolExposure,
-    short_descriptions: bool,
     thread_id: String,
     providers: SkillProviders,
     mcp_resources: Option<Arc<McpResourceClient>>,
@@ -298,12 +280,13 @@ impl SkillToolContext {
             })
             .collect::<Vec<_>>();
         // Only names can address host packages. Their internal IDs are native paths.
-        if reads.is_some()
+        if let Some(reads) = reads
             && let Some(host) = &self.step_state.host_catalog
         {
             for entry in &host.entries {
                 if entry.authority.kind != SkillSourceKind::Host
-                    || !self.step_state.is_skill_visible(entry)
+                    || !entry.enabled
+                    || (!entry.prompt_visible && reads.settings.get() != Some(&entry.id))
                 {
                     continue;
                 }

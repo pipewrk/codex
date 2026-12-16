@@ -2,8 +2,6 @@
 //! Keep identity heuristics and probe interpretation private. Callers request capabilities
 //! independently so rendering never starts an input probe or freezes live session settings.
 
-#[cfg(windows)]
-mod ambiguous_width;
 pub(crate) mod images;
 pub(crate) mod keyboard_modes;
 mod resize_reflow_cap;
@@ -128,64 +126,22 @@ fn is_direct_local_terminal(terminal: &TerminalInfo, term: Option<&str>, ssh: bo
 }
 
 #[cfg(unix)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum LivePalette {
-    Notifications,
-    FocusOnly,
+pub(crate) fn supports_live_palette() -> bool {
+    direct_stdout()
+        && live_palette_supported(
+            &terminal_info(),
+            std::env::var("TERM").ok().as_deref(),
+            is_ssh_session(),
+        )
 }
 
 #[cfg(unix)]
-pub(crate) fn live_palette() -> Option<LivePalette> {
-    if !direct_stdout() {
-        return None;
-    }
-    live_palette_for(
-        &terminal_info(),
-        std::env::var("TERM").ok().as_deref(),
-        is_ssh_session(),
-    )
-}
-
-#[cfg(unix)]
-fn live_palette_for(terminal: &TerminalInfo, term: Option<&str>, ssh: bool) -> Option<LivePalette> {
-    if !is_direct_local_terminal(terminal, term, ssh) {
-        return None;
-    }
-    match terminal.name {
-        TerminalName::Kitty | TerminalName::Ghostty | TerminalName::Rex | TerminalName::Iterm2 => {
-            Some(LivePalette::Notifications)
-        }
-        _ if is_herdr_pane(terminal) => Some(LivePalette::Notifications),
-        // Orca reports focus and OSC 10/11 colors, but mode 2031 is unrecognized.
-        TerminalName::Orca => Some(LivePalette::FocusOnly),
-        _ => None,
-    }
-}
-
-#[cfg(unix)]
-fn is_herdr_pane(terminal: &TerminalInfo) -> bool {
-    terminal.term_program.as_deref() == Some("herdr")
-}
-
-/// Measure the console only for a local terminal that shares its width policy with ConPTY.
-pub(crate) fn ambiguous_width() -> crate::width::AmbiguousWidth {
-    #[cfg(windows)]
-    if !is_ssh_session() {
-        return measured_ambiguous_width(direct_terminal_name(), ambiguous_width::cursor_advance);
-    }
-    crate::width::AmbiguousWidth::Narrow
-}
-
-#[cfg(any(windows, test))]
-fn measured_ambiguous_width(
-    terminal: Option<TerminalName>,
-    measure: impl FnOnce() -> Option<i16>,
-) -> crate::width::AmbiguousWidth {
-    if terminal == Some(TerminalName::WindowsTerminal) && measure() == Some(3) {
-        crate::width::AmbiguousWidth::Wide
-    } else {
-        crate::width::AmbiguousWidth::Narrow
-    }
+fn live_palette_supported(terminal: &TerminalInfo, term: Option<&str>, ssh: bool) -> bool {
+    is_direct_local_terminal(terminal, term, ssh)
+        && matches!(
+            terminal.name,
+            TerminalName::Kitty | TerminalName::Ghostty | TerminalName::Rex
+        )
 }
 
 /// A terminal's explicit bidi mode overrides assumptions about its renderer.
@@ -211,7 +167,7 @@ pub(crate) fn should_probe_inline_screen() -> bool {
 #[cfg(unix)]
 pub(crate) fn should_probe_kitty_graphics() -> bool {
     let info = terminal_info();
-    info.multiplexer.is_none() && is_herdr_pane(&info)
+    info.multiplexer.is_none() && info.term_program.as_deref() == Some("herdr")
 }
 
 pub(crate) fn needs_session_polling(info: &TerminalInfo) -> bool {

@@ -21,8 +21,6 @@ use crossterm::event::KeyModifiers;
 use ratatui::style::Color;
 use ratatui::style::Style;
 use ratatui::text::Span;
-use std::hash::Hash;
-use std::hash::Hasher;
 
 #[cfg(any(test, target_os = "macos"))]
 const MODIFIER_LABELS: [(KeyModifiers, &str); 4] = [
@@ -51,24 +49,10 @@ const MODIFIER_LABELS: [(KeyModifiers, &str); 4] = [
 ///
 /// This does not model multi-key chords or partial matches; callers that need
 /// sequences must keep that state outside this type.
-#[derive(Clone, Copy, Debug, Eq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct KeyBinding {
     key: KeyCode,
     modifiers: KeyModifiers,
-    // Physical identity is only for held keys. Shortcut matching uses the active layout.
-    base_key: Option<char>,
-}
-
-impl PartialEq for KeyBinding {
-    fn eq(&self, other: &Self) -> bool {
-        self.parts() == other.parts()
-    }
-}
-
-impl Hash for KeyBinding {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.parts().hash(state);
-    }
 }
 
 /// A user-visible shortcut made from one key or a two-key chord.
@@ -140,20 +124,12 @@ impl KeyBinding {
     }
 
     pub(crate) const fn new(key: KeyCode, modifiers: KeyModifiers) -> Self {
-        Self {
-            key,
-            modifiers,
-            base_key: None,
-        }
+        Self { key, modifiers }
     }
 
     pub(crate) fn from_event(event: KeyEvent) -> Self {
         let (key, modifiers) = normalize_key_parts(event.code, event.modifiers);
-        Self {
-            key,
-            modifiers,
-            base_key: event.base_layout.map(|(ch, _)| ch),
-        }
+        Self { key, modifiers }
     }
 
     pub fn is_press(&self, event: KeyEvent) -> bool {
@@ -176,12 +152,8 @@ impl KeyBinding {
 
     /// Return whether two events came from the same held key.
     ///
-    /// Releasing Shift can change '%' into '5'. Prefer a reported base key on both events,
-    /// falling back to the active key and treating Tab and BackTab alike.
+    /// Shift can change Tab into BackTab while it is held, so both codes represent Tab here.
     pub(crate) fn is_same_physical_key(self, other: Self) -> bool {
-        if let (Some(left), Some(right)) = (self.base_key, other.base_key) {
-            return left == right;
-        }
         let physical_code = |binding: Self| match binding.normalized_parts().0 {
             KeyCode::BackTab => KeyCode::Tab,
             code => code,

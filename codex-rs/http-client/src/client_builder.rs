@@ -18,7 +18,6 @@ use crate::BuildRouteAwareHttpClientError;
 use crate::ClientRouteClass;
 use crate::HttpClient;
 use crate::HttpClientFactory;
-use crate::HttpClientReuseKey;
 use crate::HttpClientTlsConfig;
 use crate::OutboundProxyRoute;
 use crate::chatgpt_cloudflare_cookies::ChatGptCookieStore;
@@ -46,7 +45,6 @@ pub struct HttpClientBuilder {
     chatgpt_cookie_store: Option<Arc<ChatGptCookieStore>>,
     pub(crate) request_logging: RequestLogging,
     tls_backend: TlsBackend,
-    reuse_key: Option<Arc<HttpClientReuseKey>>,
     pub(crate) tls: HttpClientTlsConfig,
     #[cfg(unix)]
     pub(crate) unix_socket: Option<std::path::PathBuf>,
@@ -54,13 +52,11 @@ pub struct HttpClientBuilder {
     windows_proxy_pipe_path: Option<std::path::PathBuf>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum TlsBackend {
     #[default]
     TransportDefault,
     Rustls,
-    #[cfg(target_os = "macos")]
-    MacosRustls(Arc<rustls::ClientConfig>),
 }
 
 impl HttpClientFactory {
@@ -109,27 +105,6 @@ impl HttpClientBuilder {
             .into_client()
     }
 
-    /// Offer TLS 1.3 with Keychain validation. Configured CA bundles still take precedence
-    /// when the shared client resolves the route.
-    #[cfg(target_os = "macos")]
-    pub fn build_with_macos_rustls(
-        mut self,
-        factory: &HttpClientFactory,
-        route_class: ClientRouteClass,
-    ) -> Result<HttpClient, rustls::Error> {
-        use rustls_platform_verifier::ConfigVerifierExt;
-
-        ensure_rustls_crypto_provider();
-        let mut config = rustls::ClientConfig::with_platform_verifier()?;
-        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-        self.tls_backend = TlsBackend::MacosRustls(Arc::new(config));
-        // Already using rustls. A fallback retry would replace the platform verifier.
-        Ok(
-            crate::RouteAwareClientPool::with_builder(factory.clone(), route_class, self)
-                .into_client(),
-        )
-    }
-
     /// Uses HTTP/2 for SDKs such as gRPC that require framed bidirectional bodies.
     pub fn http2_prior_knowledge(mut self) -> Self {
         // Native TLS may lack ALPN support; HTTPS HTTP/2 requires advertising h2.
@@ -146,12 +121,6 @@ impl HttpClientBuilder {
 
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Pin a verified direct route even when a route-aware pool builds the client later.
-    pub fn with_reuse_key(mut self, key: Arc<HttpClientReuseKey>) -> Self {
-        self.reuse_key = Some(key);
-        self
     }
 
     /// Applies every configured value unless the request sets that header explicitly.
@@ -366,9 +335,6 @@ impl HttpClientBuilder {
         let inner = match build_with_custom_ca(self.clone().reqwest_builder(proxy_routing)) {
             Ok(inner) => inner,
             Err(error) => {
-                if let Some(key) = &self.reuse_key {
-                    let _ = key.fallback.set(());
-                }
                 tracing::event!(
                     target: "codex_otel.log_only",
                     tracing::Level::WARN,
@@ -410,13 +376,6 @@ impl HttpClientBuilder {
 
     fn base_reqwest_builder(self) -> reqwest::ClientBuilder {
         let mut builder = reqwest::Client::builder();
-        if self
-            .reuse_key
-            .as_ref()
-            .is_some_and(|key| key.proxy == ProxyRouting::Direct)
-        {
-            builder = builder.no_proxy();
-        }
         #[cfg(unix)]
         if let Some(path) = self.unix_socket {
             builder = builder.unix_socket(path);
@@ -436,16 +395,9 @@ impl HttpClientBuilder {
                 .http2_keep_alive_interval(interval)
                 .http2_keep_alive_timeout(timeout);
         }
-        match self.tls_backend {
-            #[cfg(target_os = "macos")]
-            TlsBackend::MacosRustls(config) => {
-                builder = builder.use_preconfigured_tls(Arc::unwrap_or_clone(config));
-            }
-            TlsBackend::TransportDefault if self.tls.client_identity.is_none() => {}
-            TlsBackend::Rustls | TlsBackend::TransportDefault => {
-                ensure_rustls_crypto_provider();
-                builder = builder.use_rustls_tls();
-            }
+        if self.tls_backend == TlsBackend::Rustls || self.tls.client_identity.is_some() {
+            ensure_rustls_crypto_provider();
+            builder = builder.use_rustls_tls();
         }
         if let Some(certificate) = self.tls.root_certificate {
             builder = builder
@@ -490,7 +442,6 @@ impl Default for HttpClientBuilder {
             chatgpt_cookie_store: None,
             request_logging: RequestLogging::Enabled,
             tls_backend: TlsBackend::TransportDefault,
-            reuse_key: None,
             tls: HttpClientTlsConfig::default(),
             #[cfg(unix)]
             unix_socket: None,
@@ -500,7 +451,7 @@ impl Default for HttpClientBuilder {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(crate) enum ProxyRouting {
     TransportDefault,
     Direct,

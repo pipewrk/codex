@@ -46,7 +46,6 @@ pub(crate) use history::thread_items_page_params;
 pub(crate) use side_chat_history::SideChat;
 pub(crate) use side_chat_history::side_chat_prompt_preview;
 pub(crate) use startup_launch::StartupLaunchChoices;
-pub(crate) use thread_list::CLOUD_ORIGINATORS;
 pub(crate) use thread_list::discovery_originators;
 
 use crate::app_event::PermissionProfileSelection;
@@ -229,7 +228,8 @@ enum ForkPresentation {
     SideConversation(SideChatStorage),
 }
 
-pub(crate) const SIDE_CHAT_SOURCE: &str = codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT;
+pub(crate) const ATTACHED_SIDE_CHAT_SOURCE: &str =
+    codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SideChatStorage {
@@ -378,7 +378,6 @@ pub(crate) fn is_method_unsupported(source: &JSONRPCErrorError, method: &str) ->
 /// Rate-limit snapshots are intentionally **not** included here; they are
 /// fetched asynchronously after bootstrap returns so that the TUI can render
 /// its first frame without waiting for the rate-limit round-trip.
-#[derive(Clone)]
 pub(crate) struct AppServerBootstrap {
     pub(crate) duration: Duration,
     pub(crate) account_email: Option<String>,
@@ -1848,8 +1847,9 @@ impl AppServerSession {
             }
             params.cwd = None;
         }
-        if matches!(presentation, ForkPresentation::SideConversation(_)) {
-            params.thread_source = Some(ThreadSource::Feature(SIDE_CHAT_SOURCE.to_string()));
+        if params.attach_to_source {
+            params.thread_source =
+                Some(ThreadSource::Feature(ATTACHED_SIDE_CHAT_SOURCE.to_string()));
         }
         params.model_provider = match config_source {
             ForkConfigSource::Local => self
@@ -2305,25 +2305,6 @@ impl AppServerSession {
             .await
             .wrap_err("failed to unarchive session")?;
         Ok(response.thread)
-    }
-
-    pub(crate) async fn thread_metadata_update_daybreak(
-        &mut self,
-        thread_id: ThreadId,
-        enabled: bool,
-    ) -> std::result::Result<ThreadMetadataUpdateResponse, TypedRequestError> {
-        let request_id = self.next_request_id();
-        self.request_handle
-            .request_typed(ClientRequest::ThreadMetadataUpdate {
-                request_id,
-                params: ThreadMetadataUpdateParams {
-                    thread_id: thread_id.to_string(),
-                    project_id: None,
-                    daybreak_enabled: Some(enabled),
-                    git_info: None,
-                },
-            })
-            .await
     }
 
     pub(crate) async fn thread_metadata_update_branch(

@@ -111,8 +111,8 @@ pub struct ResolvedProviderRequest {
 }
 
 impl ResolvedProviderRequest {
-    pub fn http_redirect_policy(&self) -> ClientRedirectPolicy {
-        if self
+    pub fn http_transport(&self, endpoint: &str) -> Result<ReqwestTransport> {
+        let redirect_policy = if self
             .api_provider
             .headers
             .contains_key(crate::ACCOUNT_ROUTING_HEADER)
@@ -120,16 +120,13 @@ impl ResolvedProviderRequest {
             ClientRedirectPolicy::Reject
         } else {
             self.redirect_policy
-        }
-    }
-
-    pub fn http_transport(&self, endpoint: &str) -> Result<ReqwestTransport> {
+        };
         let request_url = self.api_provider.url_for_path(endpoint);
         let client = create_client_for_route(
             &self.http_client_factory,
             &request_url,
             ClientRouteClass::Api,
-            self.http_redirect_policy(),
+            redirect_policy,
         )
         .map_err(std::io::Error::from)?;
         Ok(ReqwestTransport::from_http_client(client))

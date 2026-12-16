@@ -23,7 +23,6 @@ pub(super) fn read_roots(
     scratch_paths
         .into_iter()
         .map(|root| SeatbeltAccessRoot {
-            path_match: super::SeatbeltPathMatch::Subpath,
             root,
             excluded_subpaths: filesystem.unreadable_roots.clone(),
             protected_metadata_names: Vec::new(),

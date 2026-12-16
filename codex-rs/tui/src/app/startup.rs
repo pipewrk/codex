@@ -424,11 +424,6 @@ impl App {
         let (app_event_tx, mut app_event_rx) = unbounded_channel();
         let saved_openings = super::sidebar_loading::Openings::default();
         let app_event_tx = AppEventSender::for_app(app_event_tx);
-        #[cfg(target_os = "linux")]
-        {
-            tui.suspend_context.sleep = app_event_tx.system_sleep.linux.clone();
-        }
-        let _system_sleep_monitor = crate::system_sleep::start(app_event_tx.system_sleep.clone());
         if let Some(message) = project_config_warning(&config) {
             app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
                 history_cell::StartupWarningsCell::new(vec![message]),
@@ -779,14 +774,6 @@ impl App {
                 &session_selection,
                 &initial_prompt,
                 &initial_images,
-            );
-        let mut offer_recap = matches!(&session_selection, SessionSelection::StartFresh)
-            && initial_prompt.is_none()
-            && initial_images.is_empty()
-            && tui.is_alt_screen_enabled()
-            && !crate::uses_remote_workspace_or_environment(
-                &app_server_target,
-                &environment_manager,
             );
         let thread_and_widget_started_at = Instant::now();
         let pending_startup_thread_start = matches!(
@@ -1498,10 +1485,6 @@ See the Codex keymap documentation for supported actions and examples."
             resumed_welcome = None;
         }
         let mut pending_startup_draft = Some(startup_draft.into_draft());
-        offer_recap &= !pending_startup_submission
-            && !pending_startup_draft
-                .as_ref()
-                .is_some_and(|draft| draft.last_composer_activity_at.is_some());
         if app_event_rx.is_empty() && !app.has_queued_startup_protected_request() {
             app.chat_widget.restore_startup_input_when_ready(
                 &mut pending_startup_draft,
@@ -1748,7 +1731,6 @@ See the Codex keymap documentation for supported actions and examples."
                 // widgets before those app events have been applied.
                 let has_deferred_view_events = !app.focus_updates.is_empty();
                 let has_pending_app_events = has_deferred_view_events || !app_event_rx.is_empty();
-                app.flush_cloud_feedback(tui, has_pending_app_events);
                 // An installed stream can emit events before the install result is consumed.
                 // Apply the recovered history before accepting those events.
                 let paused_backend = ((app.reconnect.offline && !app.pending_startup_thread_start)
@@ -1813,20 +1795,11 @@ See the Codex keymap documentation for supported actions and examples."
                     .recheck_statusline_input(backends.session_at(displayed_session))
                     .await;
                 let title_refresh = app.chat_widget.terminal_title_next_refresh;
-                let verify = codex_app_server_client::CloudRequestHandle::preview_login_is_current;
-                if let Some(key) = app.archived_cloud_selection() {
-                    crate::boxed_future!(app.open_archived(tui, &mut backends, key, verify)).await;
-                }
-                app.update_cloud_rows(tui, &backends);
                 let has_queued_thread_events = app.has_queued_thread_events();
                 let can_read_terminal =
                     app.can_read_terminal_after_thread_switch(tui, &app_event_rx);
                 let thread_view = app.thread_views.current_mut();
                 let control = select! {
-                    (key, result) = app.agents_overview.cloud_rows.next() => {
-                        crate::boxed_future!(app.finish_cloud_row(tui, &mut backends, key, result)).await;
-                        AppRunControl::Continue
-                    }
                     // Leave the previous frame visible and let other app work run between batches.
                     Some(transition) = std::future::ready(app.pending_input_drain), if app.pending_input_drain.is_some() => {
                         app.finish_thread_input_drain(tui, transition);
@@ -1923,12 +1896,6 @@ See the Codex keymap documentation for supported actions and examples."
                             }
                             continue;
                         }
-                        if let AppEvent::FocusCloudTask(target) = event {
-                            let result = crate::boxed_future!(app.focus_cloud(tui, &mut backends, &target, verify)).await;
-                            app.chat_widget.resume_task_input();
-                            let Err(AppRunControl::Exit(reason)) = result else { continue };
-                            break Ok(reason);
-                        }
                         if let AppEvent::ResumeBackendSession(target) = event {
                             let thread_id = target.thread_id;
                             let result = app.resume_backend_session(tui, &mut backends, target).await;
@@ -1971,17 +1938,7 @@ See the Codex keymap documentation for supported actions and examples."
                                 let Some(slot) = backends.slot(*backend_id) else { continue };
                                 slot
                             }
-                            _ => match app.voice_backend_for_event(&event) {
-                                Some(owner) => {
-                                    // A parked call's backend may have disconnected. Never send
-                                    // its SDP, speech, or hangup through the displayed backend.
-                                    let Some(session) = backends.slot(owner) else {
-                                        continue;
-                                    };
-                                    session
-                                }
-                                None => displayed_session,
-                            },
+                            _ => displayed_session,
                         };
                         // A modal deferred behind a snapshot reset still needs its first frame
                         // and protected-input drain when replay completes.
@@ -2028,16 +1985,11 @@ See the Codex keymap documentation for supported actions and examples."
                             }
                             AppRunControl::Continue
                         } else if let Some(crate::tui::TerminalInput::Event(event)) = event {
-                            let is_input = matches!(
+                            if (matches!(
                                 &event,
                                 TuiEvent::Key(key)
                                     if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
-                            ) || matches!(&event, TuiEvent::Paste(_));
-                            if is_input {
-                                offer_recap = false;
-                                app.chat_widget.cancel_year_recap_check();
-                            }
-                            if is_input
+                            ) || matches!(&event, TuiEvent::Paste(_)))
                                 && !app.reconnect.offline
                                 && pending_startup_draft.is_none()
                                 && !waiting_for_initial_session_configured
@@ -2288,17 +2240,6 @@ See the Codex keymap documentation for supported actions and examples."
                                 &mut pending_startup_draft,
                                 &mut pending_startup_submission,
                             );
-                        }
-                        if offer_recap
-                            && pending_startup_draft.is_none()
-                            && !waiting_for_initial_session_configured
-                            && app.root_thread_id().is_some()
-                            && app.root_thread_id() == app.chat_widget.thread_id()
-                            && app_event_rx.is_empty()
-                            && !app.has_queued_startup_protected_request()
-                        {
-                            offer_recap = false;
-                            app.chat_widget.check_year_recap();
                         }
                         if terminal_color_probe_pending
                             && app.ready_for_terminal_color_probe(!app_event_rx.is_empty())

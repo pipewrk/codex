@@ -17,10 +17,6 @@ impl OverrideUsage {
         })
     }
 
-    pub(crate) fn contains(&self, key: &str) -> bool {
-        self.keys.contains(key)
-    }
-
     /// Dispatch prepends explicit root entries before expanding dedicated flags.
     pub fn explicit_entries(&self) -> usize {
         self.explicit_entries
