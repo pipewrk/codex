@@ -25,6 +25,9 @@ else
     if ! git -C "$work" diff --quiet; then
         [[ $(git -C "$work" diff --name-only) == codex-rs/Cargo.lock ]]
         git -C "$repo" show "$revision:codex-rs/Cargo.lock" | cmp - "$work/codex-rs/Cargo.lock"
+        # Exact bytes already exist in the merged commit. Clear only this
+        # disposable working-copy difference before switching to that commit.
+        git -C "$work" restore --source=HEAD --worktree -- codex-rs/Cargo.lock
     fi
     git -C "$work" switch --detach "$revision"
 fi
@@ -61,8 +64,8 @@ python3 scripts/build_codex_package.py --target x86_64-unknown-linux-gnu --cargo
     --bwrap-bin "$build/bwrap" --strip none
 node "$work/integration/tests/native-runtime-smoke.mjs" "$build/package/bin/codex"
 python3 "$work/integration/audit-features.py" "$build/package/bin/codex" "$work/integration/features.toml" --reconcile
-# Qualify the same artifact on Fedora before selecting it on either live host.
-"$work/integration/sync-native-package.sh" "$build/package" fedora
+# The release coordinator independently transfers and qualifies Fedora; an
+# offline host must not delay publishing the verified Atlas candidate.
 printf '%s\n' "$revision" > "$build/source-revision"
 "$here/publish-native-package.sh" "$build/package"
 printf '%s\n' "$fingerprint" > "$state/last-qualified-source.new"
