@@ -96,6 +96,8 @@ python3 scripts/build_codex_package.py --target x86_64-unknown-linux-gnu --cargo
     --bwrap-bin "$build/bwrap" --strip all --strip-tool /usr/bin/strip
 node "$here/tests/native-runtime-smoke.mjs" "$build/package/bin/codex" | tee "$build/package-smoke.log"
 test "$(grep -c '^PASS ' "$build/package-smoke.log")" = 6
+node --test "$here/tests/commission-probe.test.mjs" | tee "$build/commission-probe-test.log"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/tests/account-usage.test.py" 2>&1 | tee "$build/account-usage-test.log"
 node --test "$here/tests/worker-drain.test.mjs" | tee "$build/worker-drain-test.log"
 bash "$here/tests/release-contracts.test.sh" | tee "$build/release-contracts-test.log"
 python3 "$here/contracts/validate-examples.py" | tee "$build/contracts-test.log"
