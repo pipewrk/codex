@@ -1,0 +1,9 @@
+[Unit]
+Description=Start a native build when the integration branch changes
+
+[Path]
+PathChanged=%h/Repos/codex/.git/refs/heads/federated-workers
+Unit=codex-native-build.service
+
+[Install]
+WantedBy=paths.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Promote newly published Codex packages without waiting for the timer
+
+[Path]
+PathChanged=%h/.local/state/codex-release/desired-package
+Unit=codex-release-cycle.service
+
+[Install]
+WantedBy=paths.target
