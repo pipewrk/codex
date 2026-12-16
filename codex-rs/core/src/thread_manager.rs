@@ -2177,6 +2177,51 @@ impl ThreadManager {
         prepared: PreparedFork,
         inherited_history_visibility: InheritedHistoryVisibility,
     ) -> CodexResult<NewThread> {
+        self.fork_prepared_thread_inner(options, prepared, inherited_history_visibility, None)
+            .await
+    }
+
+    /// Fork a host-admitted account-bound thread using the native frozen
+    /// history reference and source reservation. The host must obtain
+    /// `prepared` from the authoritative store and authorise the caller;
+    /// creator metadata verifies identity, not permission to read history.
+    pub async fn fork_prepared_thread_with_auth(
+        &self,
+        options: StartThreadOptions,
+        prepared: PreparedFork,
+        inherited_history_visibility: InheritedHistoryVisibility,
+        auth_manager: Arc<AuthManager>,
+    ) -> CodexResult<NewThread> {
+        let stored = self
+            .state
+            .read_stored_thread(ReadThreadParams {
+                thread_id: prepared.source_thread_id,
+                include_archived: false,
+                include_history: false,
+            })
+            .await?;
+        verify_account_bound_history(
+            &options.config,
+            &auth_manager,
+            stored.creator_user_id.as_deref(),
+            stored.creator_account_id.as_deref(),
+        )?;
+        self.fork_prepared_thread_inner(
+            options,
+            prepared,
+            inherited_history_visibility,
+            Some(auth_manager),
+        )
+        .await
+    }
+
+    async fn fork_prepared_thread_inner(
+        &self,
+        options: StartThreadOptions,
+        prepared: PreparedFork,
+        inherited_history_visibility: InheritedHistoryVisibility,
+        account_auth: Option<Arc<AuthManager>>,
+    ) -> CodexResult<NewThread> {
         let history = InitialHistory::Resumed(ResumedHistory {
             history_revision: None,
             conversation_id: prepared.source_thread_id,
@@ -2197,7 +2242,7 @@ impl ThreadManager {
                     initial_history: history,
                     persistence: fork_persistence,
                 },
-                /*account_auth*/ None,
+                account_auth,
             )
             .await;
         drop(prepared);
@@ -2206,8 +2251,8 @@ impl ThreadManager {
 
     /// Fork a persisted account-bound thread after host admission. Read the
     /// original native record instead of trusting caller-supplied provenance.
-    /// This method uses copied legacy history; reference-backed fork admission
-    /// remains the responsibility of the prepared-fork integration.
+    /// This method uses copied legacy history; for reference-backed forks
+    /// use [`Self::fork_prepared_thread_with_auth`].
     pub async fn fork_account_bound_thread<S>(
         &self,
         snapshot: S,

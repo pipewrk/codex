@@ -861,7 +861,22 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
             secondary_token.clone(),
             "fixture-account-b",
         ),
-        ("secondary-resumed", secondary_token, "fixture-account-b"),
+        (
+            "secondary-resumed",
+            secondary_token.clone(),
+            "fixture-account-b",
+        ),
+        (
+            "paginated-source",
+            secondary_token.clone(),
+            "fixture-account-b",
+        ),
+        (
+            "paginated-fork",
+            secondary_token.clone(),
+            "fixture-account-b",
+        ),
+        ("paginated-resume", secondary_token, "fixture-account-b"),
     ];
     // Native ChatGPT requests use zstd. Reuse the native decoded request
     // recorder instead of matching compressed bytes as UTF-8.
@@ -1019,12 +1034,97 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
     assert_eq!(resumed.thread_id, id);
     checked_turn(&resumed.thread, "secondary-resumed").await?;
 
+    // Exercise the store's reference-backed fork and paginated resume
+    // independently of the copied legacy history path.
+    let paginated = test
+        .thread_manager
+        .start_thread_with_auth(
+            StartThreadOptions {
+                history_mode: Some(codex_protocol::protocol::ThreadHistoryMode::Paginated),
+                ..test.start_thread_options().await
+            },
+            Arc::clone(&secondary_manager),
+        )
+        .await?;
+    checked_turn(&paginated.thread, "paginated-source").await?;
+    paginated.thread.ensure_rollout_materialized().await;
+    paginated.thread.flush_rollout().await?;
+    let (options, _) = test
+        .thread_manager
+        .fork_options_from_parent(paginated.thread_id)
+        .await?;
+    let prepared = test
+        .thread_store
+        .prepare_fork(codex_thread_store::PrepareForkParams {
+            thread_id: paginated.thread_id,
+            boundary: codex_thread_store::ForkBoundary::Latest,
+        })
+        .await?;
+    assert!(
+        test.thread_manager
+            .fork_prepared_thread_with_auth(
+                options,
+                prepared,
+                codex_thread_store::InheritedHistoryVisibility::Full,
+                test.thread_manager.auth_manager(),
+            )
+            .await
+            .is_err()
+    );
+    let (options, _) = test
+        .thread_manager
+        .fork_options_from_parent(paginated.thread_id)
+        .await?;
+    let prepared = test
+        .thread_store
+        .prepare_fork(codex_thread_store::PrepareForkParams {
+            thread_id: paginated.thread_id,
+            boundary: codex_thread_store::ForkBoundary::Latest,
+        })
+        .await?;
+    let reference_fork = test
+        .thread_manager
+        .fork_prepared_thread_with_auth(
+            options,
+            prepared,
+            codex_thread_store::InheritedHistoryVisibility::Full,
+            Arc::clone(&secondary_manager),
+        )
+        .await?;
+    checked_turn(&reference_fork.thread, "paginated-fork").await?;
+    paginated.thread.shutdown_and_wait().await?;
+    test.thread_manager
+        .remove_thread(&paginated.thread_id)
+        .await;
+    let paginated_resume = test
+        .thread_manager
+        .resume_account_bound_thread(
+            test.config.clone(),
+            paginated.thread_id,
+            Arc::clone(&secondary_manager),
+            None,
+            ClientMcpExtensions::default(),
+        )
+        .await?;
+    assert_eq!(paginated_resume.thread_id, paginated.thread_id);
+    checked_turn(&paginated_resume.thread, "paginated-resume").await?;
+
     // Native history records the actual creator rather than the harness default.
     for (thread, user, account) in [
         (&test.codex, "fixture-user-a", "fixture-account-a"),
         (&resumed.thread, "fixture-user-b", "fixture-account-b"),
         (&fork.thread, "fixture-user-b", "fixture-account-b"),
         (&ordinary.thread, "fixture-user-a", "fixture-account-a"),
+        (
+            &reference_fork.thread,
+            "fixture-user-b",
+            "fixture-account-b",
+        ),
+        (
+            &paginated_resume.thread,
+            "fixture-user-b",
+            "fixture-account-b",
+        ),
     ] {
         thread.ensure_rollout_materialized().await;
         thread.flush_rollout().await?;
