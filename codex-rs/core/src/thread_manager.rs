@@ -598,6 +598,15 @@ impl AccountAdmission {
             owner,
         })
     }
+
+    pub fn is_current(&self) -> bool {
+        self.owner.is_current()
+    }
+}
+
+struct AccountGuardianDomain {
+    admission: AccountAdmission,
+    loader: Arc<dyn GuardianPolicyLoader>,
 }
 
 fn account_changed() -> CodexErr {
@@ -3007,9 +3016,11 @@ impl ThreadManagerState {
         (options.client_mcp_extensions, options.prompt_cache_key) =
             self.inherited_child_settings(parent_thread_id).await;
         let forked = matches!(options.initial_history, InitialHistory::Forked(_));
-        let (auth_manager, runtime_auth) = self.inherited_child_auth(parent_thread_id).await;
+        let (auth_manager, runtime_auth, account_owner) =
+            self.inherited_child_auth(parent_thread_id).await?;
         let mut request = ThreadSpawnRequest::new(options, auth_manager, agent_control);
         request.inherited_runtime_auth = Some(runtime_auth);
+        request.account_owner = account_owner;
         request.parent_thread_id = parent_thread_id;
         request.inherited_exec_policy = inherited_exec_policy;
         request.child_service_tier = spawn_service_tier.map(ChildServiceTier::Requested);
@@ -3031,9 +3042,11 @@ impl ThreadManagerState {
         options.reserved_thread_id.ok_or_else(|| {
             CodexErr::InvalidRequest("prepared child startup requires a reserved thread ID".into())
         })?;
-        let (auth_manager, runtime_auth) = self.inherited_child_auth(Some(parent_thread_id)).await;
+        let (auth_manager, runtime_auth, account_owner) =
+            self.inherited_child_auth(Some(parent_thread_id)).await?;
         let mut request = ThreadSpawnRequest::new(options, auth_manager, agent_control);
         request.inherited_runtime_auth = Some(runtime_auth);
+        request.account_owner = account_owner;
         request.ready_notification = ThreadReadyNotification::Defer;
         request.parent_thread_id = Some(parent_thread_id);
         let history_initialization = match &request.options.initial_history {
@@ -3106,9 +3119,11 @@ impl ThreadManagerState {
                 .thread_extension_init
                 .insert(RequiredResumeSessionId(session_id));
         }
-        let (auth_manager, runtime_auth) = self.inherited_child_auth(parent_thread_id).await;
+        let (auth_manager, runtime_auth, account_owner) =
+            self.inherited_child_auth(parent_thread_id).await?;
         let mut request = ThreadSpawnRequest::new(options, auth_manager, agent_control);
         request.inherited_runtime_auth = Some(runtime_auth);
+        request.account_owner = account_owner;
         request.parent_thread_id = parent_thread_id;
         request.child_service_tier = Some(ChildServiceTier::Reload);
         request.inherited_environments = inherited_environments;
@@ -3152,18 +3167,36 @@ impl ThreadManagerState {
     async fn inherited_child_auth(
         &self,
         parent_thread_id: Option<ThreadId>,
-    ) -> (Arc<AuthManager>, crate::runtime_auth::RuntimeAuthSlot) {
-        let threads = self.threads.read().await;
-        match parent_thread_id.and_then(|id| threads.get(&id)) {
-            Some(parent) => (
-                Arc::clone(&parent.session.services.auth_manager),
-                Arc::clone(&parent.session.services.runtime_auth),
-            ),
-            None => (
+    ) -> CodexResult<(
+        Arc<AuthManager>,
+        crate::runtime_auth::RuntimeAuthSlot,
+        Option<AuthOwner>,
+    )> {
+        let Some(parent_id) = parent_thread_id else {
+            return Ok((
                 Arc::clone(&self.auth_manager),
                 Arc::clone(&self.runtime_auth),
-            ),
+                None,
+            ));
+        };
+        let threads = self.threads.read().await;
+        let parent = threads.get(&parent_id).ok_or_else(|| {
+            CodexErr::InvalidRequest(format!(
+                "cannot inherit account context from unloaded parent {parent_id}"
+            ))
+        })?;
+        let admission = parent.thread_extension_data().get::<AccountAdmission>();
+        if admission
+            .as_ref()
+            .is_some_and(|binding| !binding.is_current())
+        {
+            return Err(account_changed());
         }
+        Ok((
+            Arc::clone(&parent.session.services.auth_manager),
+            Arc::clone(&parent.session.services.runtime_auth),
+            admission.map(|binding| binding.owner.clone()),
+        ))
     }
 
     async fn inherited_child_settings(
@@ -3511,6 +3544,34 @@ impl ThreadManagerState {
                     });
                 }
                 ThreadRegistry::remove(&mut threads, &resumed.conversation_id);
+            }
+        }
+        if matches!(&initial_history, InitialHistory::Resumed(_))
+            && let Some(meta) =
+                initial_history
+                    .get_rollout_items()
+                    .iter()
+                    .find_map(|item| match item {
+                        RolloutItem::SessionMeta(line) => Some(&line.meta),
+                        _ => None,
+                    })
+            && meta.account_scoped
+        {
+            let auth = auth_manager
+                .auth_cached()
+                .filter(CodexAuth::is_chatgpt_auth);
+            if auth.as_ref().is_none_or(|auth| {
+                meta.creator_user_id
+                    .as_ref()
+                    .is_some_and(|id| auth.get_chatgpt_user_id().as_ref() != Some(id))
+                    || meta
+                        .creator_account_id
+                        .as_ref()
+                        .is_some_and(|id| auth.get_account_id().as_ref() != Some(id))
+            }) {
+                return Err(CodexErr::InvalidRequest(
+                    "resume requires admission of the source thread's account".to_owned(),
+                ));
             }
         }
         if !session_source.is_internal()

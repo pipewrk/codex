@@ -311,6 +311,56 @@ async fn guardian_publication_is_account_bound() -> anyhow::Result<()> {
         Some("secondary-after")
     );
 
+    // A named missing parent must not acquire primary credentials.
+    let missing_parent = ThreadId::new();
+    let missing = manager
+        .state
+        .inherited_child_auth(Some(missing_parent))
+        .await;
+    assert!(
+        matches!(missing.as_ref().err().map(|error| error.details()),
+        Some(CodexErrorDetails::InvalidRequest(message))
+            if message == &format!("cannot inherit account context from unloaded parent {missing_parent}"))
+    );
+    let (inherited, _, owner) = manager
+        .state
+        .inherited_child_auth(Some(second.thread_id))
+        .await?;
+    assert!(Arc::ptr_eq(&inherited, &secondary_auth));
+    assert!(owner.as_ref() == Some(&admission.owner));
+
+    // An existing scoped header must not be resumed by an unrelated owner.
+    let scoped_id = ThreadId::new();
+    let history = InitialHistory::Resumed(ResumedHistory {
+        history_revision: None,
+        conversation_id: scoped_id,
+        history: Arc::new(vec![RolloutItem::SessionMeta(SessionMetaLine {
+            meta: SessionMeta {
+                id: scoped_id,
+                session_id: scoped_id.into(),
+                account_scoped: true,
+                creator_user_id: Some("fixture-secondary-user".to_owned()),
+                creator_account_id: Some("fixture-secondary-workspace".to_owned()),
+                ..Default::default()
+            },
+            git: None,
+        })]),
+        rollout_path: None,
+    });
+    let result = manager
+        .resume_thread_with_history(
+            primary.clone(),
+            history,
+            Arc::clone(&primary_auth),
+            None,
+            ClientMcpExtensions::default(),
+        )
+        .await;
+    assert!(matches!(result.as_ref().err().map(|error| error.details()),
+        Some(CodexErrorDetails::InvalidRequest(message))
+            if message == "resume requires admission of the source thread's account"));
+    assert!(!manager.list_thread_ids().await.contains(&scoped_id));
+
     // A named but unregistered account must not borrow the default loader.
     let unknown = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("fixture-unknown"));
     let mut unknown_config = secondary.clone();
