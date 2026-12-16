@@ -848,7 +848,17 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
             primary_token,
             "fixture-account-a",
         ),
-        ("secondary-child", secondary_token, "fixture-account-b"),
+        (
+            "secondary-child",
+            secondary_token.clone(),
+            "fixture-account-b",
+        ),
+        (
+            "secondary-fork",
+            secondary_token.clone(),
+            "fixture-account-b",
+        ),
+        ("secondary-resumed", secondary_token, "fixture-account-b"),
     ];
     // Native ChatGPT requests use zstd. Reuse the native decoded request
     // recorder instead of matching compressed bytes as UTF-8.
@@ -857,8 +867,8 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
         let matched = expected_for_response.iter().find(|(label, _, _)| {
             request
                 .message_input_texts("user")
-                .iter()
-                .any(|text| text == label)
+                .last()
+                .is_some_and(|text| text == label)
         });
         let Some((label, token, account)) = matched else {
             return ResponseTemplate::new(400);
@@ -926,7 +936,7 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
                 let requests = recorder.requests();
                 let observed = |label: &str| {
                     requests.iter().any(|request| {
-                        request.message_input_texts("user").iter().any(|text| text == label)
+                        request.message_input_texts("user").last().is_some_and(|text| text == label)
                     })
                 };
                 assert!(
@@ -945,11 +955,72 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
     checked_turn(&ordinary.thread, "default-after-secondary").await?;
     checked_turn(&child.thread, "secondary-child").await?;
     child.thread.shutdown_and_wait().await?;
+    other.thread.ensure_rollout_materialized().await;
+    other.thread.flush_rollout().await?;
+    let source_path = other.thread.rollout_path().context("secondary rollout")?;
+    let (fork_options, _) = test
+        .thread_manager
+        .fork_options_from_parent(other.thread_id)
+        .await?;
+    // Ordinary fork must not implicitly acquire or replace the secondary identity.
+    assert!(
+        test.thread_manager
+            .fork_legacy_thread(
+                codex_core::ForkSnapshot::Interrupted,
+                fork_options,
+                source_path.clone(),
+            )
+            .await
+            .is_err()
+    );
+    let (fork_options, _) = test
+        .thread_manager
+        .fork_options_from_parent(other.thread_id)
+        .await?;
+    let fork = test
+        .thread_manager
+        .fork_account_bound_thread(
+            codex_core::ForkSnapshot::Interrupted,
+            fork_options,
+            other.thread_id,
+            Arc::clone(&secondary_manager),
+        )
+        .await?;
+    checked_turn(&fork.thread, "secondary-fork").await?;
+
+    let id = other.thread_id;
+    other.thread.shutdown_and_wait().await?;
+    test.thread_manager.remove_thread(&id).await;
+    assert!(
+        test.thread_manager
+            .resume_account_bound_thread(
+                test.config.clone(),
+                id,
+                test.thread_manager.auth_manager(),
+                None,
+                ClientMcpExtensions::default(),
+            )
+            .await
+            .is_err()
+    );
+    let resumed = test
+        .thread_manager
+        .resume_account_bound_thread(
+            test.config.clone(),
+            id,
+            Arc::clone(&secondary_manager),
+            None,
+            ClientMcpExtensions::default(),
+        )
+        .await?;
+    assert_eq!(resumed.thread_id, id);
+    checked_turn(&resumed.thread, "secondary-resumed").await?;
 
     // Native history records the actual creator rather than the harness default.
     for (thread, user, account) in [
         (&test.codex, "fixture-user-a", "fixture-account-a"),
-        (&other.thread, "fixture-user-b", "fixture-account-b"),
+        (&resumed.thread, "fixture-user-b", "fixture-account-b"),
+        (&fork.thread, "fixture-user-b", "fixture-account-b"),
         (&ordinary.thread, "fixture-user-a", "fixture-account-a"),
     ] {
         thread.ensure_rollout_materialized().await;
@@ -972,8 +1043,8 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
             .filter(|request| {
                 request
                     .message_input_texts("user")
-                    .iter()
-                    .any(|text| text == label)
+                    .last()
+                    .is_some_and(|text| text == label)
             })
             .collect();
         assert_eq!(matched.len(), 1, "request count for {label}");

@@ -8,13 +8,14 @@ use anyhow::{Context, Result, ensure};
 use codex_arg0::Arg0DispatchPaths;
 use codex_config::NoopThreadConfigLoader;
 use codex_core::config::{Config, ConfigOverrides, ThreadStoreConfig};
-use codex_core::{NewThread, StartThreadOptions, ThreadManager, TurnInputRequest};
+use codex_core::{ForkSnapshot, NewThread, StartThreadOptions, ThreadManager, TurnInputRequest};
 use codex_exec_server::{EnvironmentManager, ExecServerRuntimeOptions};
 use codex_login::{AuthManager, GatewayLoginControl};
 use codex_model_provider::ProviderAuthContext;
 use codex_models_manager::manager::ModelCatalogSettings;
 use codex_protocol::config_types::SandboxMode;
-use codex_protocol::protocol::{AskForApproval, EventMsg, SessionSource};
+use codex_protocol::mcp::ClientMcpExtensions;
+use codex_protocol::protocol::{AskForApproval, EventMsg, SessionSource, ThreadHistoryMode};
 use codex_protocol::user_input::UserInput;
 
 use crate::config_manager::ConfigManager;
@@ -51,7 +52,7 @@ async fn account(
             ConfigOverrides {
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_mode: Some(SandboxMode::ReadOnly),
-                ephemeral: Some(true),
+                ephemeral: Some(false),
                 model_provider: Some("openai".to_owned()),
                 ..Default::default()
             },
@@ -77,7 +78,8 @@ async fn account(
         "native requirements did not admit read-only qualification"
     );
     // The real account homes remain the credential and configuration sources.
-    // Only these bounded test transcripts use non-persistent native storage.
+    // The native records live only in this process's memory, permitting a
+    // real-account unload/resume/fork without writing into production history.
     config.experimental_thread_store = ThreadStoreConfig::InMemory {
         id: "real-account-qualification".to_owned(),
     };
@@ -218,17 +220,18 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
         None,
         None,
     );
+    let options = |config| StartThreadOptions {
+        history_mode: Some(ThreadHistoryMode::Legacy),
+        ..StartThreadOptions::new(config)
+    };
     let first = manager
-        .start_thread(StartThreadOptions::new(primary_config))
+        .start_thread(options(primary_config.clone()))
         .await?;
     let second = manager
-        .start_thread_with_auth(
-            StartThreadOptions::new(secondary_config),
-            secondary_auth.clone(),
-        )
+        .start_thread_with_auth(options(secondary_config.clone()), secondary_auth.clone())
         .await?;
     ensure!(first.thread_id != second.thread_id);
-    for (root, expected) in [(&first, &primary_auth), (&second, &secondary_auth)] {
+    let check_owner = |root: &NewThread, expected: &Arc<AuthManager>| -> Result<()> {
         let provider = root
             .thread
             .thread_extension_data()
@@ -238,48 +241,92 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
             Arc::ptr_eq(&provider.credentials, expected),
             "incorrect native owner"
         );
-    }
-
-    let result = tokio::time::timeout(Duration::from_secs(90), async {
-        tokio::join!(
+        Ok(())
+    };
+    let result = tokio::time::timeout(Duration::from_secs(120), async {
+        check_owner(&first, &primary_auth)?;
+        check_owner(&second, &secondary_auth)?;
+        let (a, b) = tokio::try_join!(
             actual_turn(&first, "PRIMARY_NATIVE_OK"),
             actual_turn(&second, "SECONDARY_NATIVE_OK")
-        )
+        )?;
+        ensure!(a.0 < b.1 && b.0 < a.1, "real turns did not overlap");
+        ensure!(
+            a.2 > 0 && b.2 > 0,
+            "both turns must report actual token usage"
+        );
+        second.thread.ensure_rollout_materialized().await;
+        second.thread.flush_rollout().await?;
+        let (fork_options, _) = manager.fork_options_from_parent(second.thread_id).await?;
+        let fork = manager
+            .fork_account_bound_thread(
+                ForkSnapshot::Interrupted,
+                fork_options,
+                second.thread_id,
+                secondary_auth.clone(),
+            )
+            .await?;
+        check_owner(&fork, &secondary_auth)?;
+        let (_, _, fork_usage) = actual_turn(&fork, "SECONDARY_FORK_OK").await?;
+        ensure!(fork_usage > 0, "fork did not report token usage");
+        second.thread.shutdown_and_wait().await?;
+        manager.remove_thread(&second.thread_id).await;
+        ensure!(
+            manager
+                .resume_account_bound_thread(
+                    primary_config.clone(),
+                    second.thread_id,
+                    primary_auth.clone(),
+                    None,
+                    ClientMcpExtensions::default(),
+                )
+                .await
+                .is_err(),
+            "wrong-account resume must fail before inference"
+        );
+        let resumed = manager
+            .resume_account_bound_thread(
+                secondary_config.clone(),
+                second.thread_id,
+                secondary_auth.clone(),
+                None,
+                ClientMcpExtensions::default(),
+            )
+            .await?;
+        ensure!(
+            resumed.thread_id == second.thread_id,
+            "resume changed native thread identity"
+        );
+        check_owner(&resumed, &secondary_auth)?;
+        let (_, _, resume_usage) = actual_turn(&resumed, "SECONDARY_RESUME_OK").await?;
+        ensure!(resume_usage > 0, "resumed turn did not report token usage");
+        Ok::<_, anyhow::Error>(serde_json::json!({
+            "distinct_chatgpt_users": true,
+            "distinct_policy_controllers": true,
+            "same_native_thread_manager": true,
+            "native_turns_overlap": true,
+            "primary_tokens": a.2,
+            "secondary_tokens": b.2,
+            "primary_model": first.session_configured.model,
+            "secondary_model": second.session_configured.model,
+            "secondary_fork_completed": true,
+            "secondary_fork_reported_tokens": fork_usage,
+            "secondary_unloaded_resume_completed": true,
+            "secondary_resume_reported_tokens": resume_usage,
+            "wrong_account_resume_denied": true,
+            "history_store": "native_in_memory",
+        }))
     })
     .await;
-    // Always close these test roots; never interrupt unrelated live threads.
-    let cleanup = tokio::time::timeout(Duration::from_secs(15), async {
-        tokio::join!(
-            first.thread.shutdown_and_wait(),
-            second.thread.shutdown_and_wait()
-        )
-    })
-    .await;
-    let (first_result, second_result) = result?;
-    let (a_start, a_end, a_usage) = first_result?;
-    let (b_start, b_end, b_usage) = second_result?;
-    let (a_closed, b_closed) = cleanup?;
-    a_closed?;
-    b_closed?;
+    // This manager belongs exclusively to the acceptance test, not the live daemon.
+    let cleanup = manager
+        .shutdown_all_threads_bounded(Duration::from_secs(15))
+        .await;
     ensure!(
-        a_start < b_end && b_start < a_end,
-        "real turns did not overlap"
+        cleanup.submit_failed.is_empty() && cleanup.timed_out.is_empty(),
+        "qualification thread cleanup failed"
     );
-    // No identities or credential material appear in the receipt.
-    ensure!(
-        a_usage > 0 && b_usage > 0,
-        "both turns must report actual token usage"
-    );
-    let receipt = serde_json::json!({
-        "distinct_chatgpt_users": true,
-        "distinct_policy_controllers": true,
-        "same_native_thread_manager": true,
-        "native_turns_overlap": true,
-        "primary_tokens": a_usage,
-        "secondary_tokens": b_usage,
-        "primary_model": first.session_configured.model,
-        "secondary_model": second.session_configured.model,
-    });
+    let receipt = result??;
     std::fs::write(
         std::env::var_os("CODEX_QUALIFY_RECEIPT").context("CODEX_QUALIFY_RECEIPT")?,
         serde_json::to_vec_pretty(&receipt)?,

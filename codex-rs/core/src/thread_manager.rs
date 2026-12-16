@@ -1877,6 +1877,47 @@ impl ThreadManager {
             .await
     }
 
+    /// Cold-resume a persisted account-bound thread using the identity resolved
+    /// by the trusted host. Creator provenance verifies the binding; it does
+    /// not grant the caller authority to use this account or read the history.
+    pub async fn resume_account_bound_thread(
+        &self,
+        config: Config,
+        thread_id: ThreadId,
+        auth_manager: Arc<AuthManager>,
+        parent_trace: Option<W3cTraceContext>,
+        client_mcp_extensions: ClientMcpExtensions,
+    ) -> CodexResult<NewThread> {
+        if self.get_thread(thread_id).await.is_ok() {
+            return Err(CodexErr::InvalidRequest(
+                "account-bound cold resume requires an unloaded thread".to_owned(),
+            ));
+        }
+        let stored = self
+            .state
+            .read_stored_thread(ReadThreadParams {
+                thread_id,
+                include_archived: false,
+                include_history: true,
+            })
+            .await?;
+        verify_account_bound_history(
+            &config,
+            &auth_manager,
+            stored.creator_user_id.as_deref(),
+            stored.creator_account_id.as_deref(),
+        )?;
+        let history = stored_thread_to_initial_history(stored, None)?;
+        self.resume_thread_with_history(
+            config,
+            history,
+            auth_manager,
+            parent_trace,
+            client_mcp_extensions,
+        )
+        .await
+    }
+
     pub(crate) async fn start_thread_with_user_shell_override_for_tests(
         &self,
         config: Config,
@@ -2101,6 +2142,7 @@ impl ThreadManager {
                 initial_history: history,
                 persistence: ForkPersistence::Copied,
             },
+            /*account_auth*/ None,
         )
         .await
     }
@@ -2132,16 +2174,64 @@ impl ThreadManager {
                     initial_history: history,
                     persistence: fork_persistence,
                 },
+                /*account_auth*/ None,
             )
             .await;
         drop(prepared);
         result
     }
 
+    /// Fork a persisted account-bound thread after host admission. Read the
+    /// original native record instead of trusting caller-supplied provenance.
+    /// This method uses copied legacy history; reference-backed fork admission
+    /// remains the responsibility of the prepared-fork integration.
+    pub async fn fork_account_bound_thread<S>(
+        &self,
+        snapshot: S,
+        options: StartThreadOptions,
+        source_thread_id: ThreadId,
+        auth_manager: Arc<AuthManager>,
+    ) -> CodexResult<NewThread>
+    where
+        S: Into<ForkSnapshot>,
+    {
+        let stored = self
+            .state
+            .read_stored_thread(ReadThreadParams {
+                thread_id: source_thread_id,
+                include_archived: false,
+                include_history: true,
+            })
+            .await?;
+        if stored.history_mode != ThreadHistoryMode::Legacy {
+            return Err(CodexErr::InvalidRequest(
+                "reference-backed forks require the native prepared-fork contract".to_owned(),
+            ));
+        }
+        verify_account_bound_history(
+            &options.config,
+            &auth_manager,
+            stored.creator_user_id.as_deref(),
+            stored.creator_account_id.as_deref(),
+        )?;
+        let history = stored_thread_to_initial_history(stored, None)?;
+        self.fork_thread_with_initial_history(
+            options,
+            ForkHistory {
+                snapshot: snapshot.into(),
+                initial_history: history,
+                persistence: ForkPersistence::Copied,
+            },
+            Some(auth_manager),
+        )
+        .await
+    }
+
     async fn fork_thread_with_initial_history(
         &self,
         mut options: StartThreadOptions,
         fork_history: ForkHistory,
+        account_auth: Option<Arc<AuthManager>>,
     ) -> CodexResult<NewThread> {
         let ForkHistory {
             snapshot,
@@ -2173,6 +2263,18 @@ impl ThreadManager {
                 options.thread_instructions_provider.clone(),
             )
             .await;
+        // A loaded non-default source cannot be forked through the legacy
+        // default-account route. The trusted host must admit the original
+        // account explicitly; source visibility alone is not account authority.
+        if let Some(source) = source.as_ref() {
+            let owner = &source.session.services.auth_manager;
+            let selected = account_auth.as_ref().unwrap_or(&self.state.auth_manager);
+            if !Arc::ptr_eq(owner, selected) {
+                return Err(CodexErr::InvalidRequest(
+                    "fork requires admission of the source thread's account".to_owned(),
+                ));
+            }
+        }
         let fork_model_id_mapping =
             source.map(|thread| Arc::clone(&thread.session.services.model_id_mapping));
         let multi_agent_version = self
@@ -2214,8 +2316,8 @@ impl ThreadManager {
             );
         }
         let agent_control = self.agent_control_for_config(&options.config);
-        let mut request =
-            ThreadSpawnRequest::new(options, Arc::clone(&self.state.auth_manager), agent_control);
+        let auth_manager = account_auth.unwrap_or_else(|| Arc::clone(&self.state.auth_manager));
+        let mut request = ThreadSpawnRequest::new(options, auth_manager, agent_control);
         request.forked_from_thread_id = source_thread_id;
         request.fork_persistence = fork_persistence;
         request.inherited_instructions = Some(instructions);
@@ -3571,6 +3673,36 @@ impl ThreadManagerState {
     pub(crate) fn notify_thread_created(&self, thread_id: ThreadId) {
         let _ = self.thread_created_tx.send(thread_id);
     }
+}
+
+/// Creator provenance is a durable identity check, not an access grant.
+fn verify_account_bound_history(
+    config: &Config,
+    auth_manager: &AuthManager,
+    creator_user_id: Option<&str>,
+    creator_account_id: Option<&str>,
+) -> CodexResult<()> {
+    if config.application_network_policy != auth_manager.application_network_policy() {
+        return Err(CodexErr::InvalidRequest(
+            "thread configuration and authentication must share the account network policy"
+                .to_owned(),
+        ));
+    }
+    let auth = auth_manager
+        .auth_cached()
+        .filter(CodexAuth::is_chatgpt_auth);
+    let matches = auth.as_ref().is_some_and(|auth| {
+        creator_user_id.is_some()
+            && creator_account_id.is_some()
+            && auth.get_chatgpt_user_id().as_deref() == creator_user_id
+            && auth.get_account_id().as_deref() == creator_account_id
+    });
+    if !matches {
+        return Err(CodexErr::InvalidRequest(
+            "the original authenticated account and workspace are required".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn stored_thread_to_initial_history(
