@@ -98,6 +98,9 @@ try{
     assert.equal(start.approvalsReviewer,'auto_review');
     assert.equal(start.reasoningEffort,'high');
     const threadId=start.thread.id;
+    const usage=await rpc('account/rateLimits/read',{threadId,excludeResetCreditDetails:true});
+    assert.equal(usage.accountId,account);
+    assert.equal(usage.ordinaryUsageAllowed,true);
     const before=usageReads;
     const turn=await rpc('turn/start',{threadId,input:[{type:'text',text:'Reply with exactly OK.'}]});
     const end=await wait(m=>m.method==='turn/completed'&&m.params.threadId===threadId&&m.params.turn.id===turn.turn.id);
@@ -108,6 +111,9 @@ try{
     assert.deepEqual(violations,[]);
     console.log('PASS eligible native account completed OK using the same synthetic identity');
     allowed=false;
+    const exhausted=await rpc('account/rateLimits/read',{threadId,excludeResetCreditDetails:true});
+    assert.equal(exhausted.accountId,account);
+    assert.equal(exhausted.ordinaryUsageAllowed,false);
     await assert.rejects(rpc('turn/start',{threadId,input:[{type:'text',text:'Must not run'}]}),/ordinary worker usage blocked/);
     await assert.rejects(rpc('thread/start',{cwd,ephemeral:true,environments:[]}),/ordinary worker usage blocked/);
     assert.equal(modelRequests,1);

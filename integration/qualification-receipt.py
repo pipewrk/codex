@@ -22,6 +22,7 @@ CHECKS = {
 GUARDIAN_CHECK = {"guardian_account": ("guardian-account-test.log", r"test result: ok\. 1 passed; 0 failed;")}
 WORKER_CHECK = {"ordinary_worker_rpc": ("ordinary-worker-rpc-test.log", r"test result: ok\. 1 passed; 0 failed;")}
 WORKER_SMOKE = {"ordinary_worker_native_smoke": ("ordinary-worker-native-smoke.log", r"^PASS ")}
+THREAD_USAGE_OWNER = {"thread_usage_owner": ("thread-usage-owner-test.log", r"test result: ok\. 1 passed; 0 failed;")}
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -32,7 +33,7 @@ def require(condition, message):
 
 def create(build, digest):
     results = {}
-    for name, (filename, pattern) in (CHECKS | GUARDIAN_CHECK | WORKER_CHECK | WORKER_SMOKE).items():
+    for name, (filename, pattern) in (CHECKS | GUARDIAN_CHECK | WORKER_CHECK | WORKER_SMOKE | THREAD_USAGE_OWNER).items():
         path = build / filename
         matches = re.findall(pattern, path.read_text(), re.M)
         require(len(matches) == ({"package_smoke": 6, "release_contracts": 3, "ordinary_worker_native_smoke": 2}.get(name, 1)), f"Missing or ambiguous {name} result")
@@ -47,7 +48,7 @@ def create(build, digest):
     require(COMMIT.fullmatch(revision), "Invalid source revision")
     require(HEX.fullmatch(fingerprint) and HEX.fullmatch(digest), "Invalid digest")
     data = {
-        "schema_version": 4, "mode": "qualified", "source_revision": revision,
+        "schema_version": 5, "mode": "qualified", "source_revision": revision,
         "qualification_fingerprint": fingerprint, "package_sha256": digest,
         "profile_sha256": sha(build / "features.toml"),
         "build_inputs_sha256": sha(build / "build-inputs.txt"),
@@ -58,7 +59,7 @@ def create(build, digest):
 
 def verify(path, digest, profile):
     data = json.loads(path.read_text())
-    require(data.get("schema_version") in (1, 2, 3, 4), "Unsupported receipt schema")
+    require(data.get("schema_version") in (1, 2, 3, 4, 5), "Unsupported receipt schema")
     require(data.get("package_sha256") == digest and HEX.fullmatch(digest), "Package receipt mismatch")
     require(data.get("profile_sha256") == sha(profile), "Feature profile receipt mismatch")
     mode = data.get("mode")
@@ -71,6 +72,8 @@ def verify(path, digest, profile):
             required = required | WORKER_CHECK
         if data["schema_version"] >= 4:
             required = required | WORKER_SMOKE
+        if data["schema_version"] >= 5:
+            required = required | THREAD_USAGE_OWNER
         for name in required:
             result = data.get("checks", {}).get(name, {})
             require(result.get("status") == "passed" and HEX.fullmatch(result.get("log_sha256", "")), f"Missing {name} evidence")

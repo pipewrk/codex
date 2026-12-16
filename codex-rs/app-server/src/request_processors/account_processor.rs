@@ -1281,6 +1281,7 @@ impl AccountRequestProcessor {
         &self,
         params: GetAccountRateLimitsParams,
     ) -> Result<GetAccountRateLimitsResponse, JSONRPCErrorError> {
+        let mut retained_owner = None;
         if let Some(thread_id) = params.thread_id.as_deref() {
             let thread_id = ThreadId::from_string(thread_id)
                 .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
@@ -1289,13 +1290,33 @@ impl AccountRequestProcessor {
                 .get_thread(thread_id)
                 .await
                 .map_err(|_| invalid_request(format!("thread not found: {thread_id}")))?;
+            // A thread ID is not an independent account authorisation.
+            // Until the host supplies such a grant, do not report default
+            // usage for a thread owned by another credential source.
+            let thread_auth = thread.mcp_manager().auth_manager();
+            let owner = thread
+                .thread_extension_data()
+                .get::<codex_core::AccountAdmission>();
+            check_thread_usage_owner(&self.auth_manager, &thread_auth, owner.as_deref())?;
+            retained_owner = owner;
             let config = thread.config().await;
             self.config_manager
                 .check_thread_model_provider(&config)
                 .await
                 .map_err(|err| config_load_error(&err))?;
             if config.model_provider.usage_url.is_some() {
-                return usage::read(&config, Arc::clone(&self.auth_manager)).await;
+                check_thread_usage_owner(
+                    &self.auth_manager,
+                    &thread_auth,
+                    retained_owner.as_deref(),
+                )?;
+                let result = usage::read(&config, Arc::clone(&self.auth_manager)).await;
+                check_thread_usage_owner(
+                    &self.auth_manager,
+                    &thread_auth,
+                    retained_owner.as_deref(),
+                )?;
+                return result;
             }
             if !provider_uses_first_party_auth_path(&config.model_provider) {
                 return Err(usage::unavailable(&config.model_provider_id));
@@ -1312,7 +1333,18 @@ impl AccountRequestProcessor {
             return usage::read(&config, Arc::clone(&self.auth_manager)).await;
         }
 
-        self.read_native_account_rate_limits(&config, params).await
+        check_thread_usage_owner(
+            &self.auth_manager,
+            &self.auth_manager,
+            retained_owner.as_deref(),
+        )?;
+        let result = self.read_native_account_rate_limits(&config, params).await;
+        check_thread_usage_owner(
+            &self.auth_manager,
+            &self.auth_manager,
+            retained_owner.as_deref(),
+        )?;
+        result
     }
 
     async fn read_native_account_rate_limits(
@@ -1839,6 +1871,28 @@ pub(crate) async fn clear_account_configuration(
     Ok(())
 }
 
+/// Do not accidentally attribute another worker's usage to the default
+/// account. A retained binding must still match the current native owner.
+fn check_thread_usage_owner(
+    default_auth: &Arc<AuthManager>,
+    thread_auth: &Arc<AuthManager>,
+    retained: Option<&codex_core::AccountAdmission>,
+) -> Result<(), JSONRPCErrorError> {
+    if !Arc::ptr_eq(default_auth, thread_auth) {
+        return Err(invalid_request(
+            "independent worker usage requires an authorised account context",
+        ));
+    }
+    if let Some(retained) = retained {
+        let current = codex_core::AccountAdmission::capture(Arc::clone(thread_auth))
+            .map_err(|_| invalid_request("thread usage account unavailable"))?;
+        if !retained.same_owner(&current) {
+            return Err(invalid_request("thread usage account changed"));
+        }
+    }
+    Ok(())
+}
+
 // Missing permission is not availability; credits and percentages do not
 // override the backend's ordinary entitlement decision.
 fn check_ordinary_worker_permission(
@@ -1875,6 +1929,26 @@ mod tests {
     use codex_backend_client::TokenUsageProfileStats;
     use http::StatusCode;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn thread_usage_cannot_borrow_default_account() {
+        // Identical credentials in two separate native sources are still
+        // distinct ownership contexts. Use the existing disposable fixture.
+        let auth = || {
+            AuthManager::from_auth_for_testing(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+        };
+        let primary = auth();
+        let independent = auth();
+        let retained =
+            codex_core::AccountAdmission::capture(primary.clone()).expect("primary binding");
+        let foreign = codex_core::AccountAdmission::capture(independent.clone())
+            .expect("independent binding");
+        assert!(check_thread_usage_owner(&primary, &primary, Some(&retained)).is_ok());
+        assert!(check_thread_usage_owner(&primary, &primary, None).is_ok());
+        assert!(check_thread_usage_owner(&primary, &independent, Some(&foreign)).is_err());
+        assert!(check_thread_usage_owner(&primary, &primary, Some(&foreign)).is_err());
+        assert!(check_thread_usage_owner(&primary, &independent, None).is_err());
+    }
 
     #[test]
     fn ordinary_worker_admission_requires_matching_current_entitlement() {

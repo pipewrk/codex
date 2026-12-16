@@ -87,6 +87,8 @@ grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$build/guardian-account-test.l
 cargo test --locked -p codex-core --test all suite::runtime_auth::explicitly_authenticated_roots_keep_their_own_credentials -- --exact --nocapture | tee "$build/core-test.log"
 grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$build/core-test.log"
 cargo build --locked --profile dev --bin codex --bin codex-exec-server --bin codex-code-mode-host
+cargo test --locked -p codex-app-server --lib thread_usage_cannot_borrow_default_account -- --nocapture | tee "$build/thread-usage-owner-test.log"
+grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$build/thread-usage-owner-test.log"
 cargo test --locked -p codex-app-server --test all suite::v2::rate_limits_identity::ordinary_worker_rpc_rejects_exhausted_account_before_start -- --exact --nocapture | tee "$build/ordinary-worker-rpc-test.log"
 grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$build/ordinary-worker-rpc-test.log"
 # Package the actual built binaries; no second target compilation.
