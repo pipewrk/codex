@@ -165,6 +165,7 @@ pub(crate) struct MessageProcessor {
     turn_cost_worker: Option<TurnCostWorker>,
     skills_watcher: Arc<SkillsWatcher>,
     account_processor: Arc<AccountRequestProcessor>,
+    ordinary_worker_usage_only: bool,
     apps_processor: AppsRequestProcessor,
     catalog_processor: CatalogRequestProcessor,
     command_exec_processor: CommandExecRequestProcessor,
@@ -690,6 +691,8 @@ impl MessageProcessor {
             turn_cost_worker,
             skills_watcher,
             account_processor,
+            ordinary_worker_usage_only: std::env::var_os("CODEX_ORDINARY_WORKER_USAGE_ONLY")
+                .is_some_and(|value| value == "1"),
             apps_processor,
             catalog_processor,
             command_exec_processor,
@@ -1447,6 +1450,11 @@ impl MessageProcessor {
                 .await
                 .map(|response| Some(response.into())),
             ClientRequest::ThreadStart { params, .. } => {
+                let admitted_account = if self.ordinary_worker_usage_only {
+                    Some(Box::pin(self.account_processor.admit_ordinary_worker()).await?)
+                } else {
+                    None
+                };
                 self.thread_processor
                     .thread_start(
                         request_id.clone(),
@@ -1455,6 +1463,7 @@ impl MessageProcessor {
                         client_version.clone(),
                         client_mcp_extensions.clone(),
                         request_context,
+                        admitted_account,
                     )
                     .await
             }
@@ -1882,12 +1891,18 @@ impl MessageProcessor {
                     .await
             }
             ClientRequest::TurnStart { params, .. } => {
+                let admitted_account = if self.ordinary_worker_usage_only {
+                    Some(Box::pin(self.account_processor.admit_ordinary_worker()).await?)
+                } else {
+                    None
+                };
                 self.turn_processor
                     .turn_start(
                         request_id.clone(),
                         params,
                         app_server_client_name.clone(),
                         client_version.clone(),
+                        admitted_account,
                     )
                     .await
             }

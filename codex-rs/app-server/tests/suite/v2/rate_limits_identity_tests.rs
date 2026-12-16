@@ -234,3 +234,99 @@ async fn security_setup_rechecks_login_mode_after_backend_response(
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn ordinary_worker_rpc_rejects_exhausted_account_before_start() -> Result<()> {
+    let home = TempDir::new()?;
+    let token = encode_id_token(
+        &ChatGptIdTokenClaims::new()
+            .chatgpt_account_id("worker-workspace")
+            .chatgpt_user_id("worker-user"),
+    )?;
+    write_chatgpt_auth(
+        home.path(),
+        ChatGptAuthFixture::new(&token)
+            .account_id("worker-workspace")
+            .chatgpt_user_id("worker-user")
+            .plan_type("team"),
+        AuthCredentialsStoreMode::File,
+    )?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!("chatgpt_base_url = \"http://{}\"\n", listener.local_addr()?),
+    )?;
+    let usage_reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reads = usage_reads.clone();
+    let expected_authorization = format!("Bearer {token}");
+    let router = Router::new().route(
+        "/api/codex/usage",
+        get(move |headers: HeaderMap| {
+            let expected = expected_authorization.clone();
+            let reads = reads.clone();
+            async move {
+                assert_eq!(headers["authorization"], expected);
+                assert_eq!(headers["chatgpt-account-id"], "worker-workspace");
+                reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Json(json!({
+                    "account_id": "worker-workspace", "user_id": "worker-user", "plan_type": "team",
+                    "rate_limit": {"allowed": false, "limit_reached": true,
+                        "primary_window": {"used_percent": 100, "limit_window_seconds": 3600,
+                            "reset_after_seconds": 120, "reset_at": 2000000000}},
+                    "credits": {"has_credits": true, "unlimited": false, "balance": "142.75"}
+                }))
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .with_env_overrides(&[
+            ("OPENAI_API_KEY", None),
+            ("CODEX_ORDINARY_WORKER_USAGE_ONLY", Some("1")),
+        ])
+        .build_initialized_with_timeout(READ_TIMEOUT)
+        .await?;
+    let login = app
+        .send_chatgpt_auth_tokens_login_request(
+            token,
+            "worker-workspace".into(),
+            Some("team".into()),
+        )
+        .await?;
+    let _: LoginAccountResponse = app.read_response(login).await?;
+    let request = app
+        .send_request("thread/start", Some(json!({"ephemeral": true})))
+        .await?;
+    let error = timeout(
+        READ_TIMEOUT,
+        app.read_stream_until_error_message(RequestId::Integer(request)),
+    )
+    .await??;
+    assert_eq!(
+        error.error.message,
+        "ordinary worker usage blocked; no credit spending or fallback"
+    );
+    let request = app
+        .send_request(
+            "turn/start",
+            Some(json!({
+                "threadId": "00000000-0000-4000-8000-000000000001",
+                "input": [{"type": "text", "text": "OK"}]
+            })),
+        )
+        .await?;
+    let error = timeout(
+        READ_TIMEOUT,
+        app.read_stream_until_error_message(RequestId::Integer(request)),
+    )
+    .await??;
+    assert_eq!(
+        error.error.message,
+        "ordinary worker usage blocked; no credit spending or fallback"
+    );
+    assert_eq!(usage_reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    server.abort();
+    Ok(())
+}

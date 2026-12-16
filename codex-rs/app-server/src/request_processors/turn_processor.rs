@@ -186,6 +186,7 @@ impl TurnRequestProcessor {
         params: TurnStartParams,
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
+        admitted_account: Option<crate::thread_account::ThreadAccountContext>,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         validate_user_input_image_urls(&params.input)?;
         self.turn_start_inner(
@@ -193,6 +194,7 @@ impl TurnRequestProcessor {
             params,
             app_server_client_name,
             app_server_client_version,
+            admitted_account,
         )
         .await
         .map(|response| Some(response.into()))
@@ -658,6 +660,7 @@ impl TurnRequestProcessor {
         params: TurnStartParams,
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
+        admitted_account: Option<crate::thread_account::ThreadAccountContext>,
     ) -> Result<TurnStartResponse, JSONRPCErrorError> {
         let (thread_id, thread) =
             self.load_thread(&params.thread_id)
@@ -667,6 +670,12 @@ impl TurnRequestProcessor {
                 })?;
         self.ensure_direct_input_allowed(&request_id, thread.as_ref())
             .await?;
+        if let Some(account) = &admitted_account {
+            account
+                .verify_ordinary_worker_thread(thread.as_ref())
+                .await
+                .map_err(|err| invalid_request(err.to_string()))?;
+        }
         let requirements = self
             .config_manager
             .check_thread_model_provider(thread.config().await.as_ref())
@@ -807,6 +816,12 @@ impl TurnRequestProcessor {
             )
             .await?;
 
+        if let Some(account) = &admitted_account {
+            account
+                .verify_ordinary_worker_thread(thread.as_ref())
+                .await
+                .map_err(|err| invalid_request(err.to_string()))?;
+        }
         let submission = thread
             .start_or_steer_turn(
                 TurnInputRequest::new(input)

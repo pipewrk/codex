@@ -8,6 +8,7 @@ use std::sync::Arc;
 use codex_core::config::Config;
 use codex_core::{AccountAdmission, ForkSnapshot, NewThread, StartThreadOptions, ThreadManager};
 use codex_login::AuthManager;
+use codex_model_provider_info::ModelProviderInfo;
 use codex_protocol::ThreadId;
 use codex_protocol::error::{CodexErr, Result as CodexResult};
 use codex_protocol::mcp::ClientMcpExtensions;
@@ -21,6 +22,7 @@ pub(crate) struct ThreadAccountContext {
     config_manager: ConfigManager,
     auth_manager: Arc<AuthManager>,
     admission: Option<AccountAdmission>,
+    ordinary_usage_source: Option<(String, ModelProviderInfo)>,
 }
 
 impl ThreadAccountContext {
@@ -30,7 +32,49 @@ impl ThreadAccountContext {
             config_manager,
             auth_manager,
             admission,
+            ordinary_usage_source: None,
         }
+    }
+
+    /// Use the owner retained before the native entitlement read. This is
+    /// created only by the server's account processor, never by RPC input.
+    pub(crate) fn for_ordinary_worker(
+        config_manager: ConfigManager,
+        auth_manager: Arc<AuthManager>,
+        admission: AccountAdmission,
+        chatgpt_base_url: String,
+        provider: ModelProviderInfo,
+    ) -> CodexResult<Self> {
+        let current = AccountAdmission::capture(Arc::clone(&auth_manager))?;
+        if !admission.same_owner(&current) {
+            return Err(CodexErr::InvalidRequest(
+                "worker account changed during admission".to_owned(),
+            ));
+        }
+        Ok(Self {
+            config_manager,
+            auth_manager,
+            admission: Some(admission),
+            ordinary_usage_source: Some((chatgpt_base_url, provider)),
+        })
+    }
+
+    pub(crate) async fn verify_ordinary_worker_thread(
+        &self,
+        thread: &codex_core::CodexThread,
+    ) -> CodexResult<()> {
+        self.verify_config(thread.config().await.as_ref())?;
+        let admission = self.admission()?;
+        let retained = thread.thread_extension_data().get::<AccountAdmission>();
+        if retained
+            .as_ref()
+            .is_none_or(|owner| !admission.same_owner(owner))
+        {
+            return Err(CodexErr::InvalidRequest(
+                "thread does not retain the admitted worker account".to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn admission(&self) -> CodexResult<AccountAdmission> {
@@ -95,6 +139,19 @@ impl ThreadAccountContext {
     }
 
     fn verify_config(&self, config: &Config) -> CodexResult<()> {
+        if let Some((base_url, provider)) = &self.ordinary_usage_source
+            && (config.chatgpt_base_url != *base_url
+                || config.model_provider != *provider
+                || config.model_provider_id != "openai"
+                || !config.model_provider.supports_codex_backend_routes()
+                || !codex_model_provider::provider_uses_first_party_auth_path(
+                    &config.model_provider,
+                ))
+        {
+            return Err(CodexErr::InvalidRequest(
+                "worker provider differs from the admitted native usage source".to_owned(),
+            ));
+        }
         if config.codex_home.as_path() != self.config_manager.codex_home() {
             return Err(CodexErr::InvalidRequest(
                 "thread configuration belongs to a different account context".to_owned(),
@@ -151,7 +208,9 @@ impl ThreadAccountContext {
         manager: &ThreadManager,
         options: StartThreadOptions,
     ) -> CodexResult<NewThread> {
-        if Arc::ptr_eq(&manager.auth_manager(), &self.auth_manager) {
+        if self.ordinary_usage_source.is_none()
+            && Arc::ptr_eq(&manager.auth_manager(), &self.auth_manager)
+        {
             return Box::pin(manager.start_thread(options)).await;
         }
         self.verify_config(&options.config)?;

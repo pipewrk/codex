@@ -658,6 +658,7 @@ impl ThreadRequestProcessor {
         app_server_client_version: Option<String>,
         client_mcp_extensions: ClientMcpExtensions,
         request_context: RequestContext,
+        admitted_account: Option<crate::thread_account::ThreadAccountContext>,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         self.thread_start_inner(
             request_id,
@@ -666,6 +667,7 @@ impl ThreadRequestProcessor {
             app_server_client_version,
             client_mcp_extensions,
             request_context,
+            admitted_account,
         )
         .await
         .map(|()| None)
@@ -1417,6 +1419,7 @@ impl ThreadRequestProcessor {
         app_server_client_version: Option<String>,
         client_mcp_extensions: ClientMcpExtensions,
         request_context: RequestContext,
+        admitted_account: Option<crate::thread_account::ThreadAccountContext>,
     ) -> Result<(), JSONRPCErrorError> {
         let ThreadStartParams {
             use_search_mcp,
@@ -1504,10 +1507,12 @@ impl ThreadRequestProcessor {
         typesafe_overrides.ephemeral = ephemeral;
         let listener_task_context = self.listener_task_context();
         let request_trace = request_context.request_trace();
-        let account = crate::thread_account::ThreadAccountContext::new(
-            self.config_manager.clone(),
-            Arc::clone(&self.auth_manager),
-        );
+        let account = admitted_account.unwrap_or_else(|| {
+            crate::thread_account::ThreadAccountContext::new(
+                self.config_manager.clone(),
+                Arc::clone(&self.auth_manager),
+            )
+        });
         let thread_store = Arc::clone(&self.thread_store);
         let initial_config_warnings = Arc::clone(&self.initial_config_warnings);
         let outgoing = Arc::clone(&listener_task_context.outgoing);

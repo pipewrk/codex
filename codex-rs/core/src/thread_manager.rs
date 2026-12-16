@@ -602,6 +602,11 @@ impl AccountAdmission {
     pub fn is_current(&self) -> bool {
         self.owner.is_current()
     }
+
+    /// Compare retained owners without exposing credentials or account IDs.
+    pub fn same_owner(&self, other: &Self) -> bool {
+        self.owner == other.owner && self.is_current() && other.is_current()
+    }
 }
 
 struct AccountGuardianDomain {

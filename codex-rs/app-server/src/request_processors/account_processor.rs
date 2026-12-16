@@ -1212,6 +1212,71 @@ impl AccountRequestProcessor {
         Ok(response)
     }
 
+    /// Check the default native account without buying credits, using a
+    /// reserve, switching identity or selecting another account. The returned
+    /// context retains the owner captured before the asynchronous read.
+    pub(crate) async fn admit_ordinary_worker(
+        &self,
+    ) -> Result<crate::thread_account::ThreadAccountContext, JSONRPCErrorError> {
+        let admission = codex_core::AccountAdmission::capture(Arc::clone(&self.auth_manager))
+            .map_err(|_| invalid_request("worker account authentication unavailable"))?;
+        let auth = self
+            .auth_manager
+            .auth_cached()
+            .filter(|auth| auth.is_chatgpt_auth() && auth.uses_codex_backend())
+            .ok_or_else(|| {
+                invalid_request("ordinary worker admission requires native ChatGPT authentication")
+            })?;
+        let account_id = auth
+            .get_account_id()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| invalid_request("worker account identity unavailable"))?;
+        if auth.get_chatgpt_user_id().is_none_or(|id| id.is_empty()) {
+            return Err(invalid_request("worker user identity unavailable"));
+        }
+        let config = self
+            .config_manager
+            .load_latest_config(None)
+            .await
+            .map_err(|err| config_load_error(&err))?;
+        if config.model_provider_id != "openai"
+            || !config.model_provider.supports_codex_backend_routes()
+            || !provider_uses_first_party_auth_path(&config.model_provider)
+            || config.model_provider.usage_url.is_some()
+        {
+            return Err(invalid_request(
+                "ordinary worker admission requires the native account usage source",
+            ));
+        }
+        let observed = tokio::time::timeout(
+            Duration::from_secs(15),
+            self.read_native_account_rate_limits(
+                &config,
+                GetAccountRateLimitsParams {
+                    exclude_reset_credit_details: true,
+                    ..Default::default()
+                },
+            ),
+        )
+        .await
+        .map_err(|_| invalid_request("worker usage observation timed out"))??;
+        check_ordinary_worker_permission(
+            &account_id,
+            observed.account_id.as_deref(),
+            observed.ordinary_usage_allowed,
+            observed.rate_limits.spend_control_reached,
+            admission.is_current(),
+        )?;
+        crate::thread_account::ThreadAccountContext::for_ordinary_worker(
+            self.config_manager.clone(),
+            Arc::clone(&self.auth_manager),
+            admission,
+            config.chatgpt_base_url,
+            config.model_provider,
+        )
+        .map_err(|err| invalid_request(err.to_string()))
+    }
+
     async fn get_account_rate_limits_response(
         &self,
         params: GetAccountRateLimitsParams,
@@ -1247,6 +1312,14 @@ impl AccountRequestProcessor {
             return usage::read(&config, Arc::clone(&self.auth_manager)).await;
         }
 
+        self.read_native_account_rate_limits(&config, params).await
+    }
+
+    async fn read_native_account_rate_limits(
+        &self,
+        config: &Config,
+        params: GetAccountRateLimitsParams,
+    ) -> Result<GetAccountRateLimitsResponse, JSONRPCErrorError> {
         let Some((auth, http_client_factory)) =
             self.auth_manager.auth_with_http_client_factory().await
         else {
@@ -1262,7 +1335,7 @@ impl AccountRequestProcessor {
         }
 
         let client = self
-            .backend_client_for_config(&config, &auth, http_client_factory)
+            .backend_client_for_config(config, &auth, http_client_factory)
             .await?;
 
         let usage_request = async {
@@ -1766,6 +1839,35 @@ pub(crate) async fn clear_account_configuration(
     Ok(())
 }
 
+// Missing permission is not availability; credits and percentages do not
+// override the backend's ordinary entitlement decision.
+fn check_ordinary_worker_permission(
+    expected_account: &str,
+    observed_account: Option<&str>,
+    ordinary_allowed: Option<bool>,
+    spend_control_reached: Option<bool>,
+    owner_current: bool,
+) -> Result<(), JSONRPCErrorError> {
+    if !owner_current || expected_account.is_empty() || observed_account != Some(expected_account) {
+        return Err(invalid_request(
+            "worker account changed during usage observation",
+        ));
+    }
+    match ordinary_allowed {
+        Some(true) => {}
+        Some(false) => {
+            return Err(invalid_request(
+                "ordinary worker usage blocked; no credit spending or fallback",
+            ));
+        }
+        None => return Err(invalid_request("ordinary worker usage unavailable")),
+    }
+    if spend_control_reached == Some(true) {
+        return Err(invalid_request("worker spend control reached"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1773,6 +1875,25 @@ mod tests {
     use codex_backend_client::TokenUsageProfileStats;
     use http::StatusCode;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn ordinary_worker_admission_requires_matching_current_entitlement() {
+        assert!(
+            check_ordinary_worker_permission("a", Some("a"), Some(true), Some(false), true).is_ok()
+        );
+        for (account, allowed, spend, current) in [
+            (Some("a"), Some(false), Some(false), true),
+            (Some("a"), None, None, true),
+            (None, Some(true), None, true),
+            (Some("b"), Some(true), None, true),
+            (Some("a"), Some(true), Some(true), true),
+            (Some("a"), Some(true), None, false),
+        ] {
+            assert!(
+                check_ordinary_worker_permission("a", account, allowed, spend, current).is_err()
+            );
+        }
+    }
 
     #[test]
     fn account_token_usage_response_maps_profile_stats_and_daily_buckets() {
