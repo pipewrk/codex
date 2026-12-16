@@ -17,14 +17,9 @@ done
 target=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["target"])' "$source_package/codex-package.json")
 [[ "$target" =~ ^x86_64-unknown-linux-(musl|gnu)$ ]] || { echo "Unsupported package target: $target" >&2; exit 2; }
 [[ $(ssh -o BatchMode=yes "$host" 'uname -s; uname -m') == $'Linux\nx86_64' ]] || { echo "Destination platform mismatch" >&2; exit 2; }
-manifest() (
-    cd "$1"
-    export LC_ALL=C
-    find . -type f -print0 | sort -z | xargs -0 -r sha256sum
-    find . -type l -printf 'link %p -> %l\n' | sort
-    find . -printf 'mode %m %y %p\n' | sort
-)
-digest=$(manifest "$source_package" | sha256sum | cut -d' ' -f1)
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+source "$here/package-manifest.sh"
+digest=$(package_sha256 "$source_package")
 stage=$(ssh -o BatchMode=yes "$host" 'umask 077; mkdir -p "$HOME/.local/share/codex-package-artifacts"; mktemp -d "$HOME/.local/share/codex-package-artifacts/.incoming.XXXXXXXX"')
 [[ "$stage" =~ ^/[a-zA-Z0-9_./-]+/\.incoming\.[a-zA-Z0-9]+$ ]] || { echo "Unexpected remote staging path" >&2; exit 1; }
 cleanup() { ssh -o BatchMode=yes "$host" "rm -rf -- '$stage'" || true; }
@@ -33,18 +28,18 @@ rsync -a --safe-links --no-owner --no-group -e 'ssh -o BatchMode=yes' "$source_p
 # Reuse the exact manifest implementation remotely; verify the staged bytes and
 # exercise native package pinning in an empty home without starting a daemon.
 {
-    declare -f manifest
+    declare -f package_manifest package_sha256
     cat <<'REMOTE'
 set -euo pipefail
 umask 077
 stage=$1
 expected=$2
-actual=$(manifest "$stage" | sha256sum | cut -d' ' -f1)
+actual=$(package_sha256 "$stage")
 [[ "$actual" == "$expected" ]] || { echo "Package digest mismatch" >&2; exit 1; }
 root="$HOME/.local/share/codex-package-artifacts"
 artifact="$root/$expected"
 if [[ -e "$artifact" ]]; then
-    [[ $(manifest "$artifact" | sha256sum | cut -d' ' -f1) == "$expected" ]]
+    [[ $(package_sha256 "$artifact") == "$expected" ]]
 else
     mv -T -- "$stage" "$artifact"
 fi

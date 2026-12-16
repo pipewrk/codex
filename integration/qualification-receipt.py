@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Record and verify local qualification provenance, without exporting credentials."""
+import hashlib
+import json
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+HEX = re.compile(r"[0-9a-f]{64}")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+CHECKS = {
+    "plugin_home": ("plugin-home-test.log", r"test result: ok\. 1 passed; 0 failed;"),
+    "core_lifecycle": ("core-test.log", r"test result: ok\. 1 passed; 0 failed;"),
+    "package_smoke": ("package-smoke.log", r"^PASS "),
+    "worker_checkpoint": ("worker-drain-test.log", r"^# fail 0$"),
+    "release_contracts": ("release-contracts-test.log", r"^PASS "),
+    "declarative_contracts": ("contracts-test.log", r"^PASS "),
+    "feature_registry": ("features-test.log", r"Verified all applicable explicit overrides"),
+}
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+def create(build, digest):
+    results = {}
+    for name, (filename, pattern) in CHECKS.items():
+        path = build / filename
+        matches = re.findall(pattern, path.read_text(), re.M)
+        require(len(matches) == ({"package_smoke": 6, "release_contracts": 3}.get(name, 1)), f"Missing or ambiguous {name} result")
+        results[name] = {"status": "passed", "log_sha256": sha(path)}
+    real = build / "real-accounts.json"
+    results["real_accounts"] = (
+        {"status": "passed", "receipt_sha256": sha(real)}
+        if real.is_file() else {"status": "not_requested"}
+    )
+    revision = (build / "source-revision").read_text().strip()
+    fingerprint = (build / "qualification-fingerprint").read_text().strip()
+    require(COMMIT.fullmatch(revision), "Invalid source revision")
+    require(HEX.fullmatch(fingerprint) and HEX.fullmatch(digest), "Invalid digest")
+    data = {
+        "schema_version": 1, "mode": "qualified", "source_revision": revision,
+        "qualification_fingerprint": fingerprint, "package_sha256": digest,
+        "profile_sha256": sha(build / "features.toml"),
+        "build_inputs_sha256": sha(build / "build-inputs.txt"),
+        "qualified_at": datetime.now(timezone.utc).isoformat(),
+        "checks": results,
+    }
+    (build / "qualification.json").write_text(json.dumps(data, indent=2) + "\n")
+
+def verify(path, digest, profile):
+    data = json.loads(path.read_text())
+    require(data.get("schema_version") == 1, "Unsupported receipt schema")
+    require(data.get("package_sha256") == digest and HEX.fullmatch(digest), "Package receipt mismatch")
+    require(data.get("profile_sha256") == sha(profile), "Feature profile receipt mismatch")
+    mode = data.get("mode")
+    require(mode in ("qualified", "operator_recovery"), "Unknown publication mode")
+    if mode == "qualified":
+        require(COMMIT.fullmatch(data.get("source_revision", "")), "Invalid source revision")
+        require(HEX.fullmatch(data.get("qualification_fingerprint", "")), "Invalid qualification fingerprint")
+        for name in CHECKS:
+            result = data.get("checks", {}).get(name, {})
+            require(result.get("status") == "passed" and HEX.fullmatch(result.get("log_sha256", "")), f"Missing {name} evidence")
+    return data
+
+if __name__ == "__main__":
+    mode, *args = sys.argv[1:]
+    if mode == "create":
+        create(Path(args[0]), args[1])
+    elif mode == "verify":
+        print(verify(Path(args[0]), args[1], Path(args[2]))["mode"])
+    elif mode == "recovery":
+        digest, profile, destination = args
+        require(HEX.fullmatch(digest), "Invalid digest")
+        Path(destination).write_text(json.dumps({
+            "schema_version": 1, "mode": "operator_recovery",
+            "source_revision": None, "package_sha256": digest,
+            "profile_sha256": sha(Path(profile)), "checks": {},
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }, indent=2) + "\n")
+    else:
+        raise SystemExit("Unknown receipt command")
