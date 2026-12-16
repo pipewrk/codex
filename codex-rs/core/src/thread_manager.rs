@@ -1898,7 +1898,7 @@ impl ThreadManager {
             .read_stored_thread(ReadThreadParams {
                 thread_id,
                 include_archived: false,
-                include_history: true,
+                include_history: false,
             })
             .await?;
         verify_account_bound_history(
@@ -1907,7 +1907,30 @@ impl ThreadManager {
             stored.creator_user_id.as_deref(),
             stored.creator_account_id.as_deref(),
         )?;
-        let history = stored_thread_to_initial_history(stored, None)?;
+        let context = match stored.history_mode {
+            ThreadHistoryMode::Legacy => {
+                self.state
+                    .load_legacy_model_context(LoadThreadHistoryParams {
+                        thread_id,
+                        include_archived: false,
+                    })
+                    .await?
+            }
+            ThreadHistoryMode::Paginated => {
+                self.state
+                    .load_latest_model_context(LoadThreadHistoryParams {
+                        thread_id,
+                        include_archived: false,
+                    })
+                    .await?
+            }
+        };
+        let history = InitialHistory::Resumed(ResumedHistory {
+            history_revision: context.revision,
+            conversation_id: context.thread_id,
+            history: Arc::new(context.items),
+            rollout_path: stored.rollout_path,
+        });
         self.resume_thread_with_history(
             config,
             history,
@@ -2200,7 +2223,7 @@ impl ThreadManager {
             .read_stored_thread(ReadThreadParams {
                 thread_id: source_thread_id,
                 include_archived: false,
-                include_history: true,
+                include_history: false,
             })
             .await?;
         if stored.history_mode != ThreadHistoryMode::Legacy {
@@ -2214,7 +2237,19 @@ impl ThreadManager {
             stored.creator_user_id.as_deref(),
             stored.creator_account_id.as_deref(),
         )?;
-        let history = stored_thread_to_initial_history(stored, None)?;
+        let context = self
+            .state
+            .load_legacy_model_context(LoadThreadHistoryParams {
+                thread_id: source_thread_id,
+                include_archived: false,
+            })
+            .await?;
+        let history = InitialHistory::Resumed(ResumedHistory {
+            history_revision: context.revision,
+            conversation_id: context.thread_id,
+            history: Arc::new(context.items),
+            rollout_path: stored.rollout_path,
+        });
         self.fork_thread_with_initial_history(
             options,
             ForkHistory {

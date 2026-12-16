@@ -808,7 +808,10 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
     let other = test
         .thread_manager
         .start_thread_with_auth(
-            test.start_thread_options().await,
+            StartThreadOptions {
+                history_mode: Some(codex_protocol::protocol::ThreadHistoryMode::Legacy),
+                ..test.start_thread_options().await
+            },
             Arc::clone(&secondary_manager),
         )
         .await?;
