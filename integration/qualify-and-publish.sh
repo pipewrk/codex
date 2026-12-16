@@ -13,7 +13,7 @@ fi
 unset CODEX_QUALIFICATION_LOCKED
 revision=$(git -C "$repo" rev-parse "${1:-refs/heads/federated-workers}^{commit}")
 fingerprint=$(git -C "$repo" rev-parse "$revision:codex-rs" "$revision:scripts" | sha256sum | cut -d' ' -f1)
-if [[ $(cat "$state/last-qualified-source" 2>/dev/null || :) == "$fingerprint" ]]; then
+if [[ $(cat "$state/last-qualified-source" 2>/dev/null || :) == "$fingerprint" && ! -f "$state/real-account-qualification.request" ]]; then
     echo "Native source already qualified: $revision"
     exit 0
 fi
@@ -34,7 +34,7 @@ fi
 test -z "$(git -C "$work" status --porcelain --untracked-files=no)"
 export RUSTUP_HOME="$root/rustup" CARGO_HOME="$root/cargo" PATH="$root/cargo/bin:$PATH"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
-export CARGO_NET_RETRY=2 CARGO_HTTP_TIMEOUT=60
+export CARGO_NET_RETRY=2 CARGO_HTTP_TIMEOUT=60 RUST_MIN_STACK=33554432
 export CODEX_HOME="$root/qualification-home"
 mkdir -m700 -p "$CODEX_HOME"
 unset OPENAI_API_KEY CODEX_API_KEY OPENAI_ACCESS_TOKEN
@@ -53,6 +53,23 @@ build=$(mktemp -d "$state/builds-${revision:0:12}.XXXXXXXX")
 cp "$out/bwrap" "$build/bwrap"
 strip --strip-debug --strip-unneeded "$build/bwrap"
 export CODEX_BWRAP_SHA256="$(sha256sum "$build/bwrap" | cut -d' ' -f1)"
+# Real-account acceptance is explicitly requested by the operator, once per
+# request. Native credentials remain in their original homes.
+request="$state/real-account-qualification.request"
+if [[ -f "$request" ]]; then
+    (
+        # shellcheck disable=SC1090
+        source "$request"
+        export CODEX_QUALIFY_PRIMARY_HOME CODEX_QUALIFY_SECONDARY_HOME CODEX_QUALIFY_PROJECT CODEX_QUALIFY_BINARY
+        export CODEX_QUALIFY_RECEIPT="$build/real-accounts.json"
+        # Build first; if compilation fails, the unconsumed request remains.
+        cargo test --locked -p codex-app-server --lib --no-run
+        mv "$request" "$build/real-account-qualification.consumed"
+        cargo test --locked -p codex-app-server --lib real_account_qualification::two_real_accounts_one_native_runtime -- --ignored --exact --nocapture | tee "$build/real-account-test.log"
+        test -s "$CODEX_QUALIFY_RECEIPT"
+        cat "$CODEX_QUALIFY_RECEIPT"
+    )
+fi
 cargo test --locked -p codex-core --test all suite::runtime_auth::explicitly_authenticated_roots_keep_their_own_credentials -- --exact --nocapture | tee "$build/core-test.log"
 grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$build/core-test.log"
 cargo build --locked --profile dev --bin codex --bin codex-exec-server --bin codex-code-mode-host

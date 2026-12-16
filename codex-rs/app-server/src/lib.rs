@@ -1559,5 +1559,8 @@ fn analytics_rpc_transport(transport: &AppServerTransport) -> AppServerRpcTransp
 }
 
 #[cfg(test)]
+mod real_account_qualification;
+
+#[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;

@@ -861,17 +861,38 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
     }
 
     // Both requests must reach the server before either delayed turn completes.
+    async fn checked_turn(thread: &Arc<CodexThread>, label: &str) -> Result<()> {
+        thread
+            .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+                text: label.into(),
+                text_elements: Vec::new(),
+            }]))
+            .await?;
+        loop {
+            match thread.next_event().await?.msg {
+                EventMsg::Error(e) => {
+                    anyhow::bail!("synthetic provider error for {label}: {}", e.message)
+                }
+                EventMsg::TurnComplete(e) => {
+                    anyhow::ensure!(e.error.is_none(), "synthetic provider failed for {label}");
+                    return Ok(());
+                }
+                EventMsg::TurnAborted(_) => anyhow::bail!("synthetic turn aborted for {label}"),
+                _ => {}
+            }
+        }
+    }
     let primary_done = AtomicBool::new(false);
     let secondary_done = AtomicBool::new(false);
     let parallel = async {
         tokio::try_join!(
             async {
-                let result = turn(&test.codex, "parallel-primary").await;
+                let result = checked_turn(&test.codex, "parallel-primary").await;
                 primary_done.store(true, Ordering::SeqCst);
                 result
             },
             async {
-                let result = turn(&other.thread, "parallel-secondary").await;
+                let result = checked_turn(&other.thread, "parallel-secondary").await;
                 secondary_done.store(true, Ordering::SeqCst);
                 result
             },
@@ -906,8 +927,8 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
         }) => { result?; }
     }
     tokio::time::timeout(Duration::from_secs(30), parallel).await??;
-    turn(&ordinary.thread, "default-after-secondary").await?;
-    turn(&child.thread, "secondary-child").await?;
+    checked_turn(&ordinary.thread, "default-after-secondary").await?;
+    checked_turn(&child.thread, "secondary-child").await?;
     child.thread.shutdown_and_wait().await?;
 
     // Native history records the actual creator rather than the harness default.
