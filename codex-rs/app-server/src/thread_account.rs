@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use codex_core::config::Config;
-use codex_core::{ForkSnapshot, NewThread, StartThreadOptions, ThreadManager};
+use codex_core::{AccountAdmission, ForkSnapshot, NewThread, StartThreadOptions, ThreadManager};
 use codex_login::AuthManager;
 use codex_protocol::ThreadId;
 use codex_protocol::error::{CodexErr, Result as CodexResult};
@@ -20,14 +20,27 @@ use crate::config_manager::ConfigManager;
 pub(crate) struct ThreadAccountContext {
     config_manager: ConfigManager,
     auth_manager: Arc<AuthManager>,
+    admission: Option<AccountAdmission>,
 }
 
 impl ThreadAccountContext {
     pub(crate) fn new(config_manager: ConfigManager, auth_manager: Arc<AuthManager>) -> Self {
+        let admission = AccountAdmission::capture(Arc::clone(&auth_manager)).ok();
         Self {
             config_manager,
             auth_manager,
+            admission,
         }
+    }
+
+    pub(crate) fn admission(&self) -> CodexResult<AccountAdmission> {
+        self.admission
+            .as_ref()
+            .filter(|admission| admission.is_current())
+            .cloned()
+            .ok_or_else(|| {
+                CodexErr::InvalidRequest("account admission is unavailable or stale".to_owned())
+            })
     }
 
     pub(crate) fn config_manager(&self) -> &ConfigManager {
@@ -62,11 +75,12 @@ impl ThreadAccountContext {
             ));
         };
         let mut matches = admitted.iter().filter(|context| {
-            context.auth_manager.auth_cached().is_some_and(|auth| {
-                auth.is_chatgpt_auth()
-                    && auth.get_chatgpt_user_id().as_deref() == Some(user)
-                    && auth.get_account_id().as_deref() == Some(account)
-            })
+            context.admission().is_ok()
+                && context.auth_manager.auth_cached().is_some_and(|auth| {
+                    auth.is_chatgpt_auth()
+                        && auth.get_chatgpt_user_id().as_deref() == Some(user)
+                        && auth.get_account_id().as_deref() == Some(account)
+                })
         });
         let owner = matches.next().ok_or_else(|| {
             CodexErr::InvalidRequest("the thread's original account is not admitted".to_owned())
@@ -76,6 +90,7 @@ impl ThreadAccountContext {
                 "ambiguous admitted account context".to_owned(),
             ));
         }
+        owner.admission()?;
         Ok(owner)
     }
 
@@ -105,7 +120,7 @@ impl ThreadAccountContext {
         Box::pin(manager.resume_account_bound_thread(
             config,
             thread_id,
-            Arc::clone(&self.auth_manager),
+            self.admission()?,
             parent_trace,
             client_mcp_extensions,
         ))
@@ -124,7 +139,7 @@ impl ThreadAccountContext {
             snapshot,
             options,
             source_thread_id,
-            Arc::clone(&self.auth_manager),
+            self.admission()?,
         ))
         .await
     }
@@ -141,6 +156,6 @@ impl ThreadAccountContext {
         }
         self.verify_config(&options.config)?;
         // Core checks that the selected policy controller matches the owner.
-        Box::pin(manager.start_thread_with_auth(options, Arc::clone(&self.auth_manager))).await
+        Box::pin(manager.start_thread_with_admission(options, self.admission()?)).await
     }
 }

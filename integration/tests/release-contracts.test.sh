@@ -29,7 +29,7 @@ printf '%040d\n' 1 > source-revision
 printf '%064d\n' 2 > qualification-fingerprint
 printf 'fixture inputs\n' > build-inputs.txt
 cp "$here/features.toml" features.toml
-for test in plugin-home core; do
+for test in plugin-home core guardian-account; do
     printf 'test result: ok. 1 passed; 0 failed;\n' > "$test-test.log"
 done
 for n in {1..6}; do printf 'PASS fixture %s\n' "$n"; done > package-smoke.log

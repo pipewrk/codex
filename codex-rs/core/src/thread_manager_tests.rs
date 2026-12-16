@@ -78,6 +78,296 @@ use wiremock::MockServer;
 
 const TEST_INSTALLATION_ID: &str = "11111111-1111-4111-8111-111111111111";
 
+// Exercise the production registry and session policy application, not a
+// parallel test implementation of the publication algorithm.
+#[tokio::test]
+async fn guardian_publication_is_account_bound() -> anyhow::Result<()> {
+    struct LocalPolicy {
+        home: AbsolutePathBuf,
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+        blocked: AtomicBool,
+        fail: AtomicBool,
+    }
+    impl GuardianPolicyLoader for LocalPolicy {
+        fn load_guardian_policy_snapshot(
+            &self,
+            revision: u64,
+        ) -> BoxFuture<'_, std::io::Result<codex_config::GuardianPolicySnapshot>> {
+            Box::pin(async move {
+                if self.blocked.load(Ordering::Acquire) {
+                    self.entered.notify_one();
+                    self.release.notified().await;
+                }
+                if self.fail.load(Ordering::Acquire) {
+                    return Err(std::io::Error::other("fixture policy unavailable"));
+                }
+                load_guardian_policy_snapshot(
+                    LOCAL_FS.as_ref(),
+                    self.home.as_path(),
+                    &LoaderOverrides {
+                        system_requirements_path: Some(
+                            self.home.join("requirements.toml").to_path_buf(),
+                        ),
+                        ..LoaderOverrides::without_managed_config_for_tests()
+                    },
+                    &CloudConfigBundleLoader::default(),
+                    revision,
+                )
+                .await
+            })
+        }
+    }
+    fn loader(home: AbsolutePathBuf) -> Arc<LocalPolicy> {
+        Arc::new(LocalPolicy {
+            home,
+            entered: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+            blocked: AtomicBool::new(false),
+            fail: AtomicBool::new(false),
+        })
+    }
+    fn policy(loader: &LocalPolicy, text: &str) -> std::io::Result<()> {
+        std::fs::write(
+            loader.home.join("requirements.toml"),
+            format!("guardian_extra_policy = {text:?}"),
+        )
+    }
+
+    let temp = tempdir()?;
+    let mut primary = test_config().await;
+    primary.codex_home = temp.path().join("primary").abs();
+    primary.cwd = temp.path().abs();
+    primary.ephemeral = true;
+    primary.model_catalog = Some(codex_models_manager::bundled_models_response()?);
+    let mut secondary = primary.clone();
+    secondary.codex_home = temp.path().join("secondary").abs();
+    std::fs::create_dir_all(&primary.codex_home)?;
+    std::fs::create_dir_all(&secondary.codex_home)?;
+    let primary_auth = AuthManager::from_auth_for_testing_with_home(
+        CodexAuth::from_api_key("fixture-primary"),
+        primary.codex_home.to_path_buf(),
+    );
+    let secondary_auth = AuthManager::from_auth_for_testing_with_home(
+        CodexAuth::from_api_key("fixture-secondary"),
+        secondary.codex_home.to_path_buf(),
+    );
+    primary.application_network_policy = primary_auth.application_network_policy();
+    secondary.application_network_policy = secondary_auth.application_network_policy();
+    let admission = AccountAdmission::capture(Arc::clone(&secondary_auth))?;
+    let a = loader(primary.codex_home.clone());
+    let b = loader(secondary.codex_home.clone());
+    policy(&a, "primary-before")?;
+    policy(&b, "secondary-before")?;
+    let manager = Arc::new(
+        ThreadManager::new(
+            &primary,
+            crate::build_startup_models(
+                &primary,
+                Arc::clone(&primary_auth),
+                TEST_INSTALLATION_ID.to_string(),
+                Arc::new(ModelCatalogSettings::disk(primary.codex_home.to_path_buf())),
+            ),
+            crate::CodexAppsToolsCache::default(),
+            SessionSource::Exec,
+            Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+            empty_extension_registry(),
+            Arc::new(crate::test_support::EmptyUserInstructionsProvider),
+            None,
+            passthrough_image_store(),
+            ThreadStoreBuilder::from_config(&primary, None).build(),
+            None,
+            None,
+            None,
+        )
+        .with_guardian_policy_loader(a.clone())
+        .with_account_guardian_policy_loader(admission.clone(), b.clone())?,
+    );
+
+    let first = manager
+        .start_thread(StartThreadOptions::new(primary.clone()))
+        .await?;
+    let second = manager
+        .start_thread_with_admission(
+            StartThreadOptions::new(secondary.clone()),
+            admission.clone(),
+        )
+        .await?;
+    assert_eq!(
+        first.thread.config().await.guardian_extra_policy.as_deref(),
+        Some("primary-before")
+    );
+    assert_eq!(
+        second
+            .thread
+            .config()
+            .await
+            .guardian_extra_policy
+            .as_deref(),
+        Some("secondary-before")
+    );
+
+    // A secondary refresh pauses only its own domain. The primary can
+    // publish and register while the secondary loader remains blocked.
+    policy(&a, "primary-after")?;
+    policy(&b, "secondary-after")?;
+    b.blocked.store(true, Ordering::Release);
+    let refreshing = tokio::spawn({
+        let manager = Arc::clone(&manager);
+        let admission = admission.clone();
+        async move { manager.refresh_account_guardian_policy(&admission).await }
+    });
+    let timeout = Duration::from_secs(30);
+    tokio::time::timeout(timeout, b.entered.notified()).await?;
+    assert!(
+        manager
+            .state
+            .threads
+            .state
+            .read()
+            .await
+            .pending_guardian_refresh(GuardianDomainId(1))
+            .is_some()
+    );
+    assert!(
+        manager
+            .state
+            .threads
+            .state
+            .read()
+            .await
+            .pending_guardian_refresh(GuardianDomainId::default())
+            .is_none()
+    );
+    tokio::time::timeout(timeout, manager.refresh_guardian_policy()).await??;
+    let third = tokio::time::timeout(
+        timeout,
+        manager.start_thread(StartThreadOptions::new(primary.clone())),
+    )
+    .await??;
+    assert_eq!(
+        first.thread.config().await.guardian_extra_policy.as_deref(),
+        Some("primary-after")
+    );
+    assert_eq!(
+        third.thread.config().await.guardian_extra_policy.as_deref(),
+        Some("primary-after")
+    );
+    assert_eq!(
+        second
+            .thread
+            .config()
+            .await
+            .guardian_extra_policy
+            .as_deref(),
+        Some("secondary-before")
+    );
+    b.blocked.store(false, Ordering::Release);
+    b.release.notify_one();
+    tokio::time::timeout(timeout, refreshing).await???;
+    assert_eq!(
+        second
+            .thread
+            .config()
+            .await
+            .guardian_extra_policy
+            .as_deref(),
+        Some("secondary-after")
+    );
+    assert_eq!(
+        first.thread.config().await.guardian_extra_policy.as_deref(),
+        Some("primary-after")
+    );
+
+    // A failed source cannot overwrite the other domain or retain its barrier.
+    b.fail.store(true, Ordering::Release);
+    assert!(
+        manager
+            .refresh_account_guardian_policy(&admission)
+            .await
+            .is_err()
+    );
+    assert!(
+        manager
+            .state
+            .threads
+            .state
+            .read()
+            .await
+            .pending_guardian_refresh(GuardianDomainId(1))
+            .is_none()
+    );
+    assert_eq!(
+        first.thread.config().await.guardian_extra_policy.as_deref(),
+        Some("primary-after")
+    );
+    assert_eq!(
+        second
+            .thread
+            .config()
+            .await
+            .guardian_extra_policy
+            .as_deref(),
+        Some("secondary-after")
+    );
+
+    // A named but unregistered account must not borrow the default loader.
+    let unknown = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("fixture-unknown"));
+    let mut unknown_config = secondary.clone();
+    unknown_config.application_network_policy = unknown.application_network_policy();
+    let result = manager
+        .start_thread_with_auth(StartThreadOptions::new(unknown_config), unknown)
+        .await;
+    assert!(matches!(result.as_ref().err().map(|error| error.details()),
+        Some(CodexErrorDetails::InvalidRequest(message))
+            if message == "admitted account has no current Guardian policy source"));
+
+    // Revoke only the disposable secondary fixture. Its retained admission
+    // can neither publish a new policy nor start another root.
+    b.fail.store(false, Ordering::Release);
+    b.blocked.store(true, Ordering::Release);
+    policy(&b, "must-not-publish")?;
+    let refreshing = tokio::spawn({
+        let manager = Arc::clone(&manager);
+        let admission = admission.clone();
+        async move { manager.refresh_account_guardian_policy(&admission).await }
+    });
+    tokio::time::timeout(timeout, b.entered.notified()).await?;
+    secondary_auth.logout().await?;
+    b.blocked.store(false, Ordering::Release);
+    b.release.notify_one();
+    assert!(tokio::time::timeout(timeout, refreshing).await??.is_err());
+    assert_eq!(
+        second
+            .thread
+            .config()
+            .await
+            .guardian_extra_policy
+            .as_deref(),
+        Some("secondary-after")
+    );
+    assert!(!admission.is_current());
+    assert!(
+        manager
+            .refresh_account_guardian_policy(&admission)
+            .await
+            .is_err()
+    );
+    assert!(
+        manager
+            .start_thread_with_admission(StartThreadOptions::new(secondary), admission)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        first.thread.config().await.guardian_extra_policy.as_deref(),
+        Some("primary-after")
+    );
+    let cleanup = manager.shutdown_all_threads_bounded(timeout).await;
+    assert!(cleanup.submit_failed.is_empty() && cleanup.timed_out.is_empty());
+    Ok(())
+}
+
 struct ParentInstructionsProvider(codex_extension_api::Instructions);
 
 impl codex_extension_api::UserInstructionsProvider for ParentInstructionsProvider {

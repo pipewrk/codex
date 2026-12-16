@@ -201,9 +201,11 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
             primary_config.codex_home.to_path_buf(),
         )),
     );
-    // This qualifies the native root and provider path, not the stock RPC
-    // account selector or live policy-refresh fanout. Each root starts with
-    // its own current managed config. No shared Guardian refresh is installed.
+    // Native managed policy sources are bound before sharing the manager.
+    // This still does not expose the stock RPC account selector.
+    let primary_context = ThreadAccountContext::new(primary_loader.clone(), primary_auth.clone());
+    let secondary_context =
+        ThreadAccountContext::new(secondary_loader.clone(), secondary_auth.clone());
     let manager = ThreadManager::new(
         &primary_config,
         startup,
@@ -220,13 +222,16 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
         None,
         None,
         None,
-    );
+    )
+    .with_guardian_policy_loader(Arc::new(primary_loader))
+    .with_account_guardian_policy_loader(
+        secondary_context.admission()?,
+        Arc::new(secondary_loader),
+    )?;
     let options = |config| StartThreadOptions {
         history_mode: Some(ThreadHistoryMode::Legacy),
         ..StartThreadOptions::new(config)
     };
-    let primary_context = ThreadAccountContext::new(primary_loader, primary_auth.clone());
-    let secondary_context = ThreadAccountContext::new(secondary_loader, secondary_auth.clone());
     let first = primary_context
         .start_root(&manager, options(primary_config.clone()))
         .await?;
@@ -292,7 +297,7 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
                 .resume_account_bound_thread(
                     primary_config.clone(),
                     second.thread_id,
-                    primary_auth.clone(),
+                    primary_context.admission()?,
                     None,
                     ClientMcpExtensions::default(),
                 )

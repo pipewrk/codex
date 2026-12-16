@@ -4,6 +4,7 @@ mod registry;
 mod shared_instructions;
 mod shutdown;
 
+use registry::GuardianDomainId;
 pub use registry::GuardianPolicyLoader;
 pub use shutdown::AgentTreeShutdown;
 pub use shutdown::AgentTreeShutdownFailure;
@@ -580,13 +581,14 @@ struct PreparedChildOrigin {
 }
 
 /// Retains the native credential owner selected by an admitted host.
-struct AccountAdmission {
+#[derive(Clone)]
+pub struct AccountAdmission {
     auth_manager: Arc<AuthManager>,
     owner: AuthOwner,
 }
 
 impl AccountAdmission {
-    fn capture(auth_manager: Arc<AuthManager>) -> CodexResult<Self> {
+    pub fn capture(auth_manager: Arc<AuthManager>) -> CodexResult<Self> {
         let auth = auth_manager.auth_cached().ok_or_else(account_changed)?;
         let owner = auth_manager
             .auth_owner_for(&auth)
@@ -746,6 +748,7 @@ pub(crate) struct ThreadManagerState {
     // Eviction updates this registry and residency together, locking the registry first.
     pub(crate) threads: ThreadRegistry,
     guardian_policy_loader: Option<Arc<dyn GuardianPolicyLoader>>,
+    account_guardian_domains: Vec<AccountGuardianDomain>,
     shared_thread_instructions: shared_instructions::SharedThreadInstructionsProviders,
     thread_created_tx: broadcast::Sender<ThreadId>,
     thread_id_generator: ThreadIdGenerator,
@@ -854,6 +857,7 @@ impl ThreadManager {
                 settings_update: Semaphore::new(/*permits*/ 1),
                 threads: ThreadRegistry::default(),
                 guardian_policy_loader: None,
+                account_guardian_domains: Vec::new(),
                 shared_thread_instructions: Default::default(),
                 thread_created_tx,
                 thread_id_generator: default_thread_id_generator(),
@@ -951,6 +955,60 @@ impl ThreadManager {
         };
         state.guardian_policy_loader = Some(loader);
         self
+    }
+
+    /// Register the configuration authority for an admitted secondary owner.
+    /// The host must compose common local restrictions into this loader.
+    /// Registration is intentionally before sharing the native runtime.
+    pub fn with_account_guardian_policy_loader(
+        mut self,
+        admission: AccountAdmission,
+        loader: Arc<dyn GuardianPolicyLoader>,
+    ) -> CodexResult<Self> {
+        let state = Arc::get_mut(&mut self.state).ok_or_else(|| {
+            CodexErr::InvalidRequest(
+                "account policy sources must be installed before sharing the manager".to_owned(),
+            )
+        })?;
+        if !admission.is_current()
+            || Arc::ptr_eq(&admission.auth_manager, &state.auth_manager)
+            || state
+                .account_guardian_domains
+                .iter()
+                .any(|domain| Arc::ptr_eq(&domain.admission.auth_manager, &admission.auth_manager))
+        {
+            return Err(CodexErr::InvalidRequest(
+                "invalid or duplicate secondary policy source".to_owned(),
+            ));
+        }
+        state
+            .account_guardian_domains
+            .push(AccountGuardianDomain { admission, loader });
+        Ok(self)
+    }
+
+    /// Publish only within a registered, still-admitted secondary domain.
+    pub async fn refresh_account_guardian_policy(
+        &self,
+        admission: &AccountAdmission,
+    ) -> std::io::Result<()> {
+        let (domain, loader) = self
+            .state
+            .guardian_domain(&admission.auth_manager, Some(&admission.owner))
+            .map_err(std::io::Error::other)?;
+        if domain == GuardianDomainId::default() {
+            return Err(std::io::Error::other(
+                "secondary Guardian source not registered",
+            ));
+        }
+        self.state
+            .threads
+            .refresh_guardian_policy(
+                domain,
+                loader.ok_or_else(|| std::io::Error::other("Guardian source unavailable"))?,
+                Some(&admission.owner),
+            )
+            .await
     }
 
     /// Attach launcher endpoints before sharing the manager. Isolated sessions use their own manager.
@@ -1103,6 +1161,7 @@ impl ThreadManager {
                 runtime_auth,
                 threads: ThreadRegistry::default(),
                 guardian_policy_loader: None,
+                account_guardian_domains: Vec::new(),
                 shared_thread_instructions: Default::default(),
                 thread_created_tx,
                 thread_id_generator: default_thread_id_generator(),
@@ -1440,7 +1499,10 @@ impl ThreadManager {
 
     /// Reserves a Guardian policy revision before a host loads thread startup configuration.
     pub async fn reserve_guardian_policy_revision(&self) -> std::io::Result<u64> {
-        self.state.threads.reserve_guardian_policy_revision().await
+        self.state
+            .threads
+            .reserve_guardian_policy_revision(GuardianDomainId::default())
+            .await
     }
 
     /// Loads managed Guardian requirements before publishing them to live and starting threads.
@@ -1451,7 +1513,10 @@ impl ThreadManager {
             .guardian_policy_loader
             .as_deref()
             .ok_or_else(|| std::io::Error::other("Guardian policy loader is not configured"))?;
-        self.state.threads.refresh_guardian_policy(loader).await
+        self.state
+            .threads
+            .refresh_guardian_policy(GuardianDomainId::default(), loader, None)
+            .await
     }
 
     pub fn subscribe_thread_created(&self) -> broadcast::Receiver<ThreadId> {
@@ -1633,6 +1698,20 @@ impl ThreadManager {
         options: StartThreadOptions,
         auth_manager: Arc<AuthManager>,
     ) -> CodexResult<NewThread> {
+        self.start_thread_with_admission(options, AccountAdmission::capture(auth_manager)?)
+            .await
+    }
+
+    /// Start a root with the owner retained when the host admitted it.
+    pub async fn start_thread_with_admission(
+        &self,
+        options: StartThreadOptions,
+        admission: AccountAdmission,
+    ) -> CodexResult<NewThread> {
+        if !admission.is_current() {
+            return Err(account_changed());
+        }
+        let auth_manager = &admission.auth_manager;
         let (session_source, _) = options.effective_sources(&self.state.session_source);
         if options.internal_parent.is_some()
             || !matches!(options.initial_history, InitialHistory::New)
@@ -1656,7 +1735,7 @@ impl ThreadManager {
             options,
             /*forked_from_thread_id*/ None,
             /*startup*/ None,
-            Some(AccountAdmission::capture(auth_manager)?),
+            Some(admission),
         ))
         .await
     }
@@ -1933,7 +2012,7 @@ impl ThreadManager {
         &self,
         config: Config,
         thread_id: ThreadId,
-        auth_manager: Arc<AuthManager>,
+        admitted: AccountAdmission,
         parent_trace: Option<W3cTraceContext>,
         client_mcp_extensions: ClientMcpExtensions,
     ) -> CodexResult<NewThread> {
@@ -1942,7 +2021,10 @@ impl ThreadManager {
                 "account-bound cold resume requires an unloaded thread".to_owned(),
             ));
         }
-        let admitted = AccountAdmission::capture(Arc::clone(&auth_manager))?;
+        if !admitted.is_current() {
+            return Err(account_changed());
+        }
+        let auth_manager = Arc::clone(&admitted.auth_manager);
         let stored = self
             .state
             .read_stored_thread(ReadThreadParams {
@@ -2244,9 +2326,12 @@ impl ThreadManager {
         options: StartThreadOptions,
         prepared: PreparedFork,
         inherited_history_visibility: InheritedHistoryVisibility,
-        auth_manager: Arc<AuthManager>,
+        admitted: AccountAdmission,
     ) -> CodexResult<NewThread> {
-        let admitted = AccountAdmission::capture(Arc::clone(&auth_manager))?;
+        if !admitted.is_current() {
+            return Err(account_changed());
+        }
+        let auth_manager = Arc::clone(&admitted.auth_manager);
         let stored = self
             .state
             .read_stored_thread(ReadThreadParams {
@@ -2268,10 +2353,7 @@ impl ThreadManager {
             options,
             prepared,
             inherited_history_visibility,
-            Some(AccountAdmission {
-                auth_manager,
-                owner,
-            }),
+            Some(admitted),
         )
         .await
     }
@@ -2319,12 +2401,15 @@ impl ThreadManager {
         snapshot: S,
         options: StartThreadOptions,
         source_thread_id: ThreadId,
-        auth_manager: Arc<AuthManager>,
+        admitted: AccountAdmission,
     ) -> CodexResult<NewThread>
     where
         S: Into<ForkSnapshot>,
     {
-        let admitted = AccountAdmission::capture(Arc::clone(&auth_manager))?;
+        if !admitted.is_current() {
+            return Err(account_changed());
+        }
+        let auth_manager = Arc::clone(&admitted.auth_manager);
         let stored = self
             .state
             .read_stored_thread(ReadThreadParams {
@@ -2367,10 +2452,7 @@ impl ThreadManager {
                 initial_history: history,
                 persistence: ForkPersistence::Copied,
             },
-            Some(AccountAdmission {
-                auth_manager,
-                owner,
-            }),
+            Some(admitted),
         )
         .await
     }
@@ -3035,6 +3117,38 @@ impl ThreadManagerState {
         self.spawn_thread(request).await
     }
 
+    fn guardian_domain(
+        &self,
+        auth_manager: &Arc<AuthManager>,
+        owner: Option<&AuthOwner>,
+    ) -> CodexResult<(GuardianDomainId, Option<&dyn GuardianPolicyLoader>)> {
+        if Arc::ptr_eq(auth_manager, &self.auth_manager) {
+            return Ok((
+                GuardianDomainId::default(),
+                self.guardian_policy_loader.as_deref(),
+            ));
+        }
+        if let Some((index, domain)) =
+            self.account_guardian_domains
+                .iter()
+                .enumerate()
+                .find(|(_, domain)| {
+                    Arc::ptr_eq(auth_manager, &domain.admission.auth_manager)
+                        && owner == Some(&domain.admission.owner)
+                        && domain.admission.is_current()
+                })
+        {
+            return Ok((GuardianDomainId(index + 1), Some(domain.loader.as_ref())));
+        }
+        if self.guardian_policy_loader.is_none() && self.account_guardian_domains.is_empty() {
+            // Existing unmanaged embeddings have no managed publication source.
+            return Ok((GuardianDomainId::default(), None));
+        }
+        Err(CodexErr::InvalidRequest(
+            "admitted account has no current Guardian policy source".to_owned(),
+        ))
+    }
+
     async fn inherited_child_auth(
         &self,
         parent_thread_id: Option<ThreadId>,
@@ -3135,6 +3249,30 @@ impl ThreadManagerState {
         } = request;
         // Ordinary same-owner startup remains compatible. Non-default native
         // descendants and explicit admissions retain the selected owner.
+        let inherited_admission =
+            if let Some(parent_id) = parent_thread_id.or(forked_from_thread_id) {
+                self.threads
+                    .read()
+                    .await
+                    .get(&parent_id)
+                    .and_then(|thread| thread.thread_extension_data().get::<AccountAdmission>())
+            } else {
+                None
+            };
+        if let Some(parent) = inherited_admission.as_ref() {
+            if !Arc::ptr_eq(&parent.auth_manager, &auth_manager)
+                || !parent.is_current()
+                || account_owner
+                    .as_ref()
+                    .is_some_and(|owner| owner != &parent.owner)
+            {
+                return Err(account_changed());
+            }
+        }
+        let account_owner = inherited_admission
+            .as_ref()
+            .map(|parent| parent.owner.clone())
+            .or(account_owner);
         let account_owner = account_owner.or_else(|| {
             (!Arc::ptr_eq(&auth_manager, &self.auth_manager)).then(|| auth_manager.auth_owner())
         });
@@ -3144,6 +3282,8 @@ impl ThreadManagerState {
         {
             return Err(account_changed());
         }
+        let (guardian_domain, guardian_loader) =
+            self.guardian_domain(&auth_manager, account_owner.as_ref())?;
         let history_initialization = if let Some(child) = &prepared_child {
             child.history_initialization
         } else if matches!(
@@ -3189,6 +3329,20 @@ impl ThreadManagerState {
             mut reserved_thread_id,
             disabled_plugin_ids,
         } = options;
+        thread_extension_init.insert(guardian_domain);
+        if let Some(owner) = account_owner.as_ref() {
+            thread_extension_init.insert(AccountAdmission {
+                auth_manager: Arc::clone(&auth_manager),
+                owner: owner.clone(),
+            });
+        }
+        if guardian_domain != GuardianDomainId::default() {
+            if config.application_network_policy != auth_manager.application_network_policy() {
+                return Err(CodexErr::InvalidRequest(
+                    "account policy controller mismatch".to_owned(),
+                ));
+            }
+        }
         if prevent_daybreak_program_propagation_enrollment {
             thread_extension_init.insert(crate::agent::helper_daybreak::PreventRootEnrollment);
         }
@@ -3225,6 +3379,10 @@ impl ThreadManagerState {
             config.spawn_environment_ids = Some(limit);
         }
         let session_source = session_source.unwrap_or_else(|| self.session_source.clone());
+        if guardian_domain != GuardianDomainId::default() && !session_source.is_internal() {
+            // Re-observe this account's own source; other revisions are not comparable.
+            config.guardian_policy_revision = 0;
+        }
         if let Some(parent_id) = parent_thread_id
             && thread_extension_init
                 .get::<crate::UsageAttributionPolicy>()
@@ -3313,6 +3471,15 @@ impl ThreadManagerState {
                     {
                         return Err(account_changed());
                     }
+                    if thread
+                        .thread_extension_data()
+                        .get::<AccountAdmission>()
+                        .is_some_and(|binding| {
+                            !binding.is_current() || account_owner.as_ref() != Some(&binding.owner)
+                        })
+                    {
+                        return Err(account_changed());
+                    }
                     // The parent's pool still owns this runtime and its rollout writer.
                     // Returning it would report success without allowing client access.
                     if matches!(
@@ -3351,7 +3518,9 @@ impl ThreadManagerState {
                 .shutdown
                 .run_until_cancelled(self.threads.prepare_startup_guardian_policy(
                     &mut config,
-                    self.guardian_policy_loader.as_deref(),
+                    guardian_domain,
+                    guardian_loader,
+                    account_owner.as_ref(),
                 ))
                 .await
                 .ok_or(CodexErr::TurnAborted)?
@@ -3746,7 +3915,7 @@ impl ThreadManagerState {
         let finalize_result = tokio::select! {
             biased;
             _ = runtime.shutdown.cancelled() => Err(CodexErr::TurnAborted),
-            result = self.finalize_thread_spawn(session, io, tracked_session_source, &registered, account_owner.as_ref()) => result,
+            result = self.finalize_thread_spawn(session, io, tracked_session_source, &registered, account_owner.as_ref(), guardian_domain, guardian_loader) => result,
         };
         let (new_thread, tier_acceptance) = match finalize_result {
             Ok(registered) => registered,
@@ -3791,6 +3960,8 @@ impl ThreadManagerState {
         session_source: SessionSource,
         registered: &AtomicBool,
         account_owner: Option<&AuthOwner>,
+        guardian_domain: GuardianDomainId,
+        guardian_loader: Option<&dyn GuardianPolicyLoader>,
     ) -> CodexResult<(NewThread, Option<ServiceTierAcceptance>)> {
         let thread_id = session.thread_id();
         let event = io.next_event().await?;
@@ -3822,7 +3993,7 @@ impl ThreadManagerState {
                 // have read newer local requirements than the published snapshot did.
                 let Ok(snapshot) = self
                     .threads
-                    .load_startup_guardian_policy(self.guardian_policy_loader.as_deref())
+                    .load_startup_guardian_policy(guardian_domain, guardian_loader, account_owner)
                     .await
                 else {
                     break policy_changed.to_owned();
@@ -3849,12 +4020,14 @@ impl ThreadManagerState {
             if account_owner.is_some_and(|owner| !owner.is_current()) {
                 break "authenticated account changed during thread startup".to_owned();
             }
-            if check_guardian && let Some(wait) = registry.pending_guardian_refresh() {
+            if check_guardian && let Some(wait) = registry.pending_guardian_refresh(guardian_domain)
+            {
                 pending_refresh = Some(wait);
                 continue;
             }
             let revision = startup_config.guardian_policy_revision;
-            let refresh_crossed_load = registry.published_guardian_revision > revision;
+            let refresh_crossed_load =
+                registry.published_guardian_revision(guardian_domain) > revision;
             if let std::collections::hash_map::Entry::Vacant(entry) =
                 registry.threads.entry(thread_id)
             {

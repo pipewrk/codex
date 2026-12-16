@@ -19,6 +19,8 @@ CHECKS = {
     "feature_registry": ("features-test.log", r"Verified all applicable explicit overrides"),
 }
 
+GUARDIAN_CHECK = {"guardian_account": ("guardian-account-test.log", r"test result: ok\. 1 passed; 0 failed;")}
+
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -28,7 +30,7 @@ def require(condition, message):
 
 def create(build, digest):
     results = {}
-    for name, (filename, pattern) in CHECKS.items():
+    for name, (filename, pattern) in (CHECKS | GUARDIAN_CHECK).items():
         path = build / filename
         matches = re.findall(pattern, path.read_text(), re.M)
         require(len(matches) == ({"package_smoke": 6, "release_contracts": 3}.get(name, 1)), f"Missing or ambiguous {name} result")
@@ -43,7 +45,7 @@ def create(build, digest):
     require(COMMIT.fullmatch(revision), "Invalid source revision")
     require(HEX.fullmatch(fingerprint) and HEX.fullmatch(digest), "Invalid digest")
     data = {
-        "schema_version": 1, "mode": "qualified", "source_revision": revision,
+        "schema_version": 2, "mode": "qualified", "source_revision": revision,
         "qualification_fingerprint": fingerprint, "package_sha256": digest,
         "profile_sha256": sha(build / "features.toml"),
         "build_inputs_sha256": sha(build / "build-inputs.txt"),
@@ -54,7 +56,7 @@ def create(build, digest):
 
 def verify(path, digest, profile):
     data = json.loads(path.read_text())
-    require(data.get("schema_version") == 1, "Unsupported receipt schema")
+    require(data.get("schema_version") in (1, 2), "Unsupported receipt schema")
     require(data.get("package_sha256") == digest and HEX.fullmatch(digest), "Package receipt mismatch")
     require(data.get("profile_sha256") == sha(profile), "Feature profile receipt mismatch")
     mode = data.get("mode")
@@ -62,7 +64,8 @@ def verify(path, digest, profile):
     if mode == "qualified":
         require(COMMIT.fullmatch(data.get("source_revision", "")), "Invalid source revision")
         require(HEX.fullmatch(data.get("qualification_fingerprint", "")), "Invalid qualification fingerprint")
-        for name in CHECKS:
+        required = CHECKS | GUARDIAN_CHECK if data["schema_version"] == 2 else CHECKS
+        for name in required:
             result = data.get("checks", {}).get(name, {})
             require(result.get("status") == "passed" and HEX.fullmatch(result.get("log_sha256", "")), f"Missing {name} evidence")
     return data

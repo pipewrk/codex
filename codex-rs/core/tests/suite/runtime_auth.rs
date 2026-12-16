@@ -1001,7 +1001,7 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
             codex_core::ForkSnapshot::Interrupted,
             fork_options,
             other.thread_id,
-            Arc::clone(&secondary_manager),
+            codex_core::AccountAdmission::capture(Arc::clone(&secondary_manager))?,
         )
         .await?;
     checked_turn(&fork.thread, "secondary-fork").await?;
@@ -1017,10 +1017,12 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
             ClientMcpExtensions::default(),
         )
         .await;
-    assert!(matches!(wrong_live_resume,
-        Err(codex_protocol::error::CodexErr::InvalidRequest(ref message))
-        if message == "running thread belongs to a different authentication context"
-    ));
+    assert!(
+        matches!(wrong_live_resume.as_ref().err().map(|error| error.details()),
+            Some(codex_protocol::error::CodexErrorDetails::InvalidRequest(message))
+            if message == "running thread belongs to a different authentication context"
+        )
+    );
     other.thread.shutdown_and_wait().await?;
     test.thread_manager.remove_thread(&id).await;
     let wrong_cold_fork = test
@@ -1031,16 +1033,18 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
             source_path,
         )
         .await;
-    assert!(matches!(wrong_cold_fork,
-        Err(codex_protocol::error::CodexErr::InvalidRequest(ref message))
-        if message == "fork requires admission of the source thread's account"
-    ));
+    assert!(
+        matches!(wrong_cold_fork.as_ref().err().map(|error| error.details()),
+            Some(codex_protocol::error::CodexErrorDetails::InvalidRequest(message))
+            if message == "fork requires admission of the source thread's account"
+        )
+    );
     assert!(
         test.thread_manager
             .resume_account_bound_thread(
                 test.config.clone(),
                 id,
-                test.thread_manager.auth_manager(),
+                codex_core::AccountAdmission::capture(test.thread_manager.auth_manager())?,
                 None,
                 ClientMcpExtensions::default(),
             )
@@ -1052,7 +1056,7 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
         .resume_account_bound_thread(
             test.config.clone(),
             id,
-            Arc::clone(&secondary_manager),
+            codex_core::AccountAdmission::capture(Arc::clone(&secondary_manager))?,
             None,
             ClientMcpExtensions::default(),
         )
@@ -1092,7 +1096,7 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
                 options,
                 prepared,
                 codex_thread_store::InheritedHistoryVisibility::Full,
-                test.thread_manager.auth_manager(),
+                codex_core::AccountAdmission::capture(test.thread_manager.auth_manager())?,
             )
             .await
             .is_err()
@@ -1114,7 +1118,7 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
             options,
             prepared,
             codex_thread_store::InheritedHistoryVisibility::Full,
-            Arc::clone(&secondary_manager),
+            codex_core::AccountAdmission::capture(Arc::clone(&secondary_manager))?,
         )
         .await?;
     checked_turn(&reference_fork.thread, "paginated-fork").await?;
@@ -1127,7 +1131,7 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
         .resume_account_bound_thread(
             test.config.clone(),
             paginated.thread_id,
-            Arc::clone(&secondary_manager),
+            codex_core::AccountAdmission::capture(Arc::clone(&secondary_manager))?,
             None,
             ClientMcpExtensions::default(),
         )
