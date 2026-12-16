@@ -876,7 +876,17 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
             secondary_token.clone(),
             "fixture-account-b",
         ),
-        ("paginated-resume", secondary_token, "fixture-account-b"),
+        (
+            "paginated-resume",
+            secondary_token.clone(),
+            "fixture-account-b",
+        ),
+        (
+            "restart-legacy",
+            secondary_token.clone(),
+            "fixture-account-b",
+        ),
+        ("restart-paginated", secondary_token, "fixture-account-b"),
     ];
     // Native ChatGPT requests use zstd. Reuse the native decoded request
     // recorder instead of matching compressed bytes as UTF-8.
@@ -1163,6 +1173,78 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
         let meta = codex_rollout::read_session_meta_line(&rollout).await?.meta;
         assert_eq!(meta.creator_user_id.as_deref(), Some(user));
         assert_eq!(meta.creator_account_id.as_deref(), Some(account));
+    }
+    // Reopen the persistent store with a fresh native manager and fresh
+    // credential sources. Do not inherit the old manager's in-memory
+    // ownership metadata or runtime authentication state.
+    let primary_reopened = codex_core::test_support::auth_manager_from_auth_with_home(
+        fixture("fixture-user-a", "fixture-account-a")?.0,
+        test.codex_home_path().to_path_buf(),
+    );
+    let secondary_reopened = codex_core::test_support::auth_manager_from_auth_with_home(
+        fixture("fixture-user-b", "fixture-account-b")?.0,
+        test.codex_home_path().to_path_buf(),
+    );
+    let mut primary_config = test.config.clone();
+    primary_config.application_network_policy = primary_reopened.application_network_policy();
+    let mut secondary_config = test.config.clone();
+    secondary_config.application_network_policy = secondary_reopened.application_network_policy();
+    let reopened_store = codex_core::ThreadStoreBuilder::from_config(
+        &primary_config,
+        codex_core::init_state_db(&primary_config).await,
+    )
+    .build();
+    let reopened = codex_core::ThreadManager::new(
+        &primary_config,
+        codex_core::build_startup_models(
+            &primary_config,
+            Arc::clone(&primary_reopened),
+            codex_core::resolve_installation_id(&primary_config.codex_home).await?,
+            Arc::new(ModelCatalogSettings::disk(
+                primary_config.codex_home.to_path_buf(),
+            )),
+        ),
+        codex_core::CodexAppsToolsCache::default(),
+        SessionSource::Exec,
+        test.thread_manager.environment_manager(),
+        codex_extension_api::empty_extension_registry(),
+        Arc::new(codex_core::test_support::EmptyUserInstructionsProvider),
+        None,
+        codex_core::passthrough_image_store(),
+        reopened_store,
+        None,
+        None,
+        None,
+    );
+    assert!(reopened.list_thread_ids().await.is_empty());
+    for (thread_id, label) in [
+        (id, "restart-legacy"),
+        (paginated.thread_id, "restart-paginated"),
+    ] {
+        let denied = reopened
+            .resume_account_bound_thread(
+                primary_config.clone(),
+                thread_id,
+                codex_core::AccountAdmission::capture(Arc::clone(&primary_reopened))?,
+                None,
+                ClientMcpExtensions::default(),
+            )
+            .await;
+        assert!(matches!(denied.as_ref().err().map(|error| error.details()),
+            Some(codex_protocol::error::CodexErrorDetails::InvalidRequest(message))
+            if message == "the original authenticated account and workspace are required"));
+        let restored = reopened
+            .resume_account_bound_thread(
+                secondary_config.clone(),
+                thread_id,
+                codex_core::AccountAdmission::capture(Arc::clone(&secondary_reopened))?,
+                None,
+                ClientMcpExtensions::default(),
+            )
+            .await?;
+        assert_eq!(restored.thread_id, thread_id);
+        checked_turn(&restored.thread, label).await?;
+        restored.thread.shutdown_and_wait().await?;
     }
     let requests = recorder.requests();
     assert_eq!(
