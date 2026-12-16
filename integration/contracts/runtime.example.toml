@@ -16,3 +16,11 @@ enabled = false
 required = false
 startup_timeout_sec = 10
 tool_timeout_sec = 60
+
+# Atlas coordinator verified native discovery and client registration.
+# Enable only in an intended account context; consent and credential ownership
+# must be established there. This reference example does not initiate login.
+[mcp_servers.atlas_individual]
+url = "https://termix-mcp.realtasia.sg/mcp"
+enabled = false
+required = false
