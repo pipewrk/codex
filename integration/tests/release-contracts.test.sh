@@ -33,6 +33,7 @@ for test in plugin-home core guardian-account ordinary-worker-rpc; do
     printf 'test result: ok. 1 passed; 0 failed;\n' > "$test-test.log"
 done
 for n in {1..6}; do printf 'PASS fixture %s\n' "$n"; done > package-smoke.log
+printf 'PASS eligible fixture\nPASS exhausted fixture\n' > ordinary-worker-native-smoke.log
 printf '# fail 0\n' > worker-drain-test.log
 for n in {1..3}; do printf 'PASS fixture %s\n' "$n"; done > release-contracts-test.log
 printf 'PASS fixture\n' > contracts-test.log
