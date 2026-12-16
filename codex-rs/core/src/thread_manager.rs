@@ -76,6 +76,7 @@ use codex_history::ResumedHistory;
 use codex_history::RolloutItem;
 use codex_install_context::InstallContext;
 use codex_login::AuthManager;
+use codex_login::AuthOwner;
 use codex_login::CodexAuth;
 use codex_login::default_client::CODEX_INTERNAL_ORIGINATOR_OVERRIDE_ENV_VAR;
 use codex_login::default_client::originator;
@@ -578,12 +579,36 @@ struct PreparedChildOrigin {
     attachment_source: Option<ThreadId>,
 }
 
+/// Retains the native credential owner selected by an admitted host.
+struct AccountAdmission {
+    auth_manager: Arc<AuthManager>,
+    owner: AuthOwner,
+}
+
+impl AccountAdmission {
+    fn capture(auth_manager: Arc<AuthManager>) -> CodexResult<Self> {
+        let auth = auth_manager.auth_cached().ok_or_else(account_changed)?;
+        let owner = auth_manager
+            .auth_owner_for(&auth)
+            .ok_or_else(account_changed)?;
+        Ok(Self {
+            auth_manager,
+            owner,
+        })
+    }
+}
+
+fn account_changed() -> CodexErr {
+    CodexErr::InvalidRequest("authenticated account changed during thread startup".to_owned())
+}
+
 struct ThreadSpawnRequest {
     child_service_tier: Option<ChildServiceTier>,
     ready_notification: ThreadReadyNotification,
     startup: Option<Arc<crate::session::startup::SessionStartup>>,
     options: StartThreadOptions,
     auth_manager: Arc<AuthManager>,
+    account_owner: Option<AuthOwner>,
     inherited_runtime_auth: Option<crate::runtime_auth::RuntimeAuthSlot>,
     agent_control: AgentControlInit,
     parent_thread_id: Option<ThreadId>,
@@ -645,6 +670,7 @@ impl ThreadSpawnRequest {
             startup: None,
             options,
             auth_manager,
+            account_owner: None,
             inherited_runtime_auth: None,
             agent_control: agent_control.into(),
             parent_thread_id: None,
@@ -1630,7 +1656,7 @@ impl ThreadManager {
             options,
             /*forked_from_thread_id*/ None,
             /*startup*/ None,
-            Some(auth_manager),
+            Some(AccountAdmission::capture(auth_manager)?),
         ))
         .await
     }
@@ -1706,7 +1732,7 @@ impl ThreadManager {
         mut options: StartThreadOptions,
         forked_from_thread_id: Option<ThreadId>,
         startup: Option<Arc<crate::session::startup::SessionStartup>>,
-        root_auth_manager: Option<Arc<AuthManager>>,
+        root_auth_manager: Option<AccountAdmission>,
     ) -> CodexResult<NewThread> {
         let (session_source, thread_source) = options.effective_sources(&self.state.session_source);
         options.session_source = Some(session_source);
@@ -1730,11 +1756,12 @@ impl ThreadManager {
             request
         } else {
             let agent_control = self.agent_control_for_config(&options.config);
-            let mut request = ThreadSpawnRequest::new(
-                options,
-                root_auth_manager.unwrap_or_else(|| Arc::clone(&self.state.auth_manager)),
-                agent_control,
-            );
+            let (auth_manager, account_owner) = match root_auth_manager {
+                Some(admission) => (admission.auth_manager, Some(admission.owner)),
+                None => (Arc::clone(&self.state.auth_manager), None),
+            };
+            let mut request = ThreadSpawnRequest::new(options, auth_manager, agent_control);
+            request.account_owner = account_owner;
             request.forked_from_thread_id = forked_from_thread_id;
             request
         };
@@ -1753,6 +1780,12 @@ impl ThreadManager {
         mut options: StartThreadOptions,
     ) -> CodexResult<NewThread> {
         let fork_source = self.get_thread(forked_from_thread_id).await?;
+        let owner = &fork_source.session.services.auth_manager;
+        let admission = if Arc::ptr_eq(owner, &self.state.auth_manager) {
+            None
+        } else {
+            Some(AccountAdmission::capture(Arc::clone(owner))?)
+        };
         // Persist queued rollout updates before reading the fork snapshot.
         fork_source.ensure_rollout_materialized().await;
         fork_source.flush_rollout().await?;
@@ -1782,7 +1815,7 @@ impl ThreadManager {
             options,
             Some(forked_from_thread_id),
             /*startup*/ None,
-            /*root_auth_manager*/ None,
+            admission,
         )
         .await
     }
@@ -1856,6 +1889,26 @@ impl ThreadManager {
         parent_trace: Option<W3cTraceContext>,
         client_mcp_extensions: ClientMcpExtensions,
     ) -> CodexResult<NewThread> {
+        self.resume_thread_with_owner(
+            config,
+            initial_history,
+            auth_manager,
+            None,
+            parent_trace,
+            client_mcp_extensions,
+        )
+        .await
+    }
+
+    async fn resume_thread_with_owner(
+        &self,
+        config: Config,
+        initial_history: InitialHistory,
+        auth_manager: Arc<AuthManager>,
+        account_owner: Option<AuthOwner>,
+        parent_trace: Option<W3cTraceContext>,
+        client_mcp_extensions: ClientMcpExtensions,
+    ) -> CodexResult<NewThread> {
         let agent_control = self.agent_control_for_config(&config);
         let (session_source, thread_source) = initial_history
             .get_resumed_session_sources()
@@ -1868,13 +1921,9 @@ impl ThreadManager {
             client_mcp_extensions,
             ..StartThreadOptions::new(config)
         };
-        self.state
-            .spawn_thread(ThreadSpawnRequest::new(
-                options,
-                auth_manager,
-                agent_control,
-            ))
-            .await
+        let mut request = ThreadSpawnRequest::new(options, auth_manager, agent_control);
+        request.account_owner = account_owner;
+        self.state.spawn_thread(request).await
     }
 
     /// Cold-resume a persisted account-bound thread using the identity resolved
@@ -1893,6 +1942,7 @@ impl ThreadManager {
                 "account-bound cold resume requires an unloaded thread".to_owned(),
             ));
         }
+        let admitted = AccountAdmission::capture(Arc::clone(&auth_manager))?;
         let stored = self
             .state
             .read_stored_thread(ReadThreadParams {
@@ -1901,12 +1951,15 @@ impl ThreadManager {
                 include_history: false,
             })
             .await?;
-        verify_account_bound_history(
+        let owner = verify_account_bound_history(
             &config,
             &auth_manager,
             stored.creator_user_id.as_deref(),
             stored.creator_account_id.as_deref(),
         )?;
+        if owner != admitted.owner {
+            return Err(account_changed());
+        }
         let context = match stored.history_mode {
             ThreadHistoryMode::Legacy => {
                 self.state
@@ -1931,10 +1984,11 @@ impl ThreadManager {
             history: Arc::new(context.items),
             rollout_path: stored.rollout_path,
         });
-        self.resume_thread_with_history(
+        self.resume_thread_with_owner(
             config,
             history,
             auth_manager,
+            Some(owner),
             parent_trace,
             client_mcp_extensions,
         )
@@ -2192,6 +2246,7 @@ impl ThreadManager {
         inherited_history_visibility: InheritedHistoryVisibility,
         auth_manager: Arc<AuthManager>,
     ) -> CodexResult<NewThread> {
+        let admitted = AccountAdmission::capture(Arc::clone(&auth_manager))?;
         let stored = self
             .state
             .read_stored_thread(ReadThreadParams {
@@ -2200,17 +2255,23 @@ impl ThreadManager {
                 include_history: false,
             })
             .await?;
-        verify_account_bound_history(
+        let owner = verify_account_bound_history(
             &options.config,
             &auth_manager,
             stored.creator_user_id.as_deref(),
             stored.creator_account_id.as_deref(),
         )?;
+        if owner != admitted.owner {
+            return Err(account_changed());
+        }
         self.fork_prepared_thread_inner(
             options,
             prepared,
             inherited_history_visibility,
-            Some(auth_manager),
+            Some(AccountAdmission {
+                auth_manager,
+                owner,
+            }),
         )
         .await
     }
@@ -2220,7 +2281,7 @@ impl ThreadManager {
         options: StartThreadOptions,
         prepared: PreparedFork,
         inherited_history_visibility: InheritedHistoryVisibility,
-        account_auth: Option<Arc<AuthManager>>,
+        account_auth: Option<AccountAdmission>,
     ) -> CodexResult<NewThread> {
         let history = InitialHistory::Resumed(ResumedHistory {
             history_revision: None,
@@ -2263,6 +2324,7 @@ impl ThreadManager {
     where
         S: Into<ForkSnapshot>,
     {
+        let admitted = AccountAdmission::capture(Arc::clone(&auth_manager))?;
         let stored = self
             .state
             .read_stored_thread(ReadThreadParams {
@@ -2276,12 +2338,15 @@ impl ThreadManager {
                 "reference-backed forks require the native prepared-fork contract".to_owned(),
             ));
         }
-        verify_account_bound_history(
+        let owner = verify_account_bound_history(
             &options.config,
             &auth_manager,
             stored.creator_user_id.as_deref(),
             stored.creator_account_id.as_deref(),
         )?;
+        if owner != admitted.owner {
+            return Err(account_changed());
+        }
         let context = self
             .state
             .load_legacy_model_context(LoadThreadHistoryParams {
@@ -2302,7 +2367,10 @@ impl ThreadManager {
                 initial_history: history,
                 persistence: ForkPersistence::Copied,
             },
-            Some(auth_manager),
+            Some(AccountAdmission {
+                auth_manager,
+                owner,
+            }),
         )
         .await
     }
@@ -2311,7 +2379,7 @@ impl ThreadManager {
         &self,
         mut options: StartThreadOptions,
         fork_history: ForkHistory,
-        account_auth: Option<Arc<AuthManager>>,
+        account_auth: Option<AccountAdmission>,
     ) -> CodexResult<NewThread> {
         let ForkHistory {
             snapshot,
@@ -2348,11 +2416,58 @@ impl ThreadManager {
         // account explicitly; source visibility alone is not account authority.
         if let Some(source) = source.as_ref() {
             let owner = &source.session.services.auth_manager;
-            let selected = account_auth.as_ref().unwrap_or(&self.state.auth_manager);
+            let selected = account_auth
+                .as_ref()
+                .map(|admission| &admission.auth_manager)
+                .unwrap_or(&self.state.auth_manager);
             if !Arc::ptr_eq(owner, selected) {
                 return Err(CodexErr::InvalidRequest(
                     "fork requires admission of the source thread's account".to_owned(),
                 ));
+            }
+        }
+        if source.is_none()
+            && account_auth.is_none()
+            && let Some(thread_id) = source_thread_id
+            && let Some(auth) = self
+                .state
+                .auth_manager
+                .auth_cached()
+                .filter(CodexAuth::is_chatgpt_auth)
+        {
+            match self
+                .state
+                .thread_store
+                .read_thread(ReadThreadParams {
+                    thread_id,
+                    include_archived: true,
+                    include_history: false,
+                })
+                .await
+            {
+                Ok(stored) => {
+                    if stored
+                        .creator_user_id
+                        .as_ref()
+                        .is_some_and(|id| auth.get_chatgpt_user_id().as_ref() != Some(id))
+                        || stored
+                            .creator_account_id
+                            .as_ref()
+                            .is_some_and(|id| auth.get_account_id().as_ref() != Some(id))
+                    {
+                        return Err(CodexErr::InvalidRequest(
+                            "fork requires admission of the source thread's account".to_owned(),
+                        ));
+                    }
+                }
+                Err(error) if error.is_missing_for_read(thread_id) => {
+                    // Existing history-only callers can supply unpersisted history.
+                }
+                Err(error) => {
+                    return Err(CodexErr::Fatal(format!(
+                        "could not verify fork source: {error}"
+                    )));
+                }
             }
         }
         let fork_model_id_mapping =
@@ -2396,8 +2511,12 @@ impl ThreadManager {
             );
         }
         let agent_control = self.agent_control_for_config(&options.config);
-        let auth_manager = account_auth.unwrap_or_else(|| Arc::clone(&self.state.auth_manager));
+        let (auth_manager, account_owner) = match account_auth {
+            Some(admission) => (admission.auth_manager, Some(admission.owner)),
+            None => (Arc::clone(&self.state.auth_manager), None),
+        };
         let mut request = ThreadSpawnRequest::new(options, auth_manager, agent_control);
+        request.account_owner = account_owner;
         request.forked_from_thread_id = source_thread_id;
         request.fork_persistence = fork_persistence;
         request.inherited_instructions = Some(instructions);
@@ -2905,8 +3024,9 @@ impl ThreadManagerState {
                 .thread_extension_init
                 .insert(RequiredResumeSessionId(session_id));
         }
-        let mut request =
-            ThreadSpawnRequest::new(options, Arc::clone(&self.auth_manager), agent_control);
+        let (auth_manager, runtime_auth) = self.inherited_child_auth(parent_thread_id).await;
+        let mut request = ThreadSpawnRequest::new(options, auth_manager, agent_control);
+        request.inherited_runtime_auth = Some(runtime_auth);
         request.parent_thread_id = parent_thread_id;
         request.child_service_tier = Some(ChildServiceTier::Reload);
         request.inherited_environments = inherited_environments;
@@ -2999,6 +3119,7 @@ impl ThreadManagerState {
             startup,
             options,
             auth_manager,
+            account_owner,
             inherited_runtime_auth,
             agent_control,
             parent_thread_id,
@@ -3012,6 +3133,17 @@ impl ThreadManagerState {
             inherited_exec_policy,
             user_shell_override,
         } = request;
+        // Ordinary same-owner startup remains compatible. Non-default native
+        // descendants and explicit admissions retain the selected owner.
+        let account_owner = account_owner.or_else(|| {
+            (!Arc::ptr_eq(&auth_manager, &self.auth_manager)).then(|| auth_manager.auth_owner())
+        });
+        if account_owner
+            .as_ref()
+            .is_some_and(|owner| !owner.is_current())
+        {
+            return Err(account_changed());
+        }
         let history_initialization = if let Some(child) = &prepared_child {
             child.history_initialization
         } else if matches!(
@@ -3169,6 +3301,18 @@ impl ThreadManagerState {
                     return Err(CodexErr::ThreadNotFound(resumed.conversation_id));
                 }
                 if thread.is_running() {
+                    if !Arc::ptr_eq(&thread.session.services.auth_manager, &auth_manager) {
+                        return Err(CodexErr::InvalidRequest(
+                            "running thread belongs to a different authentication context"
+                                .to_owned(),
+                        ));
+                    }
+                    if account_owner
+                        .as_ref()
+                        .is_some_and(|owner| !owner.is_current())
+                    {
+                        return Err(account_changed());
+                    }
                     // The parent's pool still owns this runtime and its rollout writer.
                     // Returning it would report success without allowing client access.
                     if matches!(
@@ -3443,6 +3587,12 @@ impl ThreadManagerState {
                 "a shared Guardian catalog requires an internal Guardian reviewer".to_string(),
             ));
         }
+        if account_owner
+            .as_ref()
+            .is_some_and(|owner| !owner.is_current())
+        {
+            return Err(account_changed());
+        }
         let models_manager = tokio::select! {
             biased;
             _ = agent_control.runtime().shutdown.cancelled() => {
@@ -3596,7 +3746,7 @@ impl ThreadManagerState {
         let finalize_result = tokio::select! {
             biased;
             _ = runtime.shutdown.cancelled() => Err(CodexErr::TurnAborted),
-            result = self.finalize_thread_spawn(session, io, tracked_session_source, &registered) => result,
+            result = self.finalize_thread_spawn(session, io, tracked_session_source, &registered, account_owner.as_ref()) => result,
         };
         let (new_thread, tier_acceptance) = match finalize_result {
             Ok(registered) => registered,
@@ -3640,6 +3790,7 @@ impl ThreadManagerState {
         io: SessionIo,
         session_source: SessionSource,
         registered: &AtomicBool,
+        account_owner: Option<&AuthOwner>,
     ) -> CodexResult<(NewThread, Option<ServiceTierAcceptance>)> {
         let thread_id = session.thread_id();
         let event = io.next_event().await?;
@@ -3695,6 +3846,9 @@ impl ThreadManagerState {
                 None
             };
             let mut registry = self.threads.state.write().await;
+            if account_owner.is_some_and(|owner| !owner.is_current()) {
+                break "authenticated account changed during thread startup".to_owned();
+            }
             if check_guardian && let Some(wait) = registry.pending_guardian_refresh() {
                 pending_refresh = Some(wait);
                 continue;
@@ -3759,10 +3913,10 @@ impl ThreadManagerState {
 /// Creator provenance is a durable identity check, not an access grant.
 fn verify_account_bound_history(
     config: &Config,
-    auth_manager: &AuthManager,
+    auth_manager: &Arc<AuthManager>,
     creator_user_id: Option<&str>,
     creator_account_id: Option<&str>,
-) -> CodexResult<()> {
+) -> CodexResult<AuthOwner> {
     if config.application_network_policy != auth_manager.application_network_policy() {
         return Err(CodexErr::InvalidRequest(
             "thread configuration and authentication must share the account network policy"
@@ -3783,7 +3937,9 @@ fn verify_account_bound_history(
             "the original authenticated account and workspace are required".to_owned(),
         ));
     }
-    Ok(())
+    auth.as_ref()
+        .and_then(|auth| auth_manager.auth_owner_for(auth))
+        .ok_or_else(account_changed)
 }
 
 fn stored_thread_to_initial_history(

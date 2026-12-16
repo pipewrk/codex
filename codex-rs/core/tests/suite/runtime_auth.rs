@@ -1007,8 +1007,34 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
     checked_turn(&fork.thread, "secondary-fork").await?;
 
     let id = other.thread_id;
+    let wrong_live_resume = test
+        .thread_manager
+        .resume_legacy_thread_from_rollout(
+            test.config.clone(),
+            source_path.clone(),
+            test.thread_manager.auth_manager(),
+            None,
+            ClientMcpExtensions::default(),
+        )
+        .await;
+    assert!(matches!(wrong_live_resume,
+        Err(codex_protocol::error::CodexErr::InvalidRequest(ref message))
+        if message == "running thread belongs to a different authentication context"
+    ));
     other.thread.shutdown_and_wait().await?;
     test.thread_manager.remove_thread(&id).await;
+    let wrong_cold_fork = test
+        .thread_manager
+        .fork_legacy_thread(
+            codex_core::ForkSnapshot::Interrupted,
+            test.start_thread_options().await,
+            source_path,
+        )
+        .await;
+    assert!(matches!(wrong_cold_fork,
+        Err(codex_protocol::error::CodexErr::InvalidRequest(ref message))
+        if message == "fork requires admission of the source thread's account"
+    ));
     assert!(
         test.thread_manager
             .resume_account_bound_thread(
