@@ -1,0 +1,19 @@
+# Illustrative native App Server JSON-RPC requests expressed in YAML.
+# Not a runnable script. Replace the thread ID with an admitted, loaded thread.
+# Discover the real server and tool schema before invocation.
+- jsonrpc: "2.0"
+  id: 1
+  method: mcpServerStatus/list
+  params:
+    threadId: "00000000-0000-4000-8000-000000000001"
+    serverName: estate
+    detail: toolsAndAuthOnly
+
+- jsonrpc: "2.0"
+  id: 2
+  method: mcpServer/tool/call
+  params:
+    threadId: "00000000-0000-4000-8000-000000000001"
+    server: estate
+    tool: list_hosts
+    arguments: {}

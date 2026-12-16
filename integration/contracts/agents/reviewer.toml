@@ -1,0 +1,5 @@
+# Native role-specific config layer; the role is not an identity or grant.
+name = "reviewer"
+description = "Review a change within the assigned project."
+developer_instructions = "Inspect the assigned change and report findings with source references."
+sandbox_mode = "read-only"

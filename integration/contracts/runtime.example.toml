@@ -1,0 +1,18 @@
+# Native Codex configuration example, not a deployed estate configuration.
+# Use the existing config loader and requirements for the admitted account.
+# No account credentials or authority grants belong in this file.
+[features]
+multi_agent_v2 = true
+
+[agents.reviewer]
+description = "Review a change within the assigned project."
+config_file = "./agents/reviewer.toml"
+
+# A common estate MCP can be provisioned through ordinary native config.
+# Disabled here: the actual endpoint and authentication come from Atlas.
+[mcp_servers.estate]
+url = "https://estate.example.invalid/mcp"
+enabled = false
+required = false
+startup_timeout_sec = 10
+tool_timeout_sec = 60
