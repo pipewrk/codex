@@ -21,7 +21,7 @@ const received=[];
 const firstRequests=new Set();
 let releaseOverlap;
 const overlap=new Promise(resolve=>{releaseOverlap=resolve;});
-const overlapTimer=setTimeout(()=>releaseOverlap(false),10000);
+let overlapTimer;
 const children=[];
 let selected;
 const marker='ATLAS-DELEGATED-FIXTURE-READ';
@@ -48,13 +48,14 @@ const provider=async label=>{
       // Both distinct native turns must reach their providers before either
       // initial response can complete. This is an overlap barrier, not a sleep.
       if(!firstRequests.has(label)){
+        if(firstRequests.size===0)overlapTimer=setTimeout(()=>releaseOverlap(false),10000);
         firstRequests.add(label);
         if(firstRequests.size===2){clearTimeout(overlapTimer);releaseOverlap(true);}
         assert.equal(await overlap,true,'both providers must receive concurrent requests');
       }
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
       res.end(events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''));
-    }catch{res.writeHead(400);res.end();}
+    }catch(error){console.error('fixture provider',label,'failed:',error.message);res.writeHead(400);res.end();}
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
   return {server,url:'http://127.0.0.1:'+server.address().port+'/v1'};
@@ -132,7 +133,7 @@ try{
   console.log('PASS only approved thread acquired native executor through the lease adapter');
   await Promise.all(ids.map((threadId,i)=>rpc('turn/start',{threadId,input:[{type:'text',text:'fixture-request-'+['a','b'][i]}]})));
   const completed=await Promise.all(ids.map(id=>wait(e=>e.method==='turn/completed'&&e.params.threadId===id)));
-  assert.deepEqual(completed.map(e=>e.params.turn.status),['completed','completed']);
+  assert.deepEqual(completed.map(e=>e.params.turn.status),['completed','completed'],JSON.stringify({turns:completed.map(e=>({status:e.params.turn.status,error:e.params.turn.error})),requests:received.map(r=>r.label),errors:events.filter(e=>e.method==='error').map(e=>e.params)}));
   for(const [i,label] of ['a','b'].entries()){
     const own=received.filter(r=>r.label===label);
     assert.ok(own.length>0,'no request for '+label);
