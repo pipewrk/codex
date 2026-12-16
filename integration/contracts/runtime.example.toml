@@ -1,6 +1,11 @@
 # Native Codex configuration example, not a deployed estate configuration.
 # Use the existing config loader and requirements for the admitted account.
 # No account credentials or authority grants belong in this file.
+# Default engineering model and reviewer. Managed requirements remain authoritative.
+model = "gpt-6-luna"
+model_reasoning_effort = "high"
+approvals_reviewer = "auto_review"
+
 [features]
 multi_agent_v2 = true
 
