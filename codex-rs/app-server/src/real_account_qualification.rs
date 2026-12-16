@@ -270,12 +270,16 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
         second.thread.ensure_rollout_materialized().await;
         second.thread.flush_rollout().await?;
         let (fork_options, _) = manager.fork_options_from_parent(second.thread_id).await?;
-        let fork = manager
-            .fork_account_bound_thread(
+        let admitted = [primary_context.clone(), secondary_context.clone()];
+        let owner =
+            ThreadAccountContext::resolve_stored_owner(&manager, second.thread_id, &admitted)
+                .await?;
+        let fork = owner
+            .fork_legacy_root(
+                &manager,
                 ForkSnapshot::Interrupted,
                 fork_options,
                 second.thread_id,
-                secondary_auth.clone(),
             )
             .await?;
         check_owner(&fork, &secondary_auth)?;
@@ -296,11 +300,40 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
                 .is_err(),
             "wrong-account resume must fail before inference"
         );
-        let resumed = manager
-            .resume_account_bound_thread(
+        ensure!(
+            ThreadAccountContext::resolve_stored_owner(&manager, second.thread_id, &admitted[..1],)
+                .await
+                .is_err(),
+            "missing admitted account must not fall back"
+        );
+        let ambiguous = [secondary_context.clone(), secondary_context.clone()];
+        ensure!(
+            ThreadAccountContext::resolve_stored_owner(&manager, second.thread_id, &ambiguous,)
+                .await
+                .is_err(),
+            "ambiguous account context must not be selected"
+        );
+        let owner =
+            ThreadAccountContext::resolve_stored_owner(&manager, second.thread_id, &admitted)
+                .await?;
+        ensure!(
+            owner
+                .resume_root(
+                    &manager,
+                    primary_config.clone(),
+                    second.thread_id,
+                    None,
+                    ClientMcpExtensions::default(),
+                )
+                .await
+                .is_err(),
+            "wrong account configuration must be rejected"
+        );
+        let resumed = owner
+            .resume_root(
+                &manager,
                 secondary_config.clone(),
                 second.thread_id,
-                secondary_auth.clone(),
                 None,
                 ClientMcpExtensions::default(),
             )
@@ -326,6 +359,8 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
             "secondary_unloaded_resume_completed": true,
             "secondary_resume_reported_tokens": resume_usage,
             "wrong_account_resume_denied": true,
+            "stored_owner_resolution": true,
+            "missing_and_ambiguous_owner_denied": true,
             "history_store": "native_in_memory",
         }))
     })
