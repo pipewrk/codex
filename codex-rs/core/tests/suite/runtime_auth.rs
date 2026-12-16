@@ -753,7 +753,6 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering;
     use std::time::Duration;
-    use wiremock::matchers::header;
 
     skip_if_no_network!(Ok(()));
     let server = MockServer::start().await;
@@ -833,32 +832,49 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
         )
         .await?;
 
-    for (label, token, account) in [
-        ("parallel-primary", &primary_token, "fixture-account-a"),
-        ("parallel-secondary", &secondary_token, "fixture-account-b"),
+    let expected = [
         (
-            "default-after-secondary",
-            &primary_token,
+            "parallel-primary",
+            primary_token.clone(),
             "fixture-account-a",
         ),
-        ("secondary-child", &secondary_token, "fixture-account-b"),
-    ] {
-        Mock::given(method("POST"))
-            .and(path("/v1/responses"))
-            .and(body_string_contains(label))
-            .and(header("authorization", format!("Bearer {token}")))
-            .and(header("chatgpt-account-id", account))
-            .respond_with(
-                responses::sse_response(responses::sse(vec![
-                    responses::ev_response_created(label),
-                    responses::ev_completed(label),
-                ]))
-                .set_delay(Duration::from_secs(2)),
-            )
-            .expect(1)
-            .mount(&server)
-            .await;
-    }
+        (
+            "parallel-secondary",
+            secondary_token.clone(),
+            "fixture-account-b",
+        ),
+        (
+            "default-after-secondary",
+            primary_token,
+            "fixture-account-a",
+        ),
+        ("secondary-child", secondary_token, "fixture-account-b"),
+    ];
+    // Native ChatGPT requests use zstd. Reuse the native decoded request
+    // recorder instead of matching compressed bytes as UTF-8.
+    let expected_for_response = expected.clone();
+    let recorder = responses::mount_response_handler(&server, move |request| {
+        let matched = expected_for_response.iter().find(|(label, _, _)| {
+            request
+                .message_input_texts("user")
+                .iter()
+                .any(|text| text == label)
+        });
+        let Some((label, token, account)) = matched else {
+            return ResponseTemplate::new(400);
+        };
+        if request.header("authorization").as_deref() != Some(format!("Bearer {token}").as_str())
+            || request.header("chatgpt-account-id").as_deref() != Some(*account)
+        {
+            return ResponseTemplate::new(403);
+        }
+        responses::sse_response(responses::sse(vec![
+            responses::ev_response_created(label),
+            responses::ev_completed(label),
+        ]))
+        .set_delay(Duration::from_secs(2))
+    })
+    .await;
 
     // Both requests must reach the server before either delayed turn completes.
     async fn checked_turn(thread: &Arc<CodexThread>, label: &str) -> Result<()> {
@@ -907,11 +923,10 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
         }
         result = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
-                let requests = server.received_requests().await.unwrap_or_default();
+                let requests = recorder.requests();
                 let observed = |label: &str| {
                     requests.iter().any(|request| {
-                        request.url.path() == "/v1/responses"
-                            && String::from_utf8_lossy(&request.body).contains(label)
+                        request.message_input_texts("user").iter().any(|text| text == label)
                     })
                 };
                 assert!(
@@ -945,7 +960,32 @@ async fn explicitly_authenticated_roots_keep_their_own_credentials() -> Result<(
         assert_eq!(meta.creator_user_id.as_deref(), Some(user));
         assert_eq!(meta.creator_account_id.as_deref(), Some(account));
     }
-    server.verify().await;
+    let requests = recorder.requests();
+    assert_eq!(
+        requests.len(),
+        expected.len(),
+        "exactly one request per worker turn"
+    );
+    for (label, token, account) in expected {
+        let matched: Vec<_> = requests
+            .iter()
+            .filter(|request| {
+                request
+                    .message_input_texts("user")
+                    .iter()
+                    .any(|text| text == label)
+            })
+            .collect();
+        assert_eq!(matched.len(), 1, "request count for {label}");
+        assert_eq!(
+            matched[0].header("authorization"),
+            Some(format!("Bearer {token}"))
+        );
+        assert_eq!(
+            matched[0].header("chatgpt-account-id").as_deref(),
+            Some(account)
+        );
+    }
     Ok(())
 }
 
