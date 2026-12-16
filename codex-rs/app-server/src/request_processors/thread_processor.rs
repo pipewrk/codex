@@ -1504,7 +1504,10 @@ impl ThreadRequestProcessor {
         typesafe_overrides.ephemeral = ephemeral;
         let listener_task_context = self.listener_task_context();
         let request_trace = request_context.request_trace();
-        let config_manager = self.config_manager.clone();
+        let account = crate::thread_account::ThreadAccountContext::new(
+            self.config_manager.clone(),
+            Arc::clone(&self.auth_manager),
+        );
         let thread_store = Arc::clone(&self.thread_store);
         let initial_config_warnings = Arc::clone(&self.initial_config_warnings);
         let outgoing = Arc::clone(&listener_task_context.outgoing);
@@ -1513,7 +1516,7 @@ impl ThreadRequestProcessor {
             if let Err(error) = Self::thread_start_task(
                 listener_task_context,
                 thread_store,
-                config_manager,
+                account,
                 request_id,
                 app_server_client_name,
                 app_server_client_version,
@@ -1604,7 +1607,7 @@ impl ThreadRequestProcessor {
     async fn thread_start_task(
         listener_task_context: ListenerTaskContext,
         thread_store: Arc<dyn ThreadStore>,
-        config_manager: ConfigManager,
+        account: crate::thread_account::ThreadAccountContext,
         request_id: ConnectionRequestId,
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
@@ -1627,6 +1630,7 @@ impl ThreadRequestProcessor {
         initial_config_warnings: Arc<Vec<ConfigWarningNotification>>,
     ) -> Result<(), JSONRPCErrorError> {
         let thread_start_started_at = std::time::Instant::now();
+        let config_manager = account.config_manager();
         let requested_cwd = typesafe_overrides.cwd.clone();
         let mut config = config_manager
             .load_with_overrides(config_overrides.clone(), typesafe_overrides.clone())
@@ -1662,7 +1666,7 @@ impl ThreadRequestProcessor {
             let cli_overrides_with_trust;
             let cli_overrides_for_reload = if let Err(err) =
                 codex_core::config::set_project_trust_level(
-                    &listener_task_context.codex_home,
+                    config_manager.codex_home(),
                     trust_target.as_path(),
                     TrustLevel::Trusted,
                 ) {
@@ -1786,28 +1790,34 @@ impl ThreadRequestProcessor {
             .try_add_connection_to_thread(thread_id, request_id.connection_id)
             .await;
         let create_thread_started_at = std::time::Instant::now();
-        let new_thread = listener_task_context
-            .thread_manager
-            .start_thread(StartThreadOptions {
-                allow_provider_model_fallback,
-                initial_history: match session_start_source
-                    .unwrap_or(codex_app_server_protocol::ThreadStartSource::Startup)
-                {
-                    codex_app_server_protocol::ThreadStartSource::Startup => InitialHistory::New,
-                    codex_app_server_protocol::ThreadStartSource::Clear => InitialHistory::Cleared,
+        let new_thread = account
+            .start_root(
+                listener_task_context.thread_manager.as_ref(),
+                StartThreadOptions {
+                    allow_provider_model_fallback,
+                    initial_history: match session_start_source
+                        .unwrap_or(codex_app_server_protocol::ThreadStartSource::Startup)
+                    {
+                        codex_app_server_protocol::ThreadStartSource::Startup => {
+                            InitialHistory::New
+                        }
+                        codex_app_server_protocol::ThreadStartSource::Clear => {
+                            InitialHistory::Cleared
+                        }
+                    },
+                    history_mode,
+                    thread_source,
+                    dynamic_tools,
+                    metrics_service_name: service_name,
+                    parent_trace: request_trace,
+                    environments: Some(environment_requests),
+                    thread_extension_init,
+                    prevent_daybreak_program_propagation_enrollment:
+                        daybreak_program_propagation_enrolled == Some(false),
+                    client_mcp_extensions,
+                    ..start_options
                 },
-                history_mode,
-                thread_source,
-                dynamic_tools,
-                metrics_service_name: service_name,
-                parent_trace: request_trace,
-                environments: Some(environment_requests),
-                thread_extension_init,
-                prevent_daybreak_program_propagation_enrollment:
-                    daybreak_program_propagation_enrolled == Some(false),
-                client_mcp_extensions,
-                ..start_options
-            })
+            )
             .instrument(tracing::info_span!(
                 "app_server.thread_start.create_thread",
                 otel.name = "app_server.thread_start.create_thread",

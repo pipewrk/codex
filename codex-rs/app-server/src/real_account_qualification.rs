@@ -19,6 +19,7 @@ use codex_protocol::protocol::{AskForApproval, EventMsg, SessionSource, ThreadHi
 use codex_protocol::user_input::UserInput;
 
 use crate::config_manager::ConfigManager;
+use crate::thread_account::ThreadAccountContext;
 
 async fn account(
     home: PathBuf,
@@ -159,9 +160,9 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
         codex_linux_sandbox_exe: Some(binary),
         ..Default::default()
     };
-    let (_primary_loader, primary_config, primary_auth) =
+    let (primary_loader, primary_config, primary_auth) =
         account(primary, cwd.clone(), paths.clone()).await?;
-    let (_secondary_loader, secondary_config, secondary_auth) =
+    let (secondary_loader, secondary_config, secondary_auth) =
         account(secondary, cwd, paths).await?;
     let primary_identity = primary_auth.auth_cached().context("primary login")?;
     let secondary_identity = secondary_auth.auth_cached().context("secondary login")?;
@@ -224,11 +225,22 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
         history_mode: Some(ThreadHistoryMode::Legacy),
         ..StartThreadOptions::new(config)
     };
-    let first = manager
-        .start_thread(options(primary_config.clone()))
+    let primary_context = ThreadAccountContext::new(primary_loader, primary_auth.clone());
+    let secondary_context = ThreadAccountContext::new(secondary_loader, secondary_auth.clone());
+    let first = primary_context
+        .start_root(&manager, options(primary_config.clone()))
         .await?;
-    let second = manager
-        .start_thread_with_auth(options(secondary_config.clone()), secondary_auth.clone())
+    // Exercise the same root dispatch used by App Server, with an admitted
+    // secondary context supplied by this trusted operator qualification.
+    ensure!(
+        secondary_context
+            .start_root(&manager, options(primary_config.clone()))
+            .await
+            .is_err(),
+        "secondary context must not accept primary configuration"
+    );
+    let second = secondary_context
+        .start_root(&manager, options(secondary_config.clone()))
         .await?;
     ensure!(first.thread_id != second.thread_id);
     let check_owner = |root: &NewThread, expected: &Arc<AuthManager>| -> Result<()> {

@@ -150,6 +150,7 @@ mod skills_watcher;
 mod startup_warnings;
 mod thread_image_references;
 mod thread_sample;
+mod thread_account;
 mod thread_state;
 mod thread_status;
 mod transport;
