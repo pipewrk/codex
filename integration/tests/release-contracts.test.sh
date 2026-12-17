@@ -15,11 +15,16 @@ cp -a "$tmp/package" "$tmp/installed"
 ln -s bin/codex "$tmp/installed/codex"
 [[ $(package_payload_sha256 "$tmp/installed") == "$digest" ]]
 [[ $(package_sha256 "$tmp/installed") != "$digest" ]]
+chmod -R a+rX "$tmp/installed"
+[[ $(package_content_sha256 "$tmp/installed") == $(package_content_sha256 "$tmp/package") ]]
 printf 'different\n' >> "$tmp/installed/bin/codex-exec-server"
 [[ $(package_payload_sha256 "$tmp/installed") != "$digest" ]]
 ln -sfn bin/codex-exec-server "$tmp/installed/codex"
 if package_payload_sha256 "$tmp/installed" >/dev/null 2>&1; then
     echo 'unexpected compatibility alias accepted' >&2; exit 1
+fi
+if package_content_sha256 "$tmp/installed" >/dev/null 2>&1; then
+    echo 'unexpected shared distribution alias accepted' >&2; exit 1
 fi
 echo 'PASS complete payload, native alias and companion integrity'
 

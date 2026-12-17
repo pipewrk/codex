@@ -23,3 +23,14 @@ package_payload_sha256() (
         package_sha256 .
     fi
 )
+
+# Content-only identity for root-owned shared distribution with normalised
+# permissions. The original qualification still verifies the full manifest.
+package_content_sha256() (
+    set -euo pipefail
+    cd "$1"
+    if [[ -L codex ]]; then
+        [[ $(readlink codex) == bin/codex ]] || exit 1
+    fi
+    package_manifest . | sed -e '/^mode /d' -e '/^link \.\/codex -> bin\/codex$/d' | sha256sum | cut -d' ' -f1
+)

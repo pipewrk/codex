@@ -195,6 +195,46 @@ apply_fedora() (
     printf '%s\n' "$target_release" > "$state/fedora.applied"
     rm -f "$state/fedora.pending"
 )
+# Explicitly enrolled estate member. The existing owner administrator may
+# install qualified public binaries and run maintenance as this Unix user.
+# No new sudo grant, credential access, socket sharing or quota routing.
+apply_chris() (
+    set -euo pipefail
+    local member=chris uid member_home artifact stage expected rc
+    uid=$(id -u "$member")
+    member_home=$(getent passwd "$member" | cut -d: -f6)
+    [[ "$uid" == 1001 && "$member_home" == /home/chris ]]
+    local -a as_member=(sudo -n -H -u "$member" env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus")
+    # The canonical receipt covers the original package, including modes.
+    # The shared root-owned distribution copy normalises permissions for
+    # member access. Verify all content and symlink targets independently.
+    expected=$(package_content_sha256 "$candidate")
+    artifact="/opt/codex/releases/$release"
+    sudo -n install -d -m0755 /opt/codex/releases
+    if ! sudo -n test -d "$artifact"; then
+        stage=$(sudo -n mktemp -d /opt/codex/releases/.staging.XXXXXXXX)
+        sudo -n cp -a --reflink=auto "$candidate/." "$stage/"
+        sudo -n chown -hR root:root "$stage"
+        sudo -n chmod -R a+rX,go-w "$stage"
+        sudo -n mv -T "$stage" "$artifact"
+    fi
+    # Small immutable controller snapshot delivered as the member, not via
+    # a root write into a user-controlled directory.
+    stage=$("${as_member[@]}" sh -c 'umask 077; mkdir -p "$HOME/.local/state/codex-release"; mktemp -d "$HOME/.local/state/codex-release/.controller.XXXXXXXX"')
+    trap '"${as_member[@]}" rm -rf -- "$stage"' EXIT
+    tar -C "$here" -cf - promote-estate-member.sh package-manifest.sh worker-drain.mjs apply-native-profile.py verify-native-runtime.py |
+        "${as_member[@]}" tar -xf - -C "$stage"
+    "${as_member[@]}" tee "$stage/features.toml" < "$profile" >/dev/null
+    rc=0
+    "${as_member[@]}" bash "$stage/promote-estate-member.sh" "$artifact" "$stage/features.toml" "$release" "$expected" || rc=$?
+    if [[ "$rc" == 75 ]]; then
+        echo 'Chris promotion deferred; next existing release cycle will retry'
+        return 75
+    fi
+    [[ "$rc" == 0 ]]
+    printf '%s\n' "$release" > "$state/chris.applied.new"
+    mv "$state/chris.applied.new" "$state/chris.applied"
+)
 # Independent hosts: an offline Fedora must not hold Atlas back.
 # Do not use 'if apply_atlas' here: Bash suppresses errexit inside conditionals.
 set +e
@@ -202,6 +242,8 @@ apply_atlas
 a=$?
 apply_fedora
 f=$?
+apply_chris
+c=$?
 set -e
-printf 'Release cycle results: Atlas=%s Fedora=%s\n' "$a" "$f"
-(( a == 0 && f == 0 ))
+printf 'Release cycle results: Atlas=%s Fedora=%s Chris=%s\n' "$a" "$f" "$c"
+(( a == 0 && f == 0 && (c == 0 || c == 75) ))
