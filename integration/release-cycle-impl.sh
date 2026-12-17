@@ -14,6 +14,7 @@ profile="$here/features.toml"
 live="$HOME/.codex/packages/app-server-daemon/current"
 source "$here/package-manifest.sh"
 mode=${1:-automatic}
+allow_upstream=0
 # A published qualified fork package becomes the desired release until explicitly
 # replaced or returned to upstream. Do not silently install stock over a fork.
 if [[ "$mode" == seed ]]; then
@@ -31,6 +32,7 @@ if [[ "$mode" == seed ]]; then
     fi
     candidate="$retained"
 elif [[ "$mode" == upstream ]]; then
+    allow_upstream=1
     rm -f "$state/desired-package"
     mode=automatic
 elif [[ "$mode" != automatic ]]; then
@@ -49,6 +51,7 @@ if [[ -z ${candidate:-} ]]; then
             echo "Existing legacy package selection (no structured qualification receipt)"
         fi
     else
+        [[ "$allow_upstream" == 1 ]] || { echo 'No estate release selected; refusing implicit upstream fallback' >&2; exit 1; }
         # Native production installer runs in a private staging home, never the
         # live home, and only downloads when its selected release changes.
         stage="$state/upstream"
@@ -195,6 +198,32 @@ apply_fedora() (
     printf '%s\n' "$target_release" > "$state/fedora.applied"
     rm -f "$state/fedora.pending"
 )
+# Publish one qualified distribution for Atlas CLI users. Per-user native
+# daemon state and authentication remain under the native package manager.
+publish_atlas_cli() (
+    set -euo pipefail
+    local artifact="/opt/codex/releases/$release" stage expected
+    # The canonical receipt covers the original package, including modes.
+    # The shared root-owned distribution copy normalises permissions for
+    # member access. Verify all content and symlink targets independently.
+    expected=$(package_content_sha256 "$candidate")
+    sudo -n install -d -m0755 /opt/codex/releases
+    if ! sudo -n test -d "$artifact"; then
+        stage=$(sudo -n mktemp -d /opt/codex/releases/.staging.XXXXXXXX)
+        sudo -n cp -a --reflink=auto "$candidate/." "$stage/"
+        sudo -n chown -hR root:root "$stage"
+        sudo -n chmod -R a+rX,go-w "$stage"
+        sudo -n mv -T "$stage" "$artifact"
+    fi
+    [[ $(package_content_sha256 "$artifact") == "$expected" ]]
+    [[ $(readlink /usr/local/bin/codex) == /opt/codex/bin/codex ||
+       $(readlink /usr/local/bin/codex) == /opt/codex/current/bin/codex ]]
+    sudo -n ln -sfnT "releases/$release" /opt/codex/current.new
+    sudo -n mv -Tf /opt/codex/current.new /opt/codex/current
+    sudo -n ln -sfnT /opt/codex/current/bin/codex /usr/local/bin/codex.estate-new
+    sudo -n mv -Tf /usr/local/bin/codex.estate-new /usr/local/bin/codex
+    echo "Atlas canonical CLI: $release"
+)
 # Explicitly enrolled estate member. The existing owner administrator may
 # install qualified public binaries and run maintenance as this Unix user.
 # No new sudo grant, credential access, socket sharing or quota routing.
@@ -205,19 +234,9 @@ apply_chris() (
     member_home=$(getent passwd "$member" | cut -d: -f6)
     [[ "$uid" == 1001 && "$member_home" == /home/chris ]]
     local -a as_member=(sudo -n -H -u "$member" env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus")
-    # The canonical receipt covers the original package, including modes.
-    # The shared root-owned distribution copy normalises permissions for
-    # member access. Verify all content and symlink targets independently.
     expected=$(package_content_sha256 "$candidate")
     artifact="/opt/codex/releases/$release"
-    sudo -n install -d -m0755 /opt/codex/releases
-    if ! sudo -n test -d "$artifact"; then
-        stage=$(sudo -n mktemp -d /opt/codex/releases/.staging.XXXXXXXX)
-        sudo -n cp -a --reflink=auto "$candidate/." "$stage/"
-        sudo -n chown -hR root:root "$stage"
-        sudo -n chmod -R a+rX,go-w "$stage"
-        sudo -n mv -T "$stage" "$artifact"
-    fi
+    [[ -d "$artifact" ]]
     # Small immutable controller snapshot delivered as the member, not via
     # a root write into a user-controlled directory.
     stage=$("${as_member[@]}" sh -c 'umask 077; mkdir -p "$HOME/.local/state/codex-release"; mktemp -d "$HOME/.local/state/codex-release/.controller.XXXXXXXX"')
@@ -242,8 +261,17 @@ apply_atlas
 a=$?
 apply_fedora
 f=$?
-apply_chris
-c=$?
+p=1
+c=1
+if [[ "$a" == 0 && $(cat "$state/atlas.applied" 2>/dev/null || :) == "$release" ]]; then
+    # Invoke outside a conditional so the function's errexit remains effective.
+    publish_atlas_cli
+    p=$?
+fi
+if [[ "$p" == 0 ]]; then
+    apply_chris
+    c=$?
+fi
 set -e
-printf 'Release cycle results: Atlas=%s Fedora=%s Chris=%s\n' "$a" "$f" "$c"
-(( a == 0 && f == 0 && (c == 0 || c == 75) ))
+printf 'Release cycle results: Atlas=%s Fedora=%s CLI=%s Chris=%s\n' "$a" "$f" "$p" "$c"
+(( a == 0 && f == 0 && p == 0 && (c == 0 || c == 75) ))

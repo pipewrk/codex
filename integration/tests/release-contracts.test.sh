@@ -73,4 +73,11 @@ printf 'exit 99\n' > "$tmp/repo/integration/release-cycle-impl.sh"
 result=$(HOME="$tmp/home" "$tmp/repo/integration/release-cycle.sh" automatic)
 grep -q '^PINNED automatic$' <<< "$result"
 test -z "$(find "$tmp/home/.local/state/codex-release" -maxdepth 1 -name '.cycle.*' -print -quit)"
-echo 'PASS immutable controller snapshot and cleanup'
+# No implicit network discovery or stock promotion in the estate cycle.
+mkdir "$tmp/no-selection"
+if HOME="$tmp/no-selection" bash "$here/release-cycle-impl.sh" automatic >"$tmp/no-selection.log" 2>&1; then
+    echo 'missing estate selection accepted' >&2; exit 1
+fi
+grep -q 'refusing implicit upstream fallback' "$tmp/no-selection.log"
+bash "$here/tests/member-promotion-lock.test.sh" >&2
+echo 'PASS immutable controller snapshot, no implicit upstream fallback, promotion lock and cleanup'
