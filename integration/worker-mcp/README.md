@@ -82,3 +82,32 @@ admission, completed native execution and result retrieval through the
 retained worker. Verify duplicate suppression, denied admission, revocation
 and recovery through the same route. Passing component tests does not close
 this milestone.
+
+
+### Workforce authority contract — 18 December
+
+The workforce resolver now requires the canonical accepted assignment to
+bind issuer, commissioning subject, project ID, request ID, SHA-256 of
+the exact accepted brief, worker ID, opaque owner reference, authority
+revision and expiry. Claim/read adapters must obtain these from the
+existing independent assignment acceptance authority, not synthesise a
+grant from the request. The runtime resolver must attest real assignment
+scope. After resolving the worker, the coordinator re-reads the canonical
+grant and rejects changed or withdrawn authority. Existing bindings
+remain fixed. Direct member commissioning keeps its original semantics.
+
+Qualification: all 39 MCP tests passed, including changed brief,
+missing digest, changed revision and withdrawn grant denial. The
+installed native binary passed the existing direct/bound commissioning,
+pending/resume, result and duplicate smoke using a disposable DynamicUser
+unit with PrivateNetwork and synthetic provider credentials. No live
+inference, entitlement changes, new worker grants or production broker
+activation were performed in this slice.
+
+The live member broker still constructs createDirectMemberWork only.
+Production workforce acceptance requires a real independently authorised
+assignment authority and an execution identity whose provider permits that
+work. Neither a workforce login nor the existence of another personal
+runtime supplies those prerequisites. Do not synthesize accepted grants,
+automatically place exhausted personal work under another identity, or
+treat this fixture as proof of a live cross-member commissioning path.

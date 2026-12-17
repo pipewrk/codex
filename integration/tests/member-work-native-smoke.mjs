@@ -122,7 +122,7 @@ try{
     const bindingResolver=createWorkforceBindingResolver({
       claimAssignment:async(c,r)=>{
         placementCalls++;
-        const grant={...c,projectId:r.projectId,requestId:r.requestId,workerId:'fixture-native',ownerRef:'fixture-owner',revision:'fixture-grant',expiresAt:Date.now()+120000};
+        const grant={...c,projectId:r.projectId,requestId:r.requestId,briefDigest:r.briefDigest,workerId:'fixture-native',ownerRef:'fixture-owner',revision:'fixture-grant',expiresAt:Date.now()+120000};
         placements.set(r.requestId,grant);return grant;
       },
       readAssignment:async(c,r)=>placements.get(r.requestId),

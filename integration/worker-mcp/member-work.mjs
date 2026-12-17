@@ -58,7 +58,7 @@ export function createMemberWork({issuer,subject,store,isCurrent=()=>false,resol
   };
   const checkBinding=async(caller,r,operation)=>{
     if(!allowed(caller)||!r.binding)throw Error('member authority changed or binding unavailable');
-    const b=await bindingFor(caller,{operation,projectId:r.projectId,requestId:r.requestId,binding:r.binding});
+    const b=await bindingFor(caller,{operation,projectId:r.projectId,requestId:r.requestId,briefDigest:r.briefDigest,binding:r.binding});
     if(!sameBinding(r.binding,b)||!allowed(caller))throw Error('native binding changed');
     return b;
   };
@@ -77,7 +77,7 @@ export function createMemberWork({issuer,subject,store,isCurrent=()=>false,resol
       let route;
       if(resume){route=await checkBinding(caller,r,'commission');}
       else{
-        route=await bindingFor(caller,{operation:'place',projectId:r.projectId,requestId:r.requestId,binding:null});
+        route=await bindingFor(caller,{operation:'place',projectId:r.projectId,requestId:r.requestId,briefDigest:r.briefDigest,binding:null});
         if(!validBinding(route)||!allowed(caller)){await persist('no_authorised_binding');return receiptResult(r)}
         r={...r,binding:bindingRecord(route)};
         await persist('bound');

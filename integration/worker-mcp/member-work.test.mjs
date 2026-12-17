@@ -30,7 +30,7 @@ async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placemen
  const bound=new Map(),routes=[];
  const fingerprint=createHash('sha256').update(JSON.stringify(['user-a','account-a'])).digest('hex');
  const resolver=createWorkforceBindingResolver({now:()=>1000,claimAssignment:async(c,r)=>{
-   placements++;const g={...c,projectId:r.projectId,requestId:r.requestId,workerId:selected,revision:'grant-1',ownerRef:'fixture-worker-owner',expiresAt:2000};bound.set(r.requestId,g);return g;
+   placements++;const g={...c,projectId:r.projectId,requestId:r.requestId,briefDigest:r.briefDigest,workerId:selected,revision:'grant-1',ownerRef:'fixture-worker-owner',expiresAt:2000};bound.set(r.requestId,g);return g;
  },readAssignment:async(c,r)=>revoked?null:bound.get(r.requestId),resolveWorker:async(g)=>({workerId:g.workerId,ownerRef:g.ownerRef,assignmentScoped:true,worker:createNativeWorker({expectedOwner:fingerprint,resolveRoots:async()=>roots,withRpc:fn=>{routes.push(g.workerId);return fn(rpc)}})})});
  const work=placement?createMemberWork({...caller,store,isCurrent:()=>true,resolveBinding:resolver}):createDirectMemberWork({...caller,store,withRpc:fn=>fn(rpc),isCurrent:()=>true,resolveRoots:async()=>roots});
  const args={projectId:'p',brief:'Audit the project',requestId:randomUUID()};
@@ -71,7 +71,7 @@ test('workforce commissioner requires explicit worker authority',()=>{
 test('workforce coordinator accepts an explicitly assigned provider-neutral worker without inference metadata',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'workforce-binding-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const store=createMemberReceiptStore(dir),requestId=randomUUID(),threadId=randomUUID(),turnId=randomUUID();
- let grant={...caller,projectId:'p',requestId,workerId:'independent-worker',revision:'assignment-v1',ownerRef:'opaque-owner',expiresAt:2000};
+ let grant={...caller,projectId:'p',requestId,briefDigest:createHash('sha256').update('Audit').digest('hex'),workerId:'independent-worker',revision:'assignment-v1',ownerRef:'opaque-owner',expiresAt:2000};
  let claims=0,executions=0,results=0;
  const assigned={async execute({receipt,brief,persist,checkAuthority}){executions++;assert.equal(receipt.projectId,'p');assert.equal(brief,'Audit');await checkAuthority();await persist('creating');await persist('thread_created',{threadId});await checkAuthority();await persist('submitting');await persist('accepted',{turnId,workerEvidence:{executionId:'opaque-execution'}})},async result({receipt,checkAuthority}){results++;await checkAuthority();assert.equal(receipt.workerEvidence.executionId,'opaque-execution');return {turnStatus:'completed',output:'done'}}};
  const resolveBinding=createWorkforceBindingResolver({now:()=>1000,claimAssignment:async()=>{claims++;return grant},readAssignment:async()=>grant,resolveWorker:async()=>({workerId:'independent-worker',ownerRef:'opaque-owner',assignmentScoped:true,worker:assigned})});
@@ -116,4 +116,29 @@ test('pending delegated assignment does not re-place on recovery or revocation',
  const f=await fixture(t,{placement:true,allowed:false});assert.equal((await f.commission()).structuredContent.status,'pending');f.changeSelection();f.restoreAllowance();f.revoke();
  assert.equal((await f.resume()).isError,true);assert.equal(f.placementCount(),1);assert.ok(!f.calls.includes('thread/start'));
  assert.equal((await f.store.read(f.args.requestId)).binding.id,'worker-b');
+});
+
+
+test('workforce authority binds the exact accepted brief and rechecks the grant after resolving the worker',async()=>{
+ const request={operation:'place',projectId:'p',requestId:randomUUID(),briefDigest:createHash('sha256').update('Approved brief').digest('hex'),binding:null};
+ const grant={...caller,projectId:request.projectId,requestId:request.requestId,briefDigest:request.briefDigest,workerId:'independent-worker',ownerRef:'worker-owner',revision:'r1',expiresAt:2000};
+ const worker={execute(){throw Error('not invoked by resolver')},result(){throw Error('not invoked by resolver')}};
+ let claimed=grant,current=grant,resolutions=0;
+ const resolver=createWorkforceBindingResolver({now:()=>1000,claimAssignment:async()=>claimed,readAssignment:async()=>current,
+   resolveWorker:async g=>{resolutions++;return {workerId:g.workerId,ownerRef:g.ownerRef,assignmentScoped:true,worker}}});
+ assert.equal((await resolver(caller,request)).id,grant.workerId);
+ assert.equal(await resolver(caller,{...request,briefDigest:createHash('sha256').update('Different brief').digest('hex')}),null);
+ assert.equal(resolutions,1);
+ assert.equal(await resolver(caller,{...request,briefDigest:undefined}),null);
+ current={...grant,revision:'r2'};
+ assert.equal(await resolver(caller,request),null);
+ current=null;
+ assert.equal(await resolver(caller,request),null);
+ current=grant;
+ claimed={...grant,briefDigest:undefined};
+ assert.equal(await resolver(caller,request),null);
+ const accepted={...request,operation:'commission',binding:{id:grant.workerId,revision:grant.revision,ownerRef:grant.ownerRef}};
+ assert.equal((await resolver(caller,accepted)).id,grant.workerId);
+ current={...grant,briefDigest:createHash('sha256').update('Modified brief').digest('hex')};
+ assert.equal(await resolver(caller,accepted),null);
 });
