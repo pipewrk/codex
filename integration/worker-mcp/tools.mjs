@@ -3,6 +3,7 @@
 // No credential selector or generic RPC proxy.
 import {commissionTool} from "./commission.mjs";
 import {createHash} from 'node:crypto';
+import {usageState} from './usage-state.mjs';
 
 const definitions = [
     {
@@ -88,10 +89,9 @@ export function createWorkerTools({resolveGrant,readNative,mayCommission,commiss
                     await recheck(caller,g,'workers:usage',w);
                     if(fingerprint(r?.accountId)!==w.accountFingerprint)throw Error('native account mismatch');
                     const rate=r.rateLimits??{};
-                    const ordinary=typeof r.ordinaryUsageAllowed==='boolean'?r.ordinaryUsageAllowed:null;
+                    const observation=usageState(r);
                     const window=v=>v?{usedPercent:finite(v.usedPercent),windowDurationMins:finite(v.windowDurationMins),resetsAt:finite(v.resetsAt)}:null;
-                    return result({assignmentId:g.assignmentId,threadId:w.threadId,ordinaryUsageAllowed:ordinary,
-                        status:ordinary===false?'ordinary_blocked':ordinary===null?'unknown':rate.spendControlReached===true?'spend_control_blocked':'ordinary_allowed',
+                    return result({assignmentId:g.assignmentId,threadId:w.threadId,...observation,
                         primary:window(rate.primary),secondary:window(rate.secondary),observedAt:new Date(now()).toISOString()});
                 }
             } catch {

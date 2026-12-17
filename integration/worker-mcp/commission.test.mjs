@@ -6,15 +6,14 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
-import {createRequire} from 'node:module';
 import {createCommissioner} from './commission.mjs';
 import {createWorkerTools} from './tools.mjs';
 import {createWorkerMcpHttp} from './http.mjs';
-const {WebSocketServer}=createRequire(import.meta.url)('ws');
+import {WebSocketServer} from 'ws';
 const issuer='https://identity.fixture.invalid',resource='https://codex.fixture.invalid/mcp';
 const caller={issuer,subject:'fixture-user'},assignmentId='project/task',requestId='00000000-0000-4000-8000-000000000001',threadId='00000000-0000-4000-8000-000000000002';
 const args={assignmentId,requestId}, fp=createHash('sha256').update('fixture-account').digest('hex').slice(0,16);
-async function fixture({allowed=true,withdraw=false,loseReply=false}={},fn){
+async function fixture({allowed=true,spend=false,withdraw=false,loseReply=false}={},fn){
  const dir=await mkdtemp(join(tmpdir(),'codex-commission-')),socket=join(dir,'native.sock');
  const native=createServer(),wss=new WebSocketServer({server:native});
  let receipt,grantActive=true,usageReads=0,turns=0,claims=0;
@@ -26,7 +25,7 @@ async function fixture({allowed=true,withdraw=false,loseReply=false}={},fn){
     let result;
     if(m.method==='initialize')result={};
     else if(m.method==='account/rateLimits/read'){
-        usageReads++;result={accountId:'fixture-account',ordinaryUsageAllowed:allowed,rateLimits:{}};
+        usageReads++;result={accountId:'fixture-account',ordinaryUsageAllowed:allowed,rateLimits:{spendControlReached:spend}};
         if(withdraw&&usageReads===2)grantActive=false;
     }else if(m.method==='thread/start'){
         assert.equal(m.params.cwd,dir);assert.equal(m.params.sandbox,'read-only');
@@ -80,15 +79,18 @@ test('official MCP transport discovers protected resource, rejects anonymous cal
  const catalogue=await f.call('tools/list');
  assert.equal(catalogue.status,200);assert.ok(catalogue.body.result.tools.some(t=>t.name==='worker_commission'));
  const run=()=>f.call('tools/call',{name:'worker_commission',arguments:args});
- let r=await run();assert.equal(r.body.result.structuredContent.status,'accepted');
+ let r=await run();assert.equal(r.body.result.structuredContent.status,'accepted');assert.equal(r.body.result.isError,false);
  assert.equal(r.body.result.structuredContent.threadId,threadId);
- r=await run();assert.equal(r.body.result.structuredContent.status,'accepted');
+ r=await run();assert.equal(r.body.result.structuredContent.status,'accepted');assert.equal(r.body.result.isError,false);
  assert.equal(f.stats().turns,1);assert.equal(f.stats().claims,1);
 }));
 test('exhausted assigned identity cannot start a thread or turn',()=>fixture({allowed:false},async f=>{
- const r=await f.call('tools/call',{name:'worker_commission',arguments:args});
- assert.equal(r.body.result.structuredContent.status,'ordinary_blocked');
- assert.ok(!f.calls.includes('thread/start'));assert.equal(f.stats().turns,0);
+ for(let i=0;i<2;i++){
+   const r=await f.call('tools/call',{name:'worker_commission',arguments:args});
+   assert.equal(r.body.result.structuredContent.status,'ordinary_blocked');
+   assert.equal(r.body.result.isError,true);
+ }
+ assert.ok(!f.calls.includes('thread/start'));assert.equal(f.stats().turns,0);assert.equal(f.stats().claims,1);
 }));
 test('withdrawn grant prevents submission',()=>fixture({withdraw:true},async f=>{
  const r=await f.call('tools/call',{name:'worker_commission',arguments:args});
@@ -96,6 +98,29 @@ test('withdrawn grant prevents submission',()=>fixture({withdraw:true},async f=>
 }));
 test('lost native response is reconciled rather than resubmitted',()=>fixture({loseReply:true},async f=>{
  const run=()=>f.call('tools/call',{name:'worker_commission',arguments:args});
- for(let i=0;i<2;i++)assert.equal((await run()).body.result.structuredContent.status,'reconciliation_required');
+ for(let i=0;i<2;i++){const r=(await run()).body.result;assert.equal(r.structuredContent.status,'reconciliation_required');assert.equal(r.isError,true);}
  assert.equal(f.stats().turns,1);assert.equal(f.stats().claims,1);
 }));
+
+test('unknown or blocked spend-control cannot commission work',async()=>{
+ for(const [spend,status] of [[null,'usage_unknown'],[true,'spend_control_blocked']]){
+   await fixture({spend},async f=>{
+     for(let i=0;i<2;i++){
+       const r=(await f.call('tools/call',{name:'worker_commission',arguments:args})).body.result;
+       assert.equal(r.structuredContent.status,status);assert.equal(r.isError,true);
+     }
+     assert.ok(!f.calls.includes('thread/start'));assert.equal(f.stats().turns,0);assert.equal(f.stats().claims,1);
+   });
+ }
+});
+test('invalid or unfinished replay cannot report successful commissioning',async()=>{
+ for(const [receipt,status] of [
+   [{status:'accepted',threadId:null,turnId:null},'reconciliation_required'],
+   [{status:'unexpected'},'reconciliation_required'],
+   [{status:'submitting'},'submitting']
+ ]){
+   const commission=createCommissioner({claimAttempt:async()=>({kind:'existing',receipt:{...args,...receipt}})});
+   const r=await commission(caller,args);
+   assert.equal(r.structuredContent.status,status);assert.equal(r.isError,true);
+ }
+});

@@ -62,16 +62,23 @@ test('permission-specific discovery, unknown allowance and spend controls',async
     assert.equal((await f.tools.callTool(caller,request)).structuredContent.status,'unknown');
     f.usage({accountId:'account-a',ordinaryUsageAllowed:true,rateLimits:{spendControlReached:true}});
     assert.equal((await f.tools.callTool(caller,request)).structuredContent.status,'spend_control_blocked');
+    for(const [spend,status] of [[null,'unknown'],[undefined,'unknown'],[false,'ordinary_allowed']]){
+        f.usage({accountId:'account-a',ordinaryUsageAllowed:true,rateLimits:{spendControlReached:spend}});
+        const result=(await f.tools.callTool(caller,request)).structuredContent;
+        assert.equal(result.status,status);
+        assert.equal(result.spendControlReached,spend??null);
+        assert.equal(result.ordinaryUsageAllowed,true);
+    }
 });
 
 test('native transport performs only the fixed scoped read on a trusted socket',async()=>{
     const {createNativeWorkerReader}=await import('../worker-mcp/native-read.mjs');
-    const {createRequire}=await import('node:module');
     const {createServer}=await import('node:http');
     const {mkdtempSync,rmSync}=await import('node:fs');
     const {tmpdir}=await import('node:os');
     const {join}=await import('node:path');
-    const {WebSocketServer}=createRequire(import.meta.url)('ws');
+    const {createRequire}=await import('node:module');
+    const {WebSocketServer}=createRequire(new URL('../worker-mcp/package.json',import.meta.url))('ws');
     const dir=mkdtempSync(join(tmpdir(),'worker-mcp-')),socket=join(dir,'fixture.sock');
     const server=createServer(),wss=new WebSocketServer({server});
     const calls=[];

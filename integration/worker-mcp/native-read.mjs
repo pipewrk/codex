@@ -1,8 +1,7 @@
 // Fixed read-only native RPC transport. The trusted activation layer supplies
 // one already-authorised binding; callers cannot set a socket or RPC method.
-import {createRequire} from 'node:module';
 import {createConnection} from 'node:net';
-const WS=createRequire(import.meta.url)('ws');
+import WS from 'ws';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function createNativeWorkerReader({resolveSocket,timeoutMs=12000}) {

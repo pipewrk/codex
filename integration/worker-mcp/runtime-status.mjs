@@ -1,8 +1,7 @@
-import {createRequire} from 'node:module';
 import {createConnection} from 'node:net';
 import {homedir,userInfo} from 'node:os';
 import {join} from 'node:path';
-const WS=createRequire(import.meta.url)('ws');
+import WS from 'ws';
 const finite=v=>typeof v==='number'&&Number.isFinite(v)?v:null;
 const window=v=>v&&typeof v==='object'?{usedPercent:finite(v.usedPercent),windowDurationMins:finite(v.windowDurationMins),resetsAt:finite(v.resetsAt)}:null;
 export function summariseUsage(r) {
