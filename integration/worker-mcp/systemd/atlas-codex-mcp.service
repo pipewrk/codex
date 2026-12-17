@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 DynamicUser=yes
+User=atlas-codex-ingress
 SupplementaryGroups=atlas-codex-mcp
 WorkingDirectory=/opt/codex/worker-mcp/current
 ExecStart=/usr/bin/node estate-ingress.mjs
