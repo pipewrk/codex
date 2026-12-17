@@ -111,3 +111,41 @@ work. Neither a workforce login nor the existence of another personal
 runtime supplies those prerequisites. Do not synthesize accepted grants,
 automatically place exhausted personal work under another identity, or
 treat this fixture as proof of a live cross-member commissioning path.
+
+
+### Voluntary workforce request intake
+
+The existing protected ingress also supports a provider-neutral colleague
+handoff. An authenticated member explicitly addresses a new project request
+to another enrolled member, who independently confirms that they are
+authorised to undertake the project work and personally accepts or declines
+it. Only the sender and named recipient can read the brief or shared report.
+The original recipient and brief are immutable, including after failure.
+A completed or failed request is terminal. No automatic worker placement,
+inference invocation, entitlement query, credential selection or transfer
+of exhausted work occurs through this interface.
+
+- workforce_members: enrolled workforce aliases, not account capacity.
+- workforce_request: stable request UUID, named recipient, project reference
+  and explicitly shared brief; initial status pending.
+- workforce_inbox / workforce_read: participant-scoped status and result.
+- workforce_accept: recipient's explicit acceptance or refusal.
+- workforce_report: accepting recipient reports completed or failed work.
+- workforce_cancel: sender withdraws an unaccepted request.
+
+This is a communication and acceptance receipt store (SQLite in the existing
+ingress service's private systemd StateDirectory), not a project permission
+grant, native execution receipt or substitute for TaskGraph. The project
+reference is supplied by the sender and is not itself an ACL. Existing
+TaskGraph and native service/project authorities remain authoritative.
+A worker independently undertakes authorised work using their own interface;
+the report is voluntary and not independently verified native output.
+No automatic execution or quota-based scheduler is exposed.
+
+The ingress uses the existing official stateless MCP SDK. Own-runtime tools
+forward only the original authenticated caller's bearer to their own existing
+broker, which independently revalidates it. No token is retained in SQLite.
+The shared request tools remain usable if the caller's native broker is
+unavailable. The new fixture covers restart durability, duplicate requests,
+immutable recipient and brief, recipient-only acceptance and result,
+third-party denial, withdrawal, and the actual SDK/Unix broker composition.

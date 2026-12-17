@@ -1,0 +1,87 @@
+// Work requests are voluntary, provider-neutral handoffs, not native execution
+// grants. No inference, capacity/entitlement observations or account routing.
+import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
+const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
+const bounded=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
+const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const result=(v,isError=false)=>({structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}],isError});
+const tool=(name,description,properties,required,readOnlyHint=false)=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint,idempotentHint:true,destructiveHint:false,openWorldHint:false}});
+const id={type:'string',format:'uuid'};
+const str=maxLength=>({type:'string',minLength:1,maxLength});
+const definitions=[
+ tool('workforce_members','List enrolled workforce member names for voluntary project work requests. No inference usage, account details or readiness inference.',{},[],true),
+ tool('workforce_request','Send a new project work request to an explicitly chosen independent colleague. Shares the brief with that recipient. Does not grant project access or execute anything.',{requestId:id,recipient:str(32),projectRef:str(256),brief:str(16000)},['requestId','recipient','projectRef','brief']),
+ tool('workforce_inbox','List your own incoming and outgoing work requests, newest first. Requests do not grant native access.',{},[],true),
+ tool('workforce_read','Read a work request you sent or received, including voluntarily shared results.',{requestId:id},['requestId'],true),
+ tool('workforce_accept','Personally accept or decline a request addressed to you after independently confirming you are authorised to undertake that project work. Does not start inference or grant access.',{requestId:id,decision:{type:'string',enum:['accept','decline']}},['requestId','decision']),
+ tool('workforce_report','As the accepting colleague, publish a terminal result or failure for your own accepted work. This is your report, not a native execution receipt. No reassignment.',{requestId:id,outcome:{type:'string',enum:['completed','failed']},report:str(16000)},['requestId','outcome','report']),
+ tool('workforce_cancel','Withdraw your own unaccepted request. Accepted assignments remain bound to their accepting colleague.',{requestId:id},['requestId'])
+];
+export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.now}){
+ if(typeof isCurrent!=='function'||!policy?.issuer||!Array.isArray(policy.members))throw Error('workforce authority unavailable');
+ const db=new DatabaseSync(databasePath);
+ db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=3000;
+ CREATE TABLE IF NOT EXISTS work_requests(
+  request_id TEXT PRIMARY KEY, issuer TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+  project_ref TEXT NOT NULL, brief TEXT NOT NULL, brief_digest TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('pending','accepted','declined','completed','failed','cancelled')),
+  report TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+ );
+ CREATE INDEX IF NOT EXISTS request_sender ON work_requests(issuer,sender,updated_at);
+ CREATE INDEX IF NOT EXISTS request_recipient ON work_requests(issuer,recipient,updated_at);`);
+ const bySubject=s=>policy.members.find(m=>m.subject===s);
+ const byName=n=>policy.members.find(m=>m.username===n);
+ const allowed=c=>c?.issuer===policy.issuer&&Boolean(bySubject(c.subject))&&isCurrent();
+ const read=db.prepare('SELECT * FROM work_requests WHERE request_id=? AND issuer=?');
+ const find=(c,r)=>{const row=read.get(r,policy.issuer);return row&&(row.sender===c.subject||row.recipient===c.subject)?row:null};
+ const summary=r=>({requestId:r.request_id,projectRef:r.project_ref,sender:bySubject(r.sender)?.username??'former-member',recipient:bySubject(r.recipient)?.username??'former-member',status:r.status,createdAt:new Date(r.created_at).toISOString(),updatedAt:new Date(r.updated_at).toISOString()});
+ const view=r=>({...summary(r),brief:r.brief,report:r.report});
+ const err=status=>result({status},true);
+ const change=db.prepare('UPDATE work_requests SET status=?,report=?,updated_at=? WHERE request_id=? AND issuer=? AND status=? AND sender=? AND recipient=?');
+ const names=new Set(definitions.map(t=>t.name));
+ return {
+  names,close:()=>db.close(),
+  async listTools(c){return {tools:allowed(c)?definitions:[]}},
+  async callTool(c,{name,arguments:a={}}={}){
+   if(!allowed(c)||!names.has(name))return err('not_authorised');
+   try{
+    if(name==='workforce_members'&&exact(a,[]))return result({members:policy.members.map(m=>({username:m.username,isYou:m.subject===c.subject}))});
+    if(name==='workforce_inbox'&&exact(a,[])){
+      const rows=db.prepare('SELECT * FROM work_requests WHERE issuer=? AND (sender=? OR recipient=?) ORDER BY updated_at DESC, request_id LIMIT 101').all(policy.issuer,c.subject,c.subject);
+      return result({requests:rows.slice(0,100).map(summary),more:rows.length>100});
+    }
+    if(name==='workforce_request'){
+      if(!exact(a,['requestId','recipient','projectRef','brief'])||!uuid(a.requestId)||!bounded(a.recipient,32)||!bounded(a.projectRef,256)||!bounded(a.brief,16000))return err('invalid_request');
+      const target=byName(a.recipient);
+      if(!target||target.subject===c.subject)return err('recipient_unavailable');
+      const h=digest([a.projectRef,a.brief,target.subject]),at=now();
+      // Atomic insert; repeated identical request cannot change recipient or brief.
+      db.prepare("INSERT OR IGNORE INTO work_requests VALUES(?,?,?,?,?,?,?,'pending',NULL,?,?)").run(a.requestId,policy.issuer,c.subject,target.subject,a.projectRef,a.brief,h,at,at);
+      const r=find(c,a.requestId);
+      return r&&r.sender===c.subject&&r.recipient===target.subject&&r.brief_digest===h?result(view(r)):err('request_conflict');
+    }
+    if(!uuid(a?.requestId))return err('invalid_request');
+    const r=find(c,a.requestId);
+    if(!r)return err('not_found');
+    if(name==='workforce_read'&&exact(a,['requestId']))return result(view(r));
+    let next,report=null,from;
+    if(name==='workforce_accept'&&exact(a,['requestId','decision'])&&['accept','decline'].includes(a.decision)){
+      if(r.recipient!==c.subject)return err('not_authorised');
+      next=a.decision==='accept'?'accepted':'declined';from='pending';
+    }else if(name==='workforce_report'&&exact(a,['requestId','outcome','report'])&&['completed','failed'].includes(a.outcome)&&bounded(a.report,16000)){
+      if(r.recipient!==c.subject)return err('not_authorised');
+      next=a.outcome;report=a.report;from='accepted';
+    }else if(name==='workforce_cancel'&&exact(a,['requestId'])){
+      if(r.sender!==c.subject)return err('not_authorised');
+      next='cancelled';from='pending';
+    }else return err('invalid_request');
+    if(r.status===next&&r.report===report)return result(view(r));
+    if(r.status!==from||!isCurrent())return err('invalid_transition');
+    if(change.run(next,report,now(),r.request_id,r.issuer,from,r.sender,r.recipient).changes!==1)return err('request_changed');
+    return result(view(find(c,a.requestId)));
+   }catch{return err('work_request_unavailable')}
+  }
+ };
+}

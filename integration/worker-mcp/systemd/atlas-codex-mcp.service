@@ -18,6 +18,8 @@ ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StateDirectory=atlas-codex-workforce
+StateDirectoryMode=0700
 UMask=0077
 
 [Install]

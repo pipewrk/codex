@@ -5,7 +5,7 @@ import {Server} from '@modelcontextprotocol/sdk/server/index.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {CallToolRequestSchema,ListToolsRequestSchema} from '@modelcontextprotocol/sdk/types.js';
 const path='/mcp';
-export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools}){
+export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,prepareTools,validateRequest,maxRequestBytes}){
     if(new URL(resource).pathname!==path||new URL(resource).protocol!=='https:'||new URL(issuer).protocol!=='https:'||
        !Array.isArray(scopes)||!scopes.length||typeof authenticate!=='function')throw Error('Exact native resource configuration required');
     const metadata=new URL('/.well-known/oauth-protected-resource/mcp',resource).href;
@@ -14,13 +14,15 @@ export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools})
         res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify(value));
     };
     return createServer(async(req,res)=>{
+        const denied=validateRequest?.(req);
+        if(denied)return reply(res,denied.status,{error:denied.error});
         if(req.url==='/.well-known/oauth-protected-resource'||req.url==='/.well-known/oauth-protected-resource/mcp'){
             if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'},{allow:'GET'});
             return reply(res,200,{resource,authorization_servers:[issuer],scopes_supported:scopes,bearer_methods_supported:['header']});
         }
         if(req.url!==path)return reply(res,404,{error:'not_found'});
         const raw=req.headers.authorization;
-        if(typeof raw!=='string'||!/^Bearer [A-Za-z0-9._~-]+$/.test(raw)||raw.length>16391)
+        if((req.headersDistinct.authorization?.length??0)>1||typeof raw!=='string'||!/^Bearer [A-Za-z0-9._~-]+$/.test(raw)||raw.length>16391)
             return reply(res,401,{error:'authentication_required'},{'www-authenticate':challenge});
         let caller;
         try{caller=await authenticate(raw.slice(7),{resource,issuer,scopes})}catch{}
@@ -28,13 +30,23 @@ export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools})
             return reply(res,401,{error:'invalid_token'},{'www-authenticate':challenge});
         // No cookies, client-supplied session identity or shared bearer.
         if(req.method!=='POST')return reply(res,405,{error:'method_not_allowed'},{allow:'POST'});
+        let selected,parsed;
+        try{
+            selected=prepareTools?await prepareTools(caller,raw.slice(7)):tools;
+            if(!selected)return reply(res,403,{error:'runtime_not_enrolled'});
+            if(maxRequestBytes){
+                const chunks=[];let size=0;
+                for await(const chunk of req){size+=chunk.length;if(size>maxRequestBytes)return reply(res,413,{error:'payload_too_large'});chunks.push(chunk)}
+                try{parsed=JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{return reply(res,400,{error:'invalid_json'})}
+            }
+        }catch{return reply(res,503,{error:'worker_service_unavailable'})}
         const server=new Server({name:'codex-estate-workers',version:'0.1.0'},{capabilities:{tools:{}}});
         const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
-        server.setRequestHandler(ListToolsRequestSchema,()=>tools.listTools(caller));
-        server.setRequestHandler(CallToolRequestSchema,request=>tools.callTool(caller,request.params));
+        server.setRequestHandler(ListToolsRequestSchema,()=>selected.listTools(caller));
+        server.setRequestHandler(CallToolRequestSchema,request=>selected.callTool(caller,request.params));
         try{
             await server.connect(transport);
-            await transport.handleRequest(req,res);
+            await transport.handleRequest(req,res,parsed);
         }catch{
             if(!res.headersSent)reply(res,500,{error:'worker_service_unavailable'});
         }finally{await server.close()}
