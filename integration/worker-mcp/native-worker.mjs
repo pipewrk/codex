@@ -1,0 +1,118 @@
+// Native Codex worker implementation. The workforce coordinator knows only
+// the worker's opaque binding and lifecycle interface, not its inference login.
+import {createHash} from 'node:crypto';
+import {createConnection} from 'node:net';
+import {homedir,userInfo} from 'node:os';
+import {join,isAbsolute} from 'node:path';
+import {realpath,stat} from 'node:fs/promises';
+import WS from 'ws';
+import {operations} from './operations.mjs';
+import {usageState} from './usage-state.mjs';
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const hash=v=>createHash('sha256').update(v).digest('hex');
+const accountFingerprint=(account,usage)=>account?.account?.type==='chatgpt'&&typeof account.userId==='string'&&account.userId&&typeof usage?.accountId==='string'&&usage.accountId?hash(JSON.stringify([account.userId,usage.accountId])):null;
+const projectId=v=>typeof v==='string'&&v.length>0&&v.length<=128;
+function openOwnRpc() {
+  const user=userInfo(),home=join(user.homedir,'.codex');
+  if(user.uid===0||homedir()!==user.homedir)throw Error('native identity unavailable');
+  const socket=join(home,'app-server-control/app-server-control.sock');
+  return async function withRpc(fn){
+    const ws=new WS('ws://localhost/rpc',{createConnection:()=>createConnection(socket),maxPayload:4*1024*1024,handshakeTimeout:operations.nativeReadTimeoutMs});
+    let seq=0,pending=new Map(),ended=false;
+    const stop=()=>{ended=true;for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error('native connection closed'))}pending.clear();ws.terminate()};
+    const deadline=Date.now()+operations.runtimeStatusTimeoutMs;
+    const timer=setTimeout(stop,operations.runtimeStatusTimeoutMs);
+    ws.on('close',()=>{if(!ended)stop()});ws.on('error',()=>{if(!ended)stop()});
+    ws.on('message',raw=>{
+      try{const m=JSON.parse(raw);
+        if(m.method){if(m.id!==undefined){ws.send(JSON.stringify({id:m.id,error:{code:-32000,message:'No approval granted by read-only adapter'}}));stop()}return}
+        const p=pending.get(m.id);if(!p)return;
+        pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error('native request rejected')):p.resolve(m.result);
+      }catch{stop()}
+    });
+    const rpc=(method,params)=>new Promise((resolve,reject)=>{
+      if(ended||ws.readyState!==WS.OPEN)return reject(Error('native unavailable'));
+      const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error('native deadline exceeded'));stop()},Math.max(1,Math.min(operations.commissionRpcTimeoutMs,deadline-Date.now())));
+      pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));
+    });
+    try{
+      await new Promise((resolve,reject)=>{ws.once('open',resolve);ws.once('error',reject);ws.once('close',()=>reject(Error('native closed')))});
+      const initial=await rpc('initialize',{clientInfo:{name:'estate-member-work',version:'1.0.0'},capabilities:{experimentalApi:true}});
+      if(initial.codexHome!==home)throw Error('native home mismatch');
+      ws.send(JSON.stringify({method:'initialized'}));
+      return await fn(rpc);
+    }finally{clearTimeout(timer);stop()}
+  };
+}
+const validRoots=async p=>{
+  if(!p||!projectId(p.id)||!Array.isArray(p.roots)||!p.roots.length||p.roots.length>32)throw Error('project unavailable');
+  const roots=p.roots.map(r=>r.path);
+  if(new Set(roots).size!==roots.length)throw Error('duplicate project roots');
+  for(const root of roots)if(typeof root!=='string'||!isAbsolute(root)||root==='/'||await realpath(root)!==root||!(await stat(root)).isDirectory())throw Error('noncanonical project root');
+  return roots;
+};
+export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null}={}) {
+  return Object.freeze({
+    async listProjects(){return withRpc(async rpc=>{
+      const r=await rpc('project/list',{limit:100});
+      return {projects:r.data.map(p=>({projectId:p.id,name:p.name,rootCount:p.roots?.length??0})),more:Boolean(r.nextCursor)};
+    })},
+    async execute({receipt:r,brief,persist,checkAuthority}){
+      return withRpc(async rpc=>{
+        const observe=async threadId=>{
+          const account=await rpc('account/read',{refreshToken:false});
+          const usage=await rpc('account/rateLimits/read',{...(threadId?{threadId}:{}),excludeResetCreditDetails:true});
+          return {identity:accountFingerprint(account,usage),status:usageState(usage).status};
+        };
+        const first=await observe();
+        const retained=r.workerEvidence?.ownerFingerprint??r.accountFingerprint??null;
+        if(!first.identity){await persist('usage_unknown');return}
+        if((expectedOwner!==null&&expectedOwner!==first.identity)||(retained!==null&&retained!==first.identity)){await persist('account_mismatch');return}
+        if(!['ordinary_allowed','ordinary_blocked'].includes(first.status)){await persist(first.status);return}
+        const project=(await rpc('project/read',{projectId:r.projectId})).project;
+        if(project?.id!==r.projectId)throw Error('project mismatch');
+        const roots=await resolveRoots(project);
+        const projectFingerprint=hash(JSON.stringify({projectId:project.id,roots}));
+        if(r.workerEvidence?.projectFingerprint&&r.workerEvidence.projectFingerprint!==projectFingerprint){await persist('effective_scope_mismatch');return}
+        const workerEvidence={ownerFingerprint:first.identity,projectFingerprint};
+        await checkAuthority();
+        // Pending is possible only before native creation and with a known,
+        // pinned owner and project. Resumption checks the same binding again.
+        if(first.status==='ordinary_blocked'){await persist('pending',{pendingReason:first.status,workerEvidence});return}
+        await persist('creating',{workerEvidence});
+        await checkAuthority();
+        const t=await rpc('thread/start',{projectId:project.id,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:':read-only',approvalPolicy:'never',ephemeral:false});
+        if(!uuid.test(t?.thread?.id??''))throw Error('native thread unavailable');
+        const threadId=t.thread.id;
+        await persist('thread_created',{threadId});
+        if(t.thread.projectId!==project.id||t.cwd!==roots[0]||t.modelProvider!=='openai'||
+          t.activePermissionProfile?.id!==':read-only'||t.approvalPolicy!=='never'||t.sandbox?.type!=='readOnly'||t.sandbox?.networkAccess!==false||
+          JSON.stringify(t.runtimeWorkspaceRoots)!==JSON.stringify(roots)){
+          await persist('effective_scope_mismatch');return;
+        }
+        const current=await observe(threadId);
+        if(current.identity!==first.identity){await persist('account_mismatch');return}
+        if(current.status!=='ordinary_allowed'){await persist(current.status);return}
+        await checkAuthority();
+        await persist('submitting');
+        await checkAuthority();
+        const turn=await rpc('turn/start',{threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:'Read-only task in the selected native project. Work only with relevant project material; do not modify files or request elevation.\n\n'+brief}]});
+        if(typeof turn?.turn?.id!=='string'||!turn.turn.id)throw Error('native turn unavailable');
+        await persist('accepted',{turnId:turn.turn.id});
+      });
+    },
+    async result({receipt:r,checkAuthority}){
+      return withRpc(async rpc=>{
+        const identity=async()=>{const a=await rpc('account/read',{refreshToken:false});const u=await rpc('account/rateLimits/read',{threadId:r.threadId,excludeResetCreditDetails:true});return accountFingerprint(a,u)};
+        const mismatch={turnStatus:'account_mismatch',output:''};
+        const retainedOwner=r.workerEvidence?.ownerFingerprint??r.accountFingerprint;
+        if(!retainedOwner||(expectedOwner!==null&&expectedOwner!==retainedOwner)||await identity()!==retainedOwner)return mismatch;
+        const list=await rpc('thread/turns/list',{threadId:r.threadId,limit:20,itemsView:'full'});
+        const turn=list.data.find(t=>t.id===r.turnId);
+        await checkAuthority();
+        if(await identity()!==retainedOwner)return mismatch;
+        return {turnStatus:turn?.status??'unknown',output:turn?.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
+      });
+    }
+  });
+}

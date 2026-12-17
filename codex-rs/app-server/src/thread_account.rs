@@ -3,6 +3,7 @@
 //! A host resolves an account before loading its effective configuration.
 //! This is an internal runtime binding, not a client-supplied credential
 //! selector, assignment grant, or replacement for transport authorisation.
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use codex_core::config::Config;
@@ -23,6 +24,72 @@ pub(crate) struct ThreadAccountContext {
     auth_manager: Arc<AuthManager>,
     admission: Option<AccountAdmission>,
     ordinary_usage_source: Option<(String, ModelProviderInfo)>,
+}
+
+/// Trusted host enrolment. An alias is bound to one native owner and policy
+/// source; it is not a client credential selector. The registry does not pool
+/// personal subscription allowances or reassign denied or existing work.
+#[derive(Default)]
+pub(crate) struct ThreadAccountRegistry {
+    accounts: BTreeMap<String, EnrolledAccount>,
+}
+
+struct EnrolledAccount {
+    identity: (String, String),
+    context: ThreadAccountContext,
+}
+
+impl ThreadAccountRegistry {
+    pub(crate) fn enrol(
+        &mut self,
+        alias: String,
+        context: ThreadAccountContext,
+    ) -> CodexResult<()> {
+        let identity = context.identity()?;
+        if alias.is_empty()
+            || alias.len() > 128
+            || self.accounts.contains_key(&alias)
+            || self.accounts.values().any(|existing| {
+                existing.context.config_manager.codex_home() == context.config_manager.codex_home()
+                    || existing.identity == identity
+            })
+        {
+            return Err(CodexErr::InvalidRequest(
+                "duplicate or invalid native account enrolment".to_owned(),
+            ));
+        }
+        self.accounts.insert(alias, EnrolledAccount { identity, context });
+        Ok(())
+    }
+
+    /// The caller is the trusted host resolving an already authorised assignment.
+    /// No implicit default, quota fallback, or client-supplied home path.
+    pub(crate) fn resolve(&self, assigned_alias: &str) -> CodexResult<&ThreadAccountContext> {
+        let enrolled = self.accounts.get(assigned_alias).ok_or_else(|| {
+            CodexErr::InvalidRequest("assignment account is not enrolled".to_owned())
+        })?;
+        if enrolled.context.identity()? != enrolled.identity {
+            return Err(CodexErr::InvalidRequest("enrolled account owner changed".to_owned()));
+        }
+        Ok(&enrolled.context)
+    }
+
+    pub(crate) fn install_guardian_domains(
+        &self,
+        mut manager: ThreadManager,
+    ) -> CodexResult<ThreadManager> {
+        for alias in self.accounts.keys() {
+            let context = self.resolve(alias)?;
+            let admission = context.admission()?;
+            if !Arc::ptr_eq(&manager.auth_manager(), &context.auth_manager) {
+                manager = manager.with_account_guardian_policy_loader(
+                    admission,
+                    Arc::new(context.config_manager.clone()),
+                )?;
+            }
+        }
+        Ok(manager)
+    }
 }
 
 impl ThreadAccountContext {
@@ -85,6 +152,23 @@ impl ThreadAccountContext {
             .ok_or_else(|| {
                 CodexErr::InvalidRequest("account admission is unavailable or stale".to_owned())
             })
+    }
+
+    fn identity(&self) -> CodexResult<(String, String)> {
+        self.admission()?;
+        let auth = self
+            .auth_manager
+            .auth_cached()
+            .filter(|auth| auth.is_chatgpt_auth())
+            .ok_or_else(|| {
+                CodexErr::InvalidRequest("native ChatGPT identity unavailable".to_owned())
+            })?;
+        match (auth.get_chatgpt_user_id(), auth.get_account_id()) {
+            (Some(user), Some(account)) if !user.is_empty() && !account.is_empty() => {
+                Ok((user, account))
+            }
+            _ => Err(CodexErr::InvalidRequest("incomplete native account identity".to_owned())),
+        }
     }
 
     pub(crate) fn config_manager(&self) -> &ConfigManager {
@@ -216,5 +300,42 @@ impl ThreadAccountContext {
         self.verify_config(&options.config)?;
         // Core checks that the selected policy controller matches the owner.
         Box::pin(manager.start_thread_with_admission(options, self.admission()?)).await
+    }
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+    use base64::Engine;
+    use codex_login::CodexAuth;
+    use std::path::PathBuf;
+
+    fn fixture(home: &str, user: &str, workspace: &str) -> ThreadAccountContext {
+        let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            serde_json::json!({"https://api.openai.com/auth": {"chatgpt_user_id": user}}).to_string()
+        );
+        let auth = CodexAuth::from_external_chatgpt_tokens(&format!("e30.{claims}.sig"), workspace, None).unwrap();
+        let home = PathBuf::from(home);
+        let loader = ConfigManager::new(home.clone(), Vec::new(), Default::default(), true, Default::default(), Default::default(), Arc::new(codex_config::NoopThreadConfigLoader));
+        ThreadAccountContext::new(loader, AuthManager::from_auth_for_testing_with_home(auth, home))
+    }
+
+    #[test]
+    fn native_account_registry_preserves_explicit_ownership() {
+        let mut registry = ThreadAccountRegistry::default();
+        let a = fixture("/fixture/primary", "user-a", "workspace-a");
+        let b = fixture("/fixture/secondary", "user-b", "workspace-b");
+        let c = fixture("/fixture/third", "user-c", "workspace-c");
+        registry.enrol("a".into(), a.clone()).unwrap();
+        registry.enrol("b".into(), b.clone()).unwrap();
+        registry.enrol("c".into(), c.clone()).unwrap();
+        assert!(registry.resolve("b").unwrap().admission().unwrap().same_owner(&b.admission().unwrap()));
+        assert!(registry.resolve("c").unwrap().admission().unwrap().same_owner(&c.admission().unwrap()));
+        assert!(registry.resolve("missing").is_err());
+        assert!(registry.enrol("a".into(), c.clone()).is_err());
+        assert!(registry.enrol("duplicate-user-workspace".into(), fixture("/fixture/copy", "user-b", "workspace-b")).is_err());
+        assert!(registry.enrol("duplicate-home".into(), fixture("/fixture/secondary", "user-d", "workspace-d")).is_err());
+        assert!(registry.enrol("".into(), fixture("/fixture/other", "user-d", "workspace-d")).is_err());
+        assert!(registry.resolve("a").unwrap().admission().unwrap().same_owner(&a.admission().unwrap()));
     }
 }

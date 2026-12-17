@@ -87,6 +87,8 @@ grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$build/guardian-account-test.l
 cargo test --locked -p codex-core --test all suite::runtime_auth::explicitly_authenticated_roots_keep_their_own_credentials -- --exact --nocapture | tee "$build/core-test.log"
 grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$build/core-test.log"
 cargo build --locked --profile dev --bin codex --bin codex-exec-server --bin codex-code-mode-host
+cargo test --locked -p codex-app-server --lib native_account_registry_preserves_explicit_ownership -- --nocapture | tee "$build/native-account-registry-test.log"
+grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$build/native-account-registry-test.log"
 cargo test --locked -p codex-app-server --lib thread_usage_cannot_borrow_default_account -- --nocapture | tee "$build/thread-usage-owner-test.log"
 grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$build/thread-usage-owner-test.log"
 cargo test --locked -p codex-app-server --test all suite::v2::rate_limits_identity::ordinary_worker_rpc_rejects_exhausted_account_before_start -- --exact --nocapture | tee "$build/ordinary-worker-rpc-test.log"
@@ -103,6 +105,8 @@ test "$(grep -c '^PASS ' "$build/package-smoke.log")" = 6
 node "$here/tests/ordinary-worker-native-smoke.mjs" "$build/package/bin/codex" | tee "$build/ordinary-worker-native-smoke.log"
 test "$(grep -c '^PASS ' "$build/ordinary-worker-native-smoke.log")" = 2
 (cd "$here/worker-mcp"; npm ci --ignore-scripts --no-audit --no-fund; npm test) | tee "$build/worker-mcp-test.log"
+node "$here/tests/member-work-native-smoke.mjs" "$build/package/bin/codex" | tee "$build/member-work-native-smoke.log"
+test "$(grep -c '^PASS ' "$build/member-work-native-smoke.log")" = 1
 node --test "$here/tests/commission-probe.test.mjs" | tee "$build/commission-probe-test.log"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/tests/account-usage.test.py" 2>&1 | tee "$build/account-usage-test.log"
 node --test "$here/tests/worker-drain.test.mjs" | tee "$build/worker-drain-test.log"

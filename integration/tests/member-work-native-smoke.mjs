@@ -1,0 +1,163 @@
+// Exercise the installed native admission mode with a disposable loopback
+// backend and synthetic credentials only. No real provider or account switch.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:http';
+import {createInterface} from 'node:readline';
+import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {once} from 'node:events';
+import {randomUUID,createHash} from 'node:crypto';
+import {createWorkforceBindingResolver} from '../worker-mcp/workforce-binding.mjs';
+import {createNativeWorker} from '../worker-mcp/native-worker.mjs';
+import {createMemberWork,createDirectMemberWork,createMemberReceiptStore} from '../worker-mcp/member-work.mjs';
+
+assert.ok(process.argv[2], 'Usage: node member-work-native-smoke.mjs /path/to/bin/codex');
+const binary=resolve(process.argv[2]);
+const root=await mkdtemp(join(tmpdir(),'codex-member-worker-'));
+const home=join(root,'home'),cwd=join(root,'workspace'),receipts=join(root,'receipts');
+await mkdir(receipts,{mode:0o700});
+await mkdir(home,{mode:0o700});await mkdir(cwd,{mode:0o700});
+const account='fixture-worker-workspace',user='fixture-worker-user';
+const jwt=(claims)=>[Buffer.from(JSON.stringify({alg:'none',typ:'JWT'})).toString('base64url'),Buffer.from(JSON.stringify(claims)).toString('base64url'),'c2lnbmF0dXJl'].join('.');
+const token=jwt({'https://api.openai.com/auth':{chatgpt_user_id:user,chatgpt_account_id:account,chatgpt_plan_type:'team'}});
+let allowed=true,usageReads=0,modelRequests=0;
+const seen=[],violations=[];
+const server=createServer(async(req,res)=>{
+    const path=new URL(req.url,'http://localhost').pathname;
+    if(path.endsWith('/usage')&&req.method==='GET'){
+        usageReads++;
+        if(req.headers.authorization!=='Bearer '+token||req.headers['chatgpt-account-id']!==account)violations.push('usage identity mismatch');
+        res.writeHead(200,{'Content-Type':'application/json'});
+        return res.end(JSON.stringify({account_id:account,user_id:user,plan_type:'team',
+            rate_limit:{allowed,limit_reached:!allowed,primary_window:{used_percent:allowed?1:100,limit_window_seconds:3600,reset_after_seconds:120,reset_at:2000000000}},
+            spend_control:{reached:false},credits:{has_credits:true,unlimited:false,balance:'142.75'}}));
+    }
+    if(path.endsWith('/accounts/check')&&req.method==='GET'){
+        res.writeHead(200,{'Content-Type':'application/json'});
+        return res.end(JSON.stringify({accounts:[{id:account,workspace_backend_origin:'https://workspace-fixture.invalid',account_routing_override:'NO_CONSTRAINT'}]}));
+    }
+    if(path.endsWith('/responses')&&req.method==='POST'){
+        modelRequests++;
+        if(!allowed)violations.push('model request after exhaustion');
+        if(req.headers.authorization!=='Bearer '+token||req.headers['chatgpt-account-id']!==account)violations.push('model identity mismatch');
+        for await(const _ of req){}
+        const id='fixture-response-'+modelRequests;
+        const events=[
+            {type:'response.created',response:{id}},
+            {type:'response.output_item.done',item:{type:'message',role:'assistant',id:'msg-'+id,content:[{type:'output_text',text:'OK'}]}},
+            {type:'response.completed',response:{id,usage:{input_tokens:0,input_tokens_details:null,output_tokens:0,output_tokens_details:null,total_tokens:0}}}
+        ];
+        res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
+        return res.end(events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''));
+    }
+    seen.push(req.method+' '+path);
+    res.writeHead(404);res.end();
+});
+server.listen(0,'127.0.0.1');await once(server,'listening');
+const url='http://127.0.0.1:'+server.address().port;
+await writeFile(join(home,'auth.json'),JSON.stringify({auth_mode:'chatgpt',OPENAI_API_KEY:null,
+    tokens:{id_token:token,access_token:token,refresh_token:'fixture-only',account_id:account},last_refresh:new Date().toISOString()}),{mode:0o600});
+await writeFile(join(home,'config.toml'),[
+    'model = "gpt-6-luna"','model_reasoning_effort = "high"','approval_policy = "on-request"',
+    'approvals_reviewer = "auto_review"','sandbox_mode = "read-only"','cli_auth_credentials_store = "file"',
+    // Distinct loopback origins exercise the native independent destination
+    // check after successful workspace discovery, without real backend traffic.
+    'chatgpt_base_url = "'+url+'"','openai_base_url = "'+url.replace('127.0.0.1','localhost')+'/backend-api/codex"',
+    '[features]','runtime_agent_instances = false',''
+].join('\n'),{mode:0o600});
+const app=spawn(binary,['app-server','--listen','stdio://'],{cwd,env:{
+    PATH:'/usr/local/bin:/usr/bin:/bin',HOME:home,CODEX_HOME:home,LANG:'C.UTF-8',
+    XDG_CONFIG_HOME:join(home,'config'),XDG_DATA_HOME:join(home,'data'),
+    // Keep the local execution environment enabled: the native response
+    // derives effective workspace roots from the selected environment.
+    CODEX_APP_SERVER_MANAGED_CONFIG_PATH:join(home,'managed_config.toml'),
+    CODEX_ORDINARY_WORKER_USAGE_ONLY:'1',RUST_LOG:'warn'
+},stdio:['pipe','pipe','pipe']});
+let diagnostic='';
+app.stderr.on('data',b=>{diagnostic=(diagnostic+b).slice(-3000)});
+let seq=0;
+const pending=new Map(),events=[];
+createInterface({input:app.stdout}).on('line',line=>{
+    let m;try{m=JSON.parse(line)}catch{return}
+    if(m.method&&m.id!==undefined){violations.push('unexpected server approval request');return}
+    const p=pending.get(m.id);
+    if(p){pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}
+    else if(m.method)events.push(m);
+});
+app.on('exit',()=>{for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error('native server exited'))}pending.clear()});
+const rpc=(method,params={})=>new Promise((resolve,reject)=>{
+    const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error('RPC timeout: '+method))},18000);
+    pending.set(id,{resolve,reject,timer});
+    app.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
+});
+const wait=async pred=>{
+    const deadline=Date.now()+20000;
+    while(Date.now()<deadline){const m=events.find(pred);if(m)return m;await new Promise(r=>setTimeout(r,50))}
+    throw Error('Native notification timeout');
+};
+try{
+    await rpc('initialize',{clientInfo:{name:'ordinary-worker-native-fixture',version:'1.0'},capabilities:{experimentalApi:true}});
+    app.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'initialized'})+'\n');
+    const {project}=await rpc('project/create',{name:'Native commissioning fixture',roots:[{path:cwd}],idempotencyKey:randomUUID()});
+    const caller={issuer:'fixture',subject:'fixture-member'};
+    const work=createDirectMemberWork({...caller,withRpc:fn=>fn(async(m,p)=>{const r=await rpc(m,p);if(m==='thread/start')console.log('effective',JSON.stringify({projectId:r.thread.projectId,cwd:r.cwd,provider:r.modelProvider,permission:r.activePermissionProfile,approval:r.approvalPolicy,sandbox:r.sandbox,roots:r.runtimeWorkspaceRoots}));return r}),store:createMemberReceiptStore(receipts),isCurrent:()=>true});
+    const requestId=randomUUID();
+    const args={requestId,projectId:project.id,brief:'Reply with exactly OK.'};
+    const submitted=await work.callTool(caller,{name:'member_commission',arguments:args});
+    console.log('Commission receipt:',JSON.stringify(submitted.structuredContent));
+    assert.equal(submitted.structuredContent.status,'accepted');
+    const {threadId,turnId}=submitted.structuredContent;
+    const end=await wait(m=>m.method==='turn/completed'&&m.params.threadId===threadId&&m.params.turn.id===turnId);
+    assert.equal(end.params.turn.status,'completed',JSON.stringify(end.params.turn.error));
+    const output=await work.callTool(caller,{name:'member_result',arguments:{requestId}});
+    assert.equal(output.structuredContent.output,'OK');
+    assert.equal(output.structuredContent.turnStatus,'completed');
+    assert.equal((await work.callTool(caller,{name:'member_commission',arguments:args})).structuredContent.turnId,turnId);
+    assert.equal(modelRequests,1);
+    const fingerprint=createHash('sha256').update(JSON.stringify([user,account])).digest('hex');
+    const placements=new Map();
+    let placementCalls=0;
+    const bindingResolver=createWorkforceBindingResolver({
+      claimAssignment:async(c,r)=>{
+        placementCalls++;
+        const grant={...c,projectId:r.projectId,requestId:r.requestId,workerId:'fixture-native',ownerRef:'fixture-owner',revision:'fixture-grant',expiresAt:Date.now()+120000};
+        placements.set(r.requestId,grant);return grant;
+      },
+      readAssignment:async(c,r)=>placements.get(r.requestId),
+      resolveWorker:async g=>({workerId:g.workerId,ownerRef:g.ownerRef,assignmentScoped:true,worker:createNativeWorker({expectedOwner:fingerprint,withRpc:fn=>fn(rpc)})})
+    });
+    const shared=createMemberWork({...caller,resolveBinding:bindingResolver,store:createMemberReceiptStore(receipts),isCurrent:()=>true});
+    const sharedArgs={...args,requestId:randomUUID()};
+    const sharedReceipt=(await shared.callTool(caller,{name:'member_commission',arguments:sharedArgs})).structuredContent;
+    assert.equal(sharedReceipt.status,'accepted');
+    const sharedEnd=await wait(m=>m.method==='turn/completed'&&m.params.threadId===sharedReceipt.threadId&&m.params.turn.id===sharedReceipt.turnId);
+    assert.equal(sharedEnd.params.turn.status,'completed');
+    assert.equal((await shared.callTool(caller,{name:'member_result',arguments:{requestId:sharedArgs.requestId}})).structuredContent.output,'OK');
+    assert.equal((await shared.callTool(caller,{name:'member_commission',arguments:sharedArgs})).structuredContent.turnId,sharedReceipt.turnId);
+    assert.equal(placementCalls,1);assert.equal(modelRequests,2);
+    allowed=false;
+    const denied=await work.callTool(caller,{name:'member_commission',arguments:{...args,requestId:randomUUID()}});
+    assert.equal(denied.structuredContent.status,'pending');
+    assert.equal(denied.structuredContent.reason,'ordinary_blocked');
+    assert.equal(modelRequests,2);
+    const pendingId=denied.structuredContent.requestId;
+    assert.equal((await work.callTool(caller,{name:'member_result',arguments:{requestId:pendingId}})).structuredContent.status,'pending');
+    allowed=true;
+    const resumed=(await work.callTool(caller,{name:'member_resume',arguments:{requestId:pendingId}})).structuredContent;
+    assert.equal(resumed.status,'accepted');
+    const resumedEnd=await wait(m=>m.method==='turn/completed'&&m.params.threadId===resumed.threadId&&m.params.turn.id===resumed.turnId);
+    assert.equal(resumedEnd.params.turn.status,'completed');
+    assert.equal((await work.callTool(caller,{name:'member_result',arguments:{requestId:pendingId}})).structuredContent.output,'OK');
+    assert.equal((await work.callTool(caller,{name:'member_resume',arguments:{requestId:pendingId}})).structuredContent.turnId,resumed.turnId);
+    assert.equal(modelRequests,3);assert.deepEqual(violations,[]);
+    console.log('PASS native direct and bound commission, pending/resume, persisted results, replay and entitlement denial (synthetic provider and explicit assignment grant)');
+}catch(error){
+    console.error(JSON.stringify({usageReads,modelRequests,seen,violations,diagnostic}));
+    throw error;
+}finally{
+    if(app.exitCode===null&&app.signalCode===null){const done=once(app,'exit');app.kill('SIGTERM');const timer=setTimeout(()=>app.kill('SIGKILL'),2000);try{await done}finally{clearTimeout(timer)}}
+    server.closeAllConnections();await new Promise(r=>server.close(r));
+    await rm(root,{recursive:true,force:true});
+}

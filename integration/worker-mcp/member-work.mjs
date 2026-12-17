@@ -1,0 +1,137 @@
+// Workforce coordination: authenticated caller, immutable worker binding,
+// durable request receipt, lifecycle dispatch. Inference admission belongs to
+// the worker adapter. A binding resolver is an explicit dependency.
+import {createHash} from 'node:crypto';
+import {join} from 'node:path';
+import {open,readFile,rename,unlink} from 'node:fs/promises';
+import {createNativeWorker} from './native-worker.mjs';
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const hash=v=>createHash('sha256').update(v).digest('hex');
+const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+const projectId=v=>typeof v==='string'&&v.length>0&&v.length<=128;
+const result=(v,isError=false)=>({structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}],isError});
+const tool=(name,description,properties,required,readOnlyHint)=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint,destructiveHint:false,idempotentHint:true,openWorldHint:false}});
+const definitions=[
+  tool('member_projects','List native project identifiers and names in your own authenticated runtime.',{},[],true),
+  tool('member_commission','Commission a read-only engineering task in an authorised native project. If the assigned worker is temporarily unavailable before execution, retain the assignment as pending. Retain requestId for status and result retrieval.',
+    {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000},requestId:{type:'string',format:'uuid'}},['projectId','brief','requestId'],false),
+  tool('member_resume','Resume a pending assignment on its original authorised worker after capacity returns. Never changes its worker or retries an uncertain native submission.',
+    {requestId:{type:'string',format:'uuid'}},['requestId'],false),
+  tool('member_result','Retrieve the status and assistant output of your own commissioned request.',
+    {requestId:{type:'string',format:'uuid'}},['requestId'],true)
+];
+// Operation receipts, not a task ledger. Private state directory owned by
+// the member broker. Create exclusively, never resubmit an uncertain effect.
+export function createMemberReceiptStore(directory){
+  const path=id=>join(directory,id+'.json');
+  return {
+    async read(id){try{return JSON.parse(await readFile(path(id),'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e}},
+    async claim(r){let f;try{f=await open(path(r.requestId),'wx',0o600);await f.writeFile(JSON.stringify(r));await f.sync();return true}
+      catch(e){if(e.code==='EEXIST')return false;throw e}finally{await f?.close()}},
+    async acquireResume(id){
+      const lock=path(id)+'.resume';let f;
+      try{f=await open(lock,'wx',0o600);await f.close();return async()=>unlink(lock)}catch(e){if(e.code==='EEXIST')return null;throw e}
+    },
+    async save(r){const temp=path(r.requestId)+'.next';const f=await open(temp,'wx',0o600);
+      try{await f.writeFile(JSON.stringify(r));await f.sync()}finally{await f.close()}
+      await rename(temp,path(r.requestId));
+    }
+  };
+}
+const safeReceipt=r=>({requestId:r.requestId,projectId:r.projectId,threadId:r.threadId??null,turnId:r.turnId??null,status:r.status,...(r.status==='pending'?{reason:r.pendingReason,resumable:true}: {})});
+const receiptResult=r=>result(safeReceipt(r),!['accepted','pending'].includes(r.status));
+const validWorker=w=>w&&typeof w.execute==='function'&&typeof w.result==='function';
+const validBinding=b=>b&&typeof b.id==='string'&&b.id.length>0&&b.id.length<=128&&typeof b.revision==='string'&&b.revision.length>0&&validWorker(b.worker)&&(b.ownerRef===null||typeof b.ownerRef==='string'&&b.ownerRef.length>0&&b.ownerRef.length<=256);
+const bindingRecord=b=>({id:b.id,revision:b.revision,ownerRef:b.ownerRef});
+const normaliseBinding=b=>b?{id:b.id,revision:b.revision,ownerRef:Object.hasOwn(b,'ownerRef')?b.ownerRef:b.accountFingerprint??null}:null;
+const sameBinding=(a,b)=>validBinding(b)&&a?.id===b.id&&a.revision===b.revision&&a.ownerRef===b.ownerRef;
+export function createDirectMemberWork({issuer,subject,store,withRpc,isCurrent=()=>false,resolveRoots,worker=createNativeWorker({withRpc,resolveRoots})}){
+  const binding={id:'member-own',revision:'1',ownerRef:null,worker};
+  return createMemberWork({issuer,subject,store,isCurrent,worker,legacyBinding:binding,resolveBinding:async(_caller,request)=>!request.binding||sameBinding(request.binding,binding)?binding:null});
+}
+export function createMemberWork({issuer,subject,store,isCurrent=()=>false,resolveBinding,worker,legacyBinding=null}){
+  if(typeof resolveBinding!=='function')throw Error('explicit worker authority required');
+  const allowed=c=>c?.issuer===issuer&&c.subject===subject&&isCurrent();
+  const bindingFor=async(caller,request)=>{
+    const b=await resolveBinding(caller,request);
+    return validBinding(b)&&(b.ownerRef!==null||legacyBinding&&sameBinding(legacyBinding,b))?b:null;
+  };
+  const checkBinding=async(caller,r,operation)=>{
+    if(!allowed(caller)||!r.binding)throw Error('member authority changed or binding unavailable');
+    const b=await bindingFor(caller,{operation,projectId:r.projectId,requestId:r.requestId,binding:r.binding});
+    if(!sameBinding(r.binding,b)||!allowed(caller))throw Error('native binding changed');
+    return b;
+  };
+  // No second task ledger. The original operation receipt owns pending work
+  // and its brief; retain its worker binding even while capacity is unavailable.
+  const execute=async(caller,initial,brief,{resume=false}={})=>{
+    let r=initial;
+    const persist=async(status,patch={})=>{
+      const {threadId,turnId,workerEvidence,pendingReason}=patch;
+      r={...r,...(threadId!==undefined?{threadId}:{}),...(turnId!==undefined?{turnId}:{}),...(workerEvidence!==undefined?{workerEvidence:structuredClone(workerEvidence)}:{}),status};
+      if(status==='pending'){r.pendingReason=pendingReason;r.pendingBrief=brief;}
+      else{delete r.pendingReason;delete r.pendingBrief;}
+      await store.save(r);
+    };
+    try{
+      let route;
+      if(resume){route=await checkBinding(caller,r,'commission');}
+      else{
+        route=await bindingFor(caller,{operation:'place',projectId:r.projectId,requestId:r.requestId,binding:null});
+        if(!validBinding(route)||!allowed(caller)){await persist('no_authorised_binding');return receiptResult(r)}
+        r={...r,binding:bindingRecord(route)};
+        await persist('bound');
+      }
+      await checkBinding(caller,r,'commission');
+      await route.worker.execute({receipt:r,brief,persist,checkAuthority:()=>checkBinding(caller,r,'commission')});
+    }catch{
+      // A pending receipt has not attempted native creation. Keep it intact
+      // on a transient failure; after any effect intent, require reconciliation.
+      if(r.status==='pending')return result({...safeReceipt(r),error:'resume_unavailable'},true);
+      try{await persist(['checking','bound'].includes(r.status)?'unavailable':'reconciliation_required')}catch{}
+    }
+    return receiptResult(r);
+  };
+  return {
+    async listTools(caller){return {tools:allowed(caller)?definitions:[]}},
+    async callTool(caller,{name,arguments:args={}}={}){
+      if(!allowed(caller))return result({status:'not_authorised'},true);
+      try{
+        if(name==='member_projects'&&exact(args,[]))return typeof worker?.listProjects==='function'?result(await worker.listProjects()):result({status:'not_authorised'},true);
+        if(name==='member_result'&&exact(args,['requestId'])&&uuid.test(args.requestId)){
+          const r=await store.read(args.requestId);
+          if(!r||r.subject!==subject||r.issuer!==issuer)return result({status:'not_found'},true);
+          if(!r.threadId||!r.turnId)return receiptResult(r);
+          // Old receipts predate the placement seam and belong only to the
+          // existing member's own runtime; never allocate them to another.
+          const retained={...r,binding:normaliseBinding(r.binding)??(legacyBinding?bindingRecord(legacyBinding):null)};
+          const route=await checkBinding(caller,retained,'result');
+          const output=await route.worker.result({receipt:r,checkAuthority:()=>checkBinding(caller,retained,'result')});
+          await checkBinding(caller,retained,'result');
+          return result({...safeReceipt(r),turnStatus:output.turnStatus,output:output.output});
+        }
+        if(name==='member_resume'&&exact(args,['requestId'])&&uuid.test(args.requestId)){
+          const release=await store.acquireResume(args.requestId);
+          if(!release)return result({status:'resume_in_progress'},true);
+          try{
+            const r=await store.read(args.requestId);
+            if(!r||r.subject!==subject||r.issuer!==issuer)return result({status:'not_found'},true);
+            if(r.status!=='pending')return receiptResult(r);
+            if(r.threadId||r.turnId||!r.binding||typeof r.pendingBrief!=='string'||hash(r.pendingBrief)!==r.briefDigest)return result({status:'reconciliation_required'},true);
+            return await execute(caller,{...r,binding:normaliseBinding(r.binding)},r.pendingBrief,{resume:true});
+          }finally{await release();}
+        }
+        if(name!=='member_commission'||!exact(args,['projectId','brief','requestId'])||!uuid.test(args.requestId)||!projectId(args.projectId)||typeof args.brief!=='string'||!args.brief.trim()||args.brief.length>16000)
+          return result({status:'invalid_request'},true);
+        const briefDigest=hash(args.brief);
+        const r={issuer,subject,requestId:args.requestId,projectId:args.projectId,briefDigest,status:'checking',threadId:null,turnId:null};
+        const previous=await store.read(args.requestId);
+        const replay=p=>p&&p.issuer===issuer&&p.subject===subject&&p.projectId===args.projectId&&p.briefDigest===briefDigest
+          ?receiptResult(p):result({status:'request_conflict'},true);
+        if(previous)return replay(previous);
+        if(!await store.claim(r))return replay(await store.read(args.requestId));
+        return await execute(caller,r,args.brief);
+      }catch{return result({status:'unavailable'},true)}
+    }
+  };
+}

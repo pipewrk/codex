@@ -19,7 +19,7 @@ use codex_protocol::protocol::{AskForApproval, EventMsg, SessionSource, ThreadHi
 use codex_protocol::user_input::UserInput;
 
 use crate::config_manager::ConfigManager;
-use crate::thread_account::ThreadAccountContext;
+use crate::thread_account::{ThreadAccountContext, ThreadAccountRegistry};
 
 async fn account(
     home: PathBuf,
@@ -206,6 +206,9 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
     let primary_context = ThreadAccountContext::new(primary_loader.clone(), primary_auth.clone());
     let secondary_context =
         ThreadAccountContext::new(secondary_loader.clone(), secondary_auth.clone());
+    let mut enrolled = ThreadAccountRegistry::default();
+    enrolled.enrol("primary".to_owned(), primary_context.clone())?;
+    enrolled.enrol("secondary".to_owned(), secondary_context.clone())?;
     let manager = ThreadManager::new(
         &primary_config,
         startup,
@@ -223,16 +226,13 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
         None,
         None,
     )
-    .with_guardian_policy_loader(Arc::new(primary_loader))
-    .with_account_guardian_policy_loader(
-        secondary_context.admission()?,
-        Arc::new(secondary_loader),
-    )?;
+    .with_guardian_policy_loader(Arc::new(primary_loader));
+    let manager = enrolled.install_guardian_domains(manager)?;
     let options = |config| StartThreadOptions {
         history_mode: Some(ThreadHistoryMode::Legacy),
         ..StartThreadOptions::new(config)
     };
-    let first = primary_context
+    let first = enrolled.resolve("primary")?
         .start_root(&manager, options(primary_config.clone()))
         .await?;
     // Exercise the same root dispatch used by App Server, with an admitted
@@ -244,7 +244,7 @@ async fn two_real_accounts_one_native_runtime() -> Result<()> {
             .is_err(),
         "secondary context must not accept primary configuration"
     );
-    let second = secondary_context
+    let second = enrolled.resolve("secondary")?
         .start_root(&manager, options(secondary_config.clone()))
         .await?;
     ensure!(first.thread_id != second.thread_id);
