@@ -350,4 +350,23 @@ if [[ "$p" == 0 ]]; then
 fi
 set -e
 printf 'Release cycle results: Atlas=%s Fedora=%s CLI=%s Chris=%s\n' "$a" "$f" "$p" "$c"
+# Publish only the operational evidence already collected by this cycle.
+# A failed observation is never promoted to healthy; retain the last snapshot
+# with its original timestamp if publication itself fails.
+publish_inventory() (
+    set -euo pipefail
+    local staged rootstage
+    staged=$(mktemp "$state/.inventory.XXXXXXXX")
+    trap 'rm -f -- "$staged"' EXIT
+    python3 "$here/runtime-inventory.py" "$state" "$release" "$a" "$f" "$c" "$(date +%s)" > "$staged"
+    sudo -n install -d -o root -g root -m0755 /var/lib/atlas-codex
+    rootstage=$(sudo -n mktemp /var/lib/atlas-codex/.runtimes.XXXXXXXX)
+    sudo -n install -o root -g root -m0644 "$staged" "$rootstage"
+    sudo -n mv -Tf "$rootstage" /var/lib/atlas-codex/runtimes.json
+)
+set +e
+publish_inventory
+inventory_rc=$?
+set -e
+if (( inventory_rc != 0 )); then echo 'Runtime inventory publication failed; prior observation retained' >&2; fi
 (( a == 0 && f == 0 && p == 0 && (c == 0 || c == 75) ))

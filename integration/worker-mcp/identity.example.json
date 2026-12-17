@@ -4,8 +4,17 @@
   "resource": "https://codex.example.invalid/mcp",
   "permission": "urn:example:codex:workers",
   "requiredGroup": "example-operators",
-  "clients": ["https://client.example.invalid/client.json"],
+  "clients": [
+    "https://client.example.invalid/client.json"
+  ],
   "members": [
-    {"username": "example", "uid": 1001, "subject": "example-subject"}
+    {
+      "username": "example",
+      "uid": 1001,
+      "subject": "example-subject"
+    }
+  ],
+  "inventoryReaders": [
+    "example-subject"
   ]
 }

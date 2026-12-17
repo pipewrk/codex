@@ -6,6 +6,7 @@ import {createWorkerMcpHttp} from './http.mjs';
 import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
 import {readIdentityPolicy,currentIdentityPolicy,memberForUser} from './identity-policy.mjs';
 import {createRuntimeTools,readOwnRuntime} from './runtime-status.mjs';
+import {readRuntimeInventory} from './runtime-inventory.mjs';
 const policy=readIdentityPolicy();
 const {resource,issuer,scopes}=policy;
 const user=userInfo();
@@ -17,7 +18,7 @@ if(process.argv[2]==='--probe') {
 }else{
   const verify=createPocketIdAuthenticator({policy,isCurrent:()=>currentIdentityPolicy(policy)});
   const authenticate=async(token,context)=>{const c=await verify(token,context);return c?.subject===subject?c:null};
-  const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools:createRuntimeTools({subject})});
+  const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools:createRuntimeTools({subject,readInventory:readRuntimeInventory,mayReadInventory:caller=>currentIdentityPolicy(policy)&&policy.inventoryReaders.includes(caller.subject)})});
   if(Number(process.env.LISTEN_FDS)!==1||Number(process.env.LISTEN_PID)!==process.pid)throw Error('systemd socket required');
   server.requestTimeout=operations.requestTimeoutMs;
   server.headersTimeout=operations.headersTimeoutMs;

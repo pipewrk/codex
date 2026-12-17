@@ -31,3 +31,10 @@ test('ambiguous or unsafe identity deployment documents rejected',()=>{
     {extra:true}
   ])assert.throws(()=>parse({...source,...change}));
 });
+
+test('inventory readers must be explicitly enrolled; no default administrative expansion',()=>{
+  assert.deepEqual(parse(source).inventoryReaders,[]);
+  assert.deepEqual(parse({...source,inventoryReaders:['one']}).inventoryReaders,['one']);
+  assert.throws(()=>parse({...source,inventoryReaders:['foreign']}));
+  assert.throws(()=>parse({...source,inventoryReaders:['one','one']}));
+});
