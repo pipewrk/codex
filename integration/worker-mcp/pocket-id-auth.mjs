@@ -3,23 +3,18 @@ import {operations} from './operations.mjs';
 // generic identity token as a Codex resource token.
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
-export const issuer = 'https://id.realtasia.sg';
-export const resource = 'https://codex.realtasia.sg/mcp';
-export const permission = 'urn:realtasia:codex:workers';
-export const scopes = Object.freeze(['openid', 'groups', permission]);
-const clients = new Set([
-  'https://chatgpt.com/oauth/client.json',
-  'https://chatgpt.com/oauth/codex/client.json',
-]);
-
 export function createPocketIdAuthenticator({
-  keys = createRemoteJWKSet(new URL('/.well-known/jwks.json', issuer), { timeoutDuration: operations.authenticationTimeoutMs }),
+  policy, isCurrent,
+  keys = createRemoteJWKSet(new URL('/.well-known/jwks.json', policy.issuer), { timeoutDuration: operations.authenticationTimeoutMs }),
   fetcher = fetch,
 } = {}) {
+  if(typeof isCurrent!=='function')throw Error('Identity policy currentness check required');
+  const {issuer,resource,scopes,requiredGroup}=policy;
+  const clients=new Set(policy.clients);
   return async function authenticate(token, context) {
     try {
-      if (context?.resource !== resource || context?.issuer !== issuer ||
-          !Array.isArray(context?.scopes) || !scopes.every(s => context.scopes.includes(s)) ||
+      if (!isCurrent() || context?.resource !== resource || context?.issuer !== issuer ||
+          !Array.isArray(context?.scopes) || context.scopes.length!==scopes.length || !scopes.every(s => context.scopes.includes(s)) ||
           typeof token !== 'string' || token.length > 16384) return null;
       const { payload, protectedHeader } = await jwtVerify(token, keys, {
         issuer, audience: resource, algorithms: ['RS256'],
@@ -45,7 +40,7 @@ export function createPocketIdAuthenticator({
       if (!response.ok) return null;
       const identity = await response.json();
       if (identity?.sub !== payload.sub || !Array.isArray(identity.groups) ||
-          !identity.groups.includes('termix-admin')) return null;
+          !identity.groups.includes(requiredGroup) || !isCurrent()) return null;
       // This is authentication only. Native assignment resolution controls
       // tool eligibility and all execution; do not derive grants from groups.
       return { issuer, subject: payload.sub };

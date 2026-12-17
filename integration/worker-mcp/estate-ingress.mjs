@@ -2,18 +2,19 @@ import {operations} from './operations.mjs';
 // Unprivileged gateway. It never opens a Codex control socket or an account
 // home. The per-user broker re-verifies the original OAuth token independently.
 import {createServer,request} from 'node:http';
-import {createPocketIdAuthenticator,resource,issuer,scopes} from './pocket-id-auth.mjs';
-const auth=createPocketIdAuthenticator();
+import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
+import {readIdentityPolicy,currentIdentityPolicy,memberForSubject,brokerSocket} from './identity-policy.mjs';
+const policy=readIdentityPolicy();
+const {resource,issuer,scopes}=policy;
+const auth=createPocketIdAuthenticator({policy,isCurrent:()=>currentIdentityPolicy(policy)});
 const context={resource,issuer,scopes};
-const challenge='Bearer resource_metadata="https://codex.realtasia.sg/.well-known/oauth-protected-resource/mcp", scope="'+scopes.join(' ')+'"';
-const routes=Object.freeze({
-  '10a0e177-c12c-4c4d-bd50-9d80062ff4c0':'/run/atlas-codex-mcp/jasonnathan.sock',
-  '22119baa-ad28-4e3a-a566-f1f908da9ccf':'/run/atlas-codex-mcp/chris.sock'
-});
+const authority=new URL(resource);
+const challenge='Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',resource).href+'", scope="'+scopes.join(' ')+'"';
 const reply=(res,status,value,headers={})=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify(value))};
 const server=createServer(async(req,res)=>{
   try {
-    if(req.headers.host!=='codex.realtasia.sg'&&req.headers.host!=='codex.realtasia.sg:443')return reply(res,404,{error:'not_found'});
+    if(req.headers.host!==authority.host&&req.headers.host!==authority.host+':443')return reply(res,404,{error:'not_found'});
+    if(!currentIdentityPolicy(policy))return reply(res,503,{error:'identity_policy_reload_required'});
     if(['/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'].includes(req.url)) {
       if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'},{allow:'GET'});
       return reply(res,200,{...context,authorization_servers:[issuer],scopes_supported:scopes,bearer_methods_supported:['header'],issuer:undefined,scopes:undefined});
@@ -24,7 +25,8 @@ const server=createServer(async(req,res)=>{
       return reply(res,401,{error:'authentication_required'},{'www-authenticate':challenge});
     const caller=await auth(raw.slice(7),context);
     if(!caller)return reply(res,401,{error:'invalid_token'},{'www-authenticate':challenge});
-    const socketPath=Object.hasOwn(routes,caller.subject)?routes[caller.subject]:null;
+    const member=memberForSubject(policy,caller.subject);
+    const socketPath=member?brokerSocket(member):null;
     if(!socketPath)return reply(res,403,{error:'runtime_not_enrolled'});
     if(req.method!=='POST')return reply(res,405,{error:'method_not_allowed'},{allow:'POST'});
     const chunks=[];let size=0;

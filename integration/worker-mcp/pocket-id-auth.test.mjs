@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPair,SignJWT} from 'jose';
-import {createPocketIdAuthenticator,issuer,resource,scopes} from './pocket-id-auth.mjs';
+import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
+import {parseIdentityPolicy} from './identity-policy.mjs';
+const policy=parseIdentityPolicy(JSON.stringify({schemaVersion:1,issuer:'https://id.fixture.invalid',resource:'https://codex.fixture.invalid/mcp',permission:'urn:fixture:codex:workers',requiredGroup:'fixture-admin',clients:['https://chatgpt.com/oauth/client.json','https://chatgpt.com/oauth/codex/client.json'],members:[{username:'fixture',uid:1001,subject:'test-subject'}]}));
+const {issuer,resource,scopes}=policy;
 const {privateKey,publicKey}=await generateKeyPair('RS256');
 const ctx={issuer,resource,scopes};
 const now=Math.floor(Date.now()/1000);
 const claims={iss:issuer,aud:[issuer,resource],sub:'test-subject',iat:now,exp:now+300,jti:'fixture',client_id:'https://chatgpt.com/oauth/client.json',scope:scopes.join(' ')};
 const issue=(changes={},type='at+jwt')=>new SignJWT({...claims,...changes}).setProtectedHeader({alg:'RS256',typ:type}).sign(privateKey);
-const auth=(groups=['termix-admin'],sub='test-subject')=>createPocketIdAuthenticator({keys:publicKey,fetcher:async()=>Response.json({sub,groups})});
+const auth=(groups=['fixture-admin'],sub='test-subject')=>createPocketIdAuthenticator({policy,isCurrent:()=>true,keys:publicKey,fetcher:async()=>Response.json({sub,groups})});
 test('exact individual resource and stable admitted clients',async()=>{
   for(const client_id of ['https://chatgpt.com/oauth/client.json','https://chatgpt.com/oauth/codex/client.json'])
     assert.deepEqual(await auth()(await issue({client_id}),ctx),{issuer,subject:'test-subject'});
@@ -24,7 +27,14 @@ test('foreign resource, scope, issuer, client, expired or future token denied',a
 test('current membership, caller identity and UserInfo availability are authoritative',async()=>{
   const token=await issue();
   assert.equal(await auth([])(token,ctx),null);
-  assert.equal(await auth(['termix-admin'],'other')(token,ctx),null);
-  const refused=createPocketIdAuthenticator({keys:publicKey,fetcher:async()=>new Response('',{status:401})});
+  assert.equal(await auth(['fixture-admin'],'other')(token,ctx),null);
+  const refused=createPocketIdAuthenticator({policy,isCurrent:()=>true,keys:publicKey,fetcher:async()=>new Response('',{status:401})});
   assert.equal(await refused(token,ctx),null);
+});
+
+test('policy withdrawal during UserInfo fails closed',async()=>{
+  let current=true;
+  const verify=createPocketIdAuthenticator({policy,isCurrent:()=>current,keys:publicKey,
+      fetcher:async()=>{current=false;return Response.json({sub:'test-subject',groups:['fixture-admin']})}});
+  assert.equal(await verify(await issue(),ctx),null);
 });

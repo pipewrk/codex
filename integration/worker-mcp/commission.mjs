@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {createConnection} from 'node:net';
 import WS from 'ws';
 import {usageState} from './usage-state.mjs';
+const policyDigest=/^[a-f0-9]{64}$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const assignment=/^[A-Za-z0-9][A-Za-z0-9_./:-]{0,299}$/;
 const fp=id=>typeof id==='string'&&id.length?createHash('sha256').update(id).digest('hex').slice(0,16):null;
@@ -57,11 +58,12 @@ function validGrant(g,caller,args,now){
         g.requestId===args.requestId&&g.permission==='workers:commission'&&
         g.operation==='engineering:read'&&typeof g.nativeBinding==='string'&&g.nativeBinding.length>0&&
         typeof g.revision==='string'&&g.revision.length>0&&
+        typeof g.policyRevision==='string'&&policyDigest.test(g.policyRevision)&&
         typeof g.cwd==='string'&&g.cwd.startsWith('/')&&typeof g.brief==='string'&&g.brief.length>0&&g.brief.length<=64000&&
         typeof g.accountFingerprint==='string'&&/^[0-9a-f]{16}$/.test(g.accountFingerprint)&&
         Number.isSafeInteger(g.expiresAt)&&g.expiresAt>now();
 }
-const stableFields=['issuer','subject','assignmentId','requestId','permission','operation','nativeBinding','revision','cwd','brief','accountFingerprint'];
+const stableFields=['issuer','subject','assignmentId','requestId','permission','operation','nativeBinding','revision','policyRevision','cwd','brief','accountFingerprint'];
 
 export function createCommissioner({claimAttempt,revalidate,recordReceipt,resolveRuntime,now=Date.now,timeoutMs=operations.commissionRpcTimeoutMs}) {
     // claimAttempt must perform the existing authority's atomic claim.
@@ -72,7 +74,7 @@ export function createCommissioner({claimAttempt,revalidate,recordReceipt,resolv
             typeof args.assignmentId!=='string'||!assignment.test(args.assignmentId)||
             typeof args.requestId!=='string'||!uuid.test(args.requestId))
             return response({status:'not_authorised'});
-        let g,client,phase='claiming',receipt={assignmentId:args.assignmentId,requestId:args.requestId,threadId:null,turnId:null};
+        let g,client,phase='claiming',receipt={assignmentId:args.assignmentId,requestId:args.requestId,threadId:null,turnId:null,assignmentRevision:null,policyRevision:null};
         const persist=async status=>{
             receipt={...receipt,status};
             await recordReceipt(caller,g,structuredClone(receipt));
@@ -85,11 +87,14 @@ export function createCommissioner({claimAttempt,revalidate,recordReceipt,resolv
                 const threadId=typeof r.threadId==='string'&&uuid.test(r.threadId)?r.threadId:null;
                 const turnId=typeof r.turnId==='string'&&r.turnId.length>0?r.turnId:null;
                 let status=receiptStatuses.has(r.status)?r.status:'reconciliation_required';
-                if(status==='accepted'&&(!threadId||!turnId))status='reconciliation_required';
-                return response({...receipt,threadId,turnId,status});
+                const assignmentRevision=typeof r.assignmentRevision==='string'&&r.assignmentRevision?r.assignmentRevision:null;
+                const policyRevision=typeof r.policyRevision==='string'&&policyDigest.test(r.policyRevision)?r.policyRevision:null;
+                if(status==='accepted'&&(!threadId||!turnId||!assignmentRevision||!policyRevision))status='reconciliation_required';
+                return response({...receipt,threadId,turnId,status,assignmentRevision,policyRevision});
             }
             if(claim?.kind!=='claimed'||!validGrant(claim.grant,caller,args,now))return response({status:'not_authorised'});
             g=Object.freeze({...claim.grant});
+            receipt={...receipt,assignmentRevision:g.revision,policyRevision:g.policyRevision};
             const checkGrant=async()=>{
                 const current=await revalidate(caller,g);
                 if(!validGrant(current,caller,args,now)||stableFields.some(k=>current[k]!==g[k]))
@@ -99,12 +104,22 @@ export function createCommissioner({claimAttempt,revalidate,recordReceipt,resolv
             // Runtime resolver is the trusted estate boundary: it must
             // actually enforce the assigned project/Unix/native permissions.
             // A personal daemon with broad access is not an assignment runtime.
+            // The canonical resolver must attest the effective native policy
+            // of this assignment runtime, not echo the requested revision.
+            // Re-observe it at each effect boundary; no client policy override.
+            const matchesRuntime=rt=>rt&&rt.nativeBinding===g.nativeBinding&&rt.ordinaryUsageOnly===true&&rt.assignmentScoped===true&&
+                rt.effectivePolicyRevision===g.policyRevision&&typeof rt.socket==='string'&&rt.socket.startsWith('/')&&rt.socket.endsWith('.sock');
             const rt=await resolveRuntime(g);
-            if(!rt||rt.nativeBinding!==g.nativeBinding||rt.ordinaryUsageOnly!==true||rt.assignmentScoped!==true||
-                typeof rt.socket!=='string'||!rt.socket.startsWith('/')||!rt.socket.endsWith('.sock')){
+            if(!matchesRuntime(rt)){
                 await persist('runtime_unavailable');return response(receipt);
             }
-            client=openRpc(rt.socket,timeoutMs);
+            const socket=rt.socket;
+            const checkRuntime=async()=>{
+                const current=await resolveRuntime(g);
+                if(!matchesRuntime(current)||current.socket!==socket)throw Error('runtime policy or binding changed');
+            };
+            const checkAuthority=async()=>{await checkRuntime();await checkGrant()};
+            client=openRpc(socket,timeoutMs);
             await client.initialize();
             async function usage(threadId){
                 const r=await client.rpc('account/rateLimits/read',{...(threadId?{threadId}:{}),excludeResetCreditDetails:true});
@@ -114,9 +129,9 @@ export function createCommissioner({claimAttempt,revalidate,recordReceipt,resolv
             }
             let denial=await usage();
             if(denial){await persist(denial);return response(receipt)}
-            await checkGrant();
+            await checkAuthority();
             phase='creating';await persist('creating');
-            await checkGrant();
+            await checkAuthority();
             const t=await client.rpc('thread/start',{cwd:g.cwd,
                 approvalPolicy:'on-request',approvalsReviewer:'auto_review',sandbox:'read-only',ephemeral:false});
             if(!uuid.test(t?.thread?.id??''))throw Error('invalid native thread');
@@ -128,11 +143,11 @@ export function createCommissioner({claimAttempt,revalidate,recordReceipt,resolv
             }
             denial=await usage(receipt.threadId);
             if(denial){await persist(denial);return response(receipt)}
-            await checkGrant();
+            await checkAuthority();
             // Persist submission intent before the native effect; a lost
             // response requires reconciliation through native thread history.
             phase='submitting';await persist('submitting');
-            await checkGrant();
+            await checkAuthority();
             const turn=await client.rpc('turn/start',{threadId:receipt.threadId,clientUserMessageId:args.requestId,
                 input:[{type:'text',text:g.brief}]});
             if(typeof turn?.turn?.id!=='string'||!turn.turn.id)throw Error('invalid native turn');

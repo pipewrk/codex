@@ -12,14 +12,15 @@ import {createWorkerMcpHttp} from './http.mjs';
 import {WebSocketServer} from 'ws';
 const issuer='https://identity.fixture.invalid',resource='https://codex.fixture.invalid/mcp';
 const caller={issuer,subject:'fixture-user'},assignmentId='project/task',requestId='00000000-0000-4000-8000-000000000001',threadId='00000000-0000-4000-8000-000000000002';
+const policyRevision='a'.repeat(64),nextPolicyRevision='b'.repeat(64);
 const args={assignmentId,requestId}, fp=createHash('sha256').update('fixture-account').digest('hex').slice(0,16);
-async function fixture({allowed=true,spend=false,withdraw=false,loseReply=false}={},fn){
+async function fixture({allowed=true,spend=false,withdraw=false,loseReply=false,changePolicy=false,changeRuntime=false}={},fn){
  const dir=await mkdtemp(join(tmpdir(),'codex-commission-')),socket=join(dir,'native.sock');
  const native=createServer(),wss=new WebSocketServer({server:native});
- let receipt,grantActive=true,usageReads=0,turns=0,claims=0;
+ let receipt,grantActive=true,usageReads=0,turns=0,claims=0,effectivePolicyRevision=policyRevision;
  const calls=[];
  const grant={...caller,...args,permission:'workers:commission',operation:'engineering:read',
-   nativeBinding:'fixture',revision:'revision-a',cwd:dir,brief:'Audit the assigned fixture.',accountFingerprint:fp,expiresAt:2000};
+   nativeBinding:'fixture',revision:'revision-a',policyRevision,cwd:dir,brief:'Audit the assigned fixture.',accountFingerprint:fp,expiresAt:2000};
  wss.on('connection',ws=>ws.on('message',raw=>{
     const m=JSON.parse(raw);calls.push(m.method);if(m.id===undefined)return;
     let result;
@@ -27,6 +28,8 @@ async function fixture({allowed=true,spend=false,withdraw=false,loseReply=false}
     else if(m.method==='account/rateLimits/read'){
         usageReads++;result={accountId:'fixture-account',ordinaryUsageAllowed:allowed,rateLimits:{spendControlReached:spend}};
         if(withdraw&&usageReads===2)grantActive=false;
+        if(changePolicy&&usageReads===2)grant.policyRevision=nextPolicyRevision;
+        if(changeRuntime&&usageReads===2)effectivePolicyRevision=nextPolicyRevision;
     }else if(m.method==='thread/start'){
         assert.equal(m.params.cwd,dir);assert.equal(m.params.sandbox,'read-only');
         assert.equal(m.params.model,undefined);assert.equal(m.params.config,undefined);
@@ -49,7 +52,7 @@ async function fixture({allowed=true,spend=false,withdraw=false,loseReply=false}
    },
    revalidate:async()=>grantActive?grant:null,
    recordReceipt:async(_c,_g,r)=>{receipt=r},
-   resolveRuntime:async()=>({nativeBinding:'fixture',socket,ordinaryUsageOnly:true,assignmentScoped:true})});
+   resolveRuntime:async()=>({nativeBinding:'fixture',socket,ordinaryUsageOnly:true,assignmentScoped:true,effectivePolicyRevision})});
  const tools=createWorkerTools({now:()=>1000,
    resolveGrant:async()=>({...caller,assignmentId,nativeBinding:'fixture',expiresAt:2000,permissions:['workers:read'],workers:[]}),
    readNative:async()=>{throw Error('unexpected read')},mayCommission:async c=>c.subject===caller.subject,commission});
@@ -82,8 +85,11 @@ test('official MCP transport discovers protected resource, rejects anonymous cal
  const run=()=>f.call('tools/call',{name:'worker_commission',arguments:args});
  let r=await run();assert.equal(r.body.result.structuredContent.status,'accepted');assert.equal(r.body.result.isError,false);
  assert.equal(r.body.result.structuredContent.threadId,threadId);
+ assert.equal(r.body.result.structuredContent.policyRevision,policyRevision);
+ assert.equal(r.body.result.structuredContent.assignmentRevision,'revision-a');
  r=await run();assert.equal(r.body.result.structuredContent.status,'accepted');assert.equal(r.body.result.isError,false);
  assert.equal(f.stats().turns,1);assert.equal(f.stats().claims,1);
+ assert.equal(r.body.result.structuredContent.policyRevision,policyRevision);
 }));
 test('exhausted assigned identity cannot start a thread or turn',()=>fixture({allowed:false},async f=>{
  for(let i=0;i<2;i++){
@@ -124,4 +130,23 @@ test('invalid or unfinished replay cannot report successful commissioning',async
    const r=await commission(caller,args);
    assert.equal(r.structuredContent.status,status);assert.equal(r.isError,true);
  }
+});
+
+test('policy revision changes after thread creation prohibit turn submission',async()=>{
+  for(const change of [{changePolicy:true},{changeRuntime:true}]){
+    await fixture(change,async f=>{
+      const r=(await f.call('tools/call',{name:'worker_commission',arguments:args})).body.result;
+      assert.equal(r.structuredContent.status,'reconciliation_required');
+      assert.equal(r.structuredContent.policyRevision,policyRevision);
+      assert.equal(r.structuredContent.threadId,threadId);
+      assert.equal(f.stats().turns,0);
+      assert.equal(r.isError,true);
+    });
+  }
+});
+test('legacy accepted receipt without policy evidence requires reconciliation',async()=>{
+  const commission=createCommissioner({claimAttempt:async()=>({kind:'existing',receipt:{...args,status:'accepted',threadId,turnId:'native-turn'}})});
+  const r=await commission(caller,args);
+  assert.equal(r.structuredContent.status,'reconciliation_required');
+  assert.equal(r.structuredContent.policyRevision,null);
 });

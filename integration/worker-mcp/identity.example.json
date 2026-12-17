@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "issuer": "https://id.example.invalid",
+  "resource": "https://codex.example.invalid/mcp",
+  "permission": "urn:example:codex:workers",
+  "requiredGroup": "example-operators",
+  "clients": ["https://client.example.invalid/client.json"],
+  "members": [
+    {"username": "example", "uid": 1001, "subject": "example-subject"}
+  ]
+}

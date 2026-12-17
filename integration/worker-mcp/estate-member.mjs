@@ -3,19 +3,19 @@ import {operations} from './operations.mjs';
 // systemd socket activation; no shared access to either private native socket.
 import {userInfo} from 'node:os';
 import {createWorkerMcpHttp} from './http.mjs';
-import {createPocketIdAuthenticator,resource,issuer,scopes} from './pocket-id-auth.mjs';
+import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
+import {readIdentityPolicy,currentIdentityPolicy,memberForUser} from './identity-policy.mjs';
 import {createRuntimeTools,readOwnRuntime} from './runtime-status.mjs';
-const identities=Object.freeze({
-  jasonnathan:'10a0e177-c12c-4c4d-bd50-9d80062ff4c0',
-  chris:'22119baa-ad28-4e3a-a566-f1f908da9ccf'
-});
+const policy=readIdentityPolicy();
+const {resource,issuer,scopes}=policy;
 const user=userInfo();
-const subject=identities[user.username];
-if(!subject||user.uid===0)throw Error('unbound runtime');
+const member=memberForUser(policy,user);
+if(!member||user.uid===0)throw Error('unbound runtime');
+const {subject}=member;
 if(process.argv[2]==='--probe') {
   console.log(JSON.stringify(await readOwnRuntime()));
 }else{
-  const verify=createPocketIdAuthenticator();
+  const verify=createPocketIdAuthenticator({policy,isCurrent:()=>currentIdentityPolicy(policy)});
   const authenticate=async(token,context)=>{const c=await verify(token,context);return c?.subject===subject?c:null};
   const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools:createRuntimeTools({subject})});
   if(Number(process.env.LISTEN_FDS)!==1||Number(process.env.LISTEN_PID)!==process.pid)throw Error('systemd socket required');
