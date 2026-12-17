@@ -329,6 +329,36 @@ async fn guardian_publication_is_account_bound() -> anyhow::Result<()> {
     assert!(Arc::ptr_eq(&inherited, &secondary_auth));
     assert!(owner.as_ref() == Some(&admission.owner));
 
+    // A partially recorded identity must not match even when its one
+    // existing field matches the authenticated user or workspace exactly.
+    // Untagged history retains its ordinary compatibility path.
+    {
+        use base64::Engine;
+        let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            serde_json::json!({"https://api.openai.com/auth": {"chatgpt_user_id": "fixture-owner"}}).to_string()
+        );
+        let auth = CodexAuth::from_external_chatgpt_tokens(
+            &format!("e30.{claims}.sig"),
+            "fixture-workspace",
+            None,
+        )?;
+        let user = Some("fixture-owner");
+        let account = Some("fixture-workspace");
+        assert!(matches_account_history_creator(Some(&auth), user, account));
+        for (user, account) in [
+            (user, None),
+            (None, account),
+            (None, None),
+            (Some(""), account),
+            (user, Some("")),
+            (Some("other-user"), account),
+            (user, Some("other-workspace")),
+        ] {
+            assert!(!matches_account_history_creator(Some(&auth), user, account));
+        }
+        assert!(!matches_account_history_creator(None, user, account));
+    }
+
     // An existing scoped header must not be resumed by an unrelated owner.
     let scoped_id = ThreadId::new();
     let history = InitialHistory::Resumed(ResumedHistory {

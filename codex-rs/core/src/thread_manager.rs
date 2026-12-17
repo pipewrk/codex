@@ -3566,15 +3566,11 @@ impl ThreadManagerState {
             let auth = auth_manager
                 .auth_cached()
                 .filter(CodexAuth::is_chatgpt_auth);
-            if auth.as_ref().is_none_or(|auth| {
-                meta.creator_user_id
-                    .as_ref()
-                    .is_some_and(|id| auth.get_chatgpt_user_id().as_ref() != Some(id))
-                    || meta
-                        .creator_account_id
-                        .as_ref()
-                        .is_some_and(|id| auth.get_account_id().as_ref() != Some(id))
-            }) {
+            if !matches_account_history_creator(
+                auth.as_ref(),
+                meta.creator_user_id.as_deref(),
+                meta.creator_account_id.as_deref(),
+            ) {
                 return Err(CodexErr::InvalidRequest(
                     "resume requires admission of the source thread's account".to_owned(),
                 ));
@@ -4150,6 +4146,24 @@ impl ThreadManagerState {
     }
 }
 
+/// A recorded account binding must identify both the user and workspace.
+fn matches_account_history_creator(
+    auth: Option<&CodexAuth>,
+    creator_user_id: Option<&str>,
+    creator_account_id: Option<&str>,
+) -> bool {
+    let (Some(user), Some(account)) = (creator_user_id, creator_account_id) else {
+        return false;
+    };
+    !user.is_empty()
+        && !account.is_empty()
+        && auth.is_some_and(|auth| {
+            auth.is_chatgpt_auth()
+                && auth.get_chatgpt_user_id().as_deref() == Some(user)
+                && auth.get_account_id().as_deref() == Some(account)
+        })
+}
+
 /// Creator provenance is a durable identity check, not an access grant.
 fn verify_account_bound_history(
     config: &Config,
@@ -4166,13 +4180,7 @@ fn verify_account_bound_history(
     let auth = auth_manager
         .auth_cached()
         .filter(CodexAuth::is_chatgpt_auth);
-    let matches = auth.as_ref().is_some_and(|auth| {
-        creator_user_id.is_some()
-            && creator_account_id.is_some()
-            && auth.get_chatgpt_user_id().as_deref() == creator_user_id
-            && auth.get_account_id().as_deref() == creator_account_id
-    });
-    if !matches {
+    if !matches_account_history_creator(auth.as_ref(), creator_user_id, creator_account_id) {
         return Err(CodexErr::InvalidRequest(
             "the original authenticated account and workspace are required".to_owned(),
         ));
