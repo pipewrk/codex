@@ -1,3 +1,4 @@
+import {operations} from './operations.mjs';
 // The host's existing assignment authority owns the attempt claim and receipts.
 // This adapter does not allocate accounts, maintain a second task ledger,
 // retry uncertain submissions, or relax the native execution boundary.
@@ -62,7 +63,7 @@ function validGrant(g,caller,args,now){
 }
 const stableFields=['issuer','subject','assignmentId','requestId','permission','operation','nativeBinding','revision','cwd','brief','accountFingerprint'];
 
-export function createCommissioner({claimAttempt,revalidate,recordReceipt,resolveRuntime,now=Date.now,timeoutMs=15000}) {
+export function createCommissioner({claimAttempt,revalidate,recordReceipt,resolveRuntime,now=Date.now,timeoutMs=operations.commissionRpcTimeoutMs}) {
     // claimAttempt must perform the existing authority's atomic claim.
     // A repeat returns the existing receipt, never another claim. A claim
     // that cannot be reconciled after interruption remains uncertain.
@@ -116,11 +117,11 @@ export function createCommissioner({claimAttempt,revalidate,recordReceipt,resolv
             await checkGrant();
             phase='creating';await persist('creating');
             await checkGrant();
-            const t=await client.rpc('thread/start',{cwd:g.cwd,model:'gpt-6-luna',config:{model_reasoning_effort:'high'},
+            const t=await client.rpc('thread/start',{cwd:g.cwd,
                 approvalPolicy:'on-request',approvalsReviewer:'auto_review',sandbox:'read-only',ephemeral:false});
             if(!uuid.test(t?.thread?.id??''))throw Error('invalid native thread');
             receipt.threadId=t.thread.id;phase='created';await persist('thread_created');
-            if(t.cwd!==g.cwd||t.model!=='gpt-6-luna'||t.reasoningEffort!=='high'||
+            if(t.cwd!==g.cwd||typeof t.model!=='string'||!t.model||
                 t.approvalPolicy!=='on-request'||t.approvalsReviewer!=='auto_review'||
                 t.sandbox?.type!=='readOnly'||t.sandbox?.networkAccess!==false){
                 await persist('effective_scope_mismatch');return response(receipt);
@@ -133,7 +134,7 @@ export function createCommissioner({claimAttempt,revalidate,recordReceipt,resolv
             phase='submitting';await persist('submitting');
             await checkGrant();
             const turn=await client.rpc('turn/start',{threadId:receipt.threadId,clientUserMessageId:args.requestId,
-                input:[{type:'text',text:g.brief}],effort:'high'});
+                input:[{type:'text',text:g.brief}]});
             if(typeof turn?.turn?.id!=='string'||!turn.turn.id)throw Error('invalid native turn');
             receipt.turnId=turn.turn.id;phase='accepted';await persist('accepted');
             return response(receipt);

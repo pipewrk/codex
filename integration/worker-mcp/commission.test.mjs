@@ -29,9 +29,10 @@ async function fixture({allowed=true,spend=false,withdraw=false,loseReply=false}
         if(withdraw&&usageReads===2)grantActive=false;
     }else if(m.method==='thread/start'){
         assert.equal(m.params.cwd,dir);assert.equal(m.params.sandbox,'read-only');
-        result={thread:{id:threadId},cwd:dir,model:'gpt-6-luna',reasoningEffort:'high',approvalPolicy:'on-request',approvalsReviewer:'auto_review',sandbox:{type:'readOnly',networkAccess:false}};
+        assert.equal(m.params.model,undefined);assert.equal(m.params.config,undefined);
+        result={thread:{id:threadId},cwd:dir,model:'fixture-native-model',reasoningEffort:'medium',approvalPolicy:'on-request',approvalsReviewer:'auto_review',sandbox:{type:'readOnly',networkAccess:false}};
     }else if(m.method==='turn/start'){
-        turns++;assert.equal(m.params.threadId,threadId);assert.equal(m.params.clientUserMessageId,requestId);
+        turns++;assert.equal(m.params.threadId,threadId);assert.equal(m.params.clientUserMessageId,requestId);assert.equal(m.params.effort,undefined);
         assert.equal(m.params.input[0].text,grant.brief);
         assert.equal(receipt.status,'submitting');
         if(loseReply)return ws.terminate();

@@ -155,8 +155,30 @@ verify_runtime() {
         ssh -o BatchMode=yes -o ConnectTimeout=8 fedora "python3 - fedora '$encoded'" < "$here/verify-native-runtime.py"
     fi
 }
+same_policy() {
+    local prior
+    prior=$(cat "$state/$1.applied" 2>/dev/null) || return 1
+    [[ "$prior" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{16}-[a-f0-9]{12}$ ]] || return 1
+    python3 - "$state/profiles/$prior.toml" "$profile" <<'PYSAME'
+import sys,tomllib
+from pathlib import Path
+def effective(p):
+    d=tomllib.loads(Path(p).read_text())
+    return d["features"],d.get("maintenance",{}).get("shutdown_grace_seconds",300)
+try: sys.exit(effective(sys.argv[1])!=effective(sys.argv[2]))
+except (OSError,ValueError,KeyError): sys.exit(1)
+PYSAME
+}
 record_pending() {
-    local host=$1
+    local host=$1 history f old="$state/$1-$release.json"
+    # Completed activations are historical evidence, not new rollback checkpoints.
+    if [[ -e "$old" || -e "$old.activated" ]]; then
+        mkdir -p "$state/activation-history"
+        history=$(mktemp -d "$state/activation-history/$host.XXXXXXXX")
+        for f in "$old" "$old.activated"; do
+            [[ ! -e "$f" ]] || mv "$f" "$history/"
+        done
+    fi
     printf '%s\n%s\n' "$release" "$candidate" > "$state/$host.pending.new"
     mv "$state/$host.pending.new" "$state/$host.pending"
 }
@@ -168,10 +190,12 @@ apply_atlas() (
         mapfile -t pending < "$state/atlas.pending"
         target_release=${pending[0]}; target_package=${pending[1]}
     else
-        if [[ $(cat "$state/atlas.applied" 2>/dev/null || :) == "$release" ]] &&
+        if same_policy atlas &&
            [[ $(package_payload_sha256 "$live") == "$payload_hash" ]] &&
            verify_runtime atlas "$profile"; then
-            echo "Atlas already current"; return 0
+            printf '%s\n' "$release" > "$state/atlas.applied.new"
+            mv "$state/atlas.applied.new" "$state/atlas.applied"
+            echo "Atlas effective policy already current; no restart"; return 0
         fi
         record_pending atlas
     fi
@@ -208,9 +232,11 @@ apply_fedora() (
         mapfile -t pending < "$state/fedora.pending"
         target_release=${pending[0]}; target_package=${pending[1]}
     else
-        if [[ $(cat "$state/fedora.applied" 2>/dev/null || :) == "$release" && "$remote_hash" == "$payload_hash" ]] &&
+        if same_policy fedora && [[ "$remote_hash" == "$payload_hash" ]] &&
            verify_runtime fedora "$profile"; then
-            echo "Fedora already current"; return 0
+            printf '%s\n' "$release" > "$state/fedora.applied.new"
+            mv "$state/fedora.applied.new" "$state/fedora.applied"
+            echo "Fedora effective policy already current; no restart"; return 0
         fi
         record_pending fedora
     fi
@@ -244,11 +270,16 @@ apply_fedora() (
 # daemon state and authentication remain under the native package manager.
 publish_atlas_cli() (
     set -euo pipefail
-    local artifact="/opt/codex/releases/$release" stage expected
+    local artifact="/opt/codex/releases/$release" stage expected current_path
     # The canonical receipt covers the original package, including modes.
     # The shared root-owned distribution copy normalises permissions for
     # member access. Verify all content and symlink targets independently.
     expected=$(package_content_sha256 "$candidate")
+    current_path=$(readlink -f /opt/codex/current || :)
+    if [[ "$current_path" == /opt/codex/releases/"$version-${artifact_hash:0:16}-"* && -d "$current_path" ]] &&
+       [[ $(package_content_sha256 "$current_path") == "$expected" ]]; then
+        artifact="$current_path"
+    fi
     sudo -n install -d -m0755 /opt/codex/releases
     if ! sudo -n test -d "$artifact"; then
         stage=$(sudo -n mktemp -d /opt/codex/releases/.staging.XXXXXXXX)
@@ -260,7 +291,7 @@ publish_atlas_cli() (
     [[ $(package_content_sha256 "$artifact") == "$expected" ]]
     [[ $(readlink /usr/local/bin/codex) == /opt/codex/bin/codex ||
        $(readlink /usr/local/bin/codex) == /opt/codex/current/bin/codex ]]
-    sudo -n ln -sfnT "releases/$release" /opt/codex/current.new
+    sudo -n ln -sfnT "releases/$(basename "$artifact")" /opt/codex/current.new
     sudo -n mv -Tf /opt/codex/current.new /opt/codex/current
     sudo -n ln -sfnT /opt/codex/current/bin/codex /usr/local/bin/codex.estate-new
     sudo -n mv -Tf /usr/local/bin/codex.estate-new /usr/local/bin/codex
@@ -277,8 +308,8 @@ apply_chris() (
     [[ "$uid" == 1001 && "$member_home" == /home/chris ]]
     local -a as_member=(sudo -n -H -u "$member" env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus")
     expected=$(package_content_sha256 "$candidate")
-    artifact="/opt/codex/releases/$release"
-    [[ -d "$artifact" ]]
+    artifact=$(readlink -f /opt/codex/current)
+    [[ "$artifact" == /opt/codex/releases/"$version-${artifact_hash:0:16}-"* && -d "$artifact" ]]
     # Small immutable controller snapshot delivered as the member, not via
     # a root write into a user-controlled directory.
     stage=$("${as_member[@]}" sh -c 'umask 077; mkdir -p "$HOME/.local/state/codex-release"; mktemp -d "$HOME/.local/state/codex-release/.controller.XXXXXXXX"')
@@ -286,6 +317,9 @@ apply_chris() (
     tar -C "$here" -cf - promote-estate-member.sh package-manifest.sh worker-drain.mjs apply-native-profile.py verify-native-runtime.py |
         "${as_member[@]}" tar -xf - -C "$stage"
     "${as_member[@]}" tee "$stage/features.toml" < "$profile" >/dev/null
+    if same_policy chris; then
+        "${as_member[@]}" touch "$stage/equivalent-policy"
+    fi
     rc=0
     "${as_member[@]}" bash "$stage/promote-estate-member.sh" "$artifact" "$stage/features.toml" "$release" "$expected" || rc=$?
     if [[ "$rc" == 75 ]]; then

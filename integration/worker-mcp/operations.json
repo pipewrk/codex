@@ -1,0 +1,9 @@
+{
+  "authenticationTimeoutMs": 3000,
+  "nativeReadTimeoutMs": 12000,
+  "commissionRpcTimeoutMs": 15000,
+  "runtimeStatusTimeoutMs": 25000,
+  "upstreamTimeoutMs": 40000,
+  "requestTimeoutMs": 45000,
+  "headersTimeoutMs": 10000
+}

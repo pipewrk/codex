@@ -1,10 +1,11 @@
+import {operations} from './operations.mjs';
 // Fixed read-only native RPC transport. The trusted activation layer supplies
 // one already-authorised binding; callers cannot set a socket or RPC method.
 import {createConnection} from 'node:net';
 import WS from 'ws';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function createNativeWorkerReader({resolveSocket,timeoutMs=12000}) {
+export function createNativeWorkerReader({resolveSocket,timeoutMs=operations.nativeReadTimeoutMs}) {
     return async function readNative(binding,method,params) {
         if(typeof params?.threadId!=='string'||!uuid.test(params.threadId)||
             !(method==='thread/read'&&params.includeTurns===false&&Object.keys(params).length===2||

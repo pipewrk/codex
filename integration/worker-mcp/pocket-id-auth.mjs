@@ -1,3 +1,4 @@
+import {operations} from './operations.mjs';
 // Resource-specific workforce authentication. Never accept a Termix, Mail or
 // generic identity token as a Codex resource token.
 import { createRemoteJWKSet, jwtVerify } from 'jose';
@@ -12,7 +13,7 @@ const clients = new Set([
 ]);
 
 export function createPocketIdAuthenticator({
-  keys = createRemoteJWKSet(new URL('/.well-known/jwks.json', issuer), { timeoutDuration: 3000 }),
+  keys = createRemoteJWKSet(new URL('/.well-known/jwks.json', issuer), { timeoutDuration: operations.authenticationTimeoutMs }),
   fetcher = fetch,
 } = {}) {
   return async function authenticate(token, context) {
@@ -38,7 +39,7 @@ export function createPocketIdAuthenticator({
       if (!scopes.every(s => held.includes(s))) return null;
       const response = await fetcher(new URL('/api/oidc/userinfo', issuer), {
         headers: { authorization: 'Bearer ' + token, accept: 'application/json' },
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(operations.authenticationTimeoutMs),
         redirect: 'error',
       });
       if (!response.ok) return null;

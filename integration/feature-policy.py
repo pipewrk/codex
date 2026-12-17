@@ -11,11 +11,17 @@ def sha(path):
 
 def read(path):
     data = tomllib.loads(path.read_text())
-    if set(data) != {"features"} or not isinstance(data["features"], dict):
-        raise ValueError("Expected only a native features table")
+    if not set(data) <= {"features", "maintenance"} or not isinstance(data.get("features"), dict):
+        raise ValueError("Expected features and optional maintenance tables")
     features = data["features"]
     if not features or any(type(v) is not bool for v in features.values()):
         raise ValueError("Feature policy requires explicit boolean values")
+    maintenance = data.get("maintenance", {})
+    if not isinstance(maintenance, dict) or not set(maintenance) <= {"shutdown_grace_seconds"}:
+        raise ValueError("Unknown maintenance setting")
+    grace = maintenance.get("shutdown_grace_seconds", 300)
+    if type(grace) is not int or not 0 <= grace <= 300:
+        raise ValueError("Shutdown grace outside native bounds")
     return features
 
 def validate(baseline, profile):

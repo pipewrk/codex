@@ -1,3 +1,4 @@
+import {operations} from './operations.mjs';
 import {createConnection} from 'node:net';
 import {homedir,userInfo} from 'node:os';
 import {join} from 'node:path';
@@ -11,7 +12,7 @@ export function summariseUsage(r) {
     spendControlReached:typeof r?.rateLimits?.spendControlReached==='boolean'?r.rateLimits.spendControlReached:null,
     observedAt:new Date().toISOString()};
 }
-export async function readOwnRuntime({timeoutMs=25000}={}) {
+export async function readOwnRuntime({timeoutMs=operations.runtimeStatusTimeoutMs}={}) {
   // OS process identity is the binding. Never accept a socket, UID, account or
   // method from a client; no generic RPC and no mutation.
   const user=userInfo();

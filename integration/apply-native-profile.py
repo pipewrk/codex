@@ -3,7 +3,10 @@
 import json, os, pathlib, re, shutil, subprocess, sys, tempfile, tomllib
 binary,profile=map(pathlib.Path,sys.argv[1:3])
 home=pathlib.Path.home()/'.codex'
-requested=tomllib.loads(profile.read_text())['features']
+policy=tomllib.loads(profile.read_text())
+requested=policy['features']
+grace=policy.get('maintenance',{}).get('shutdown_grace_seconds',300)
+if type(grace) is not int or not 0 <= grace <= 300: raise SystemExit('Invalid native shutdown grace')
 desired=requested.copy()
 raw=subprocess.check_output([str(binary),'features','list'],text=True,env=dict(os.environ,CODEX_HOME=str(home)))
 registry={}
@@ -43,7 +46,7 @@ p=home/'app-server-daemon/settings.json'
 p.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
 d=json.loads(p.read_text()) if p.exists() else {}
 d.setdefault('updater',{})['autoUpdateEnabled']=False
-d['shutdownGraceSeconds']=300
+d['shutdownGraceSeconds']=grace
 overrides=d.setdefault('featureOverrides',{})
 # The native config is authoritative for managed flags, not duplicated daemon
 # settings. Preserve launch overrides unrelated to this integration.
@@ -53,4 +56,4 @@ with tempfile.NamedTemporaryFile(mode='w',dir=p.parent,delete=False) as f:
     os.chmod(f.name,0o600);json.dump(d,f,indent=2);f.write('\n');name=f.name
 os.replace(name,p)
 assert all(tomllib.loads((home/'config.toml').read_text()).get('features',{}).get(k)==v for k,v in desired.items())
-print(f'Applied {len(desired)} reviewed overrides; coordinated updates enabled; native grace 300 seconds')
+print(f'Applied {len(desired)} reviewed overrides; coordinated updates enabled; native grace {grace} seconds')

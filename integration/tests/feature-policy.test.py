@@ -36,6 +36,16 @@ class FeaturePolicyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     policy.validate(self.baseline, self.write("invalid.toml", text))
 
+    def test_native_maintenance_settings(self):
+        original=self.profile.read_text()
+        for grace in (0, 60, 300):
+            policy.validate(self.baseline, self.write("maintenance.toml", original + f"\n[maintenance]\nshutdown_grace_seconds = {grace}\n"))
+        for invalid in ("301", "-1", "true", "2.5", "'300'"):
+            with self.assertRaises(ValueError):
+                policy.validate(self.baseline, self.write("maintenance.toml", original + f"\n[maintenance]\nshutdown_grace_seconds = {invalid}\n"))
+        with self.assertRaises(ValueError):
+            policy.validate(self.baseline, self.write("maintenance.toml", original + "\n[maintenance]\nauto_update = true\n"))
+
     def test_receipt_binds_policy_to_original_native_evidence(self):
         original = {"mode": "qualified", "package_sha256": "a"*64, "profile_sha256": policy.sha(self.baseline)}
         native = self.write("qualification.json", json.dumps(original))

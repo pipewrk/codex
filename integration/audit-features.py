@@ -43,7 +43,7 @@ def main():
             eligible = {k:v for k,v in requested.items() if k in defaults and defaults[k][0] not in ("removed","deprecated")}
             (home / "config.toml").write_text("[features]\n"+"".join(f"{k} = {str(v).lower()}\n" for k,v in eligible.items()))
         else:
-            (home / "config.toml").write_text(profile)
+            (home / "config.toml").write_text("[features]\n"+"".join(f"{k} = {str(v).lower()}\n" for k,v in requested.items()))
         effective = inventory(binary, home)
     print(subprocess.check_output([str(binary), "--version"], text=True).strip())
     failures = []

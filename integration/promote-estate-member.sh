@@ -24,8 +24,10 @@ verify() {
     [[ $(package_content_sha256 "$live") == "$expected" ]] &&
     python3 "$here/verify-native-runtime.py" atlas "$(base64 -w0 "$profile")"
 }
-if [[ $(cat "$state/member.applied" 2>/dev/null || :) == "$release" ]] && verify; then
-    echo 'Member already current'
+if [[ $(cat "$state/member.applied" 2>/dev/null || :) == "$release" || -f "$here/equivalent-policy" ]] && verify; then
+    printf '%s\n' "$release" > "$state/member.applied.new"
+    mv "$state/member.applied.new" "$state/member.applied"
+    echo 'Member effective policy already current; no restart'
     exit 0
 fi
 # Passive observation only. Never inject a checkpoint or resume prompt into

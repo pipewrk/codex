@@ -11,7 +11,8 @@ import tomllib
 host, encoded_profile = sys.argv[1:]
 home = Path.home() / ".codex"
 binary = home / "packages/app-server-daemon/current/bin/codex"
-profile = tomllib.loads(base64.b64decode(encoded_profile).decode())["features"]
+policy = tomllib.loads(base64.b64decode(encoded_profile).decode())
+profile = policy["features"]
 
 def require(condition, message):
     if not condition:
@@ -62,4 +63,8 @@ for key, expected in profile.items():
         continue
     require(config.get(key) == expected and actual[key][1] == expected,
             f"Managed feature mismatch: {key}")
+settings=json.loads((home / "app-server-daemon/settings.json").read_text())
+require(settings.get("shutdownGraceSeconds")==policy.get("maintenance",{}).get("shutdown_grace_seconds",300),
+        "Native shutdown grace mismatch")
+require(settings.get("updater",{}).get("autoUpdateEnabled") is False, "Unexpected independent updater")
 print(f"{host}: running selected native executable; {len(profile)} reviewed feature entries reconciled")

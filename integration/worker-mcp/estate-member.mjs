@@ -1,3 +1,4 @@
+import {operations} from './operations.mjs';
 // Per-member broker with a separate Unix identity. Inherited listener from
 // systemd socket activation; no shared access to either private native socket.
 import {userInfo} from 'node:os';
@@ -18,6 +19,7 @@ if(process.argv[2]==='--probe') {
   const authenticate=async(token,context)=>{const c=await verify(token,context);return c?.subject===subject?c:null};
   const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools:createRuntimeTools({subject})});
   if(Number(process.env.LISTEN_FDS)!==1||Number(process.env.LISTEN_PID)!==process.pid)throw Error('systemd socket required');
-  server.requestTimeout=45000;
+  server.requestTimeout=operations.requestTimeoutMs;
+  server.headersTimeout=operations.headersTimeoutMs;
   server.listen({fd:3},()=>console.log('Codex member MCP ready'));
 }

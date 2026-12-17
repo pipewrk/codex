@@ -1,3 +1,4 @@
+import {operations} from './operations.mjs';
 // Unprivileged gateway. It never opens a Codex control socket or an account
 // home. The per-user broker re-verifies the original OAuth token independently.
 import {createServer,request} from 'node:http';
@@ -30,7 +31,7 @@ const server=createServer(async(req,res)=>{
     for await(const chunk of req){size+=chunk.length;if(size>1024*1024)return reply(res,413,{error:'payload_too_large'});chunks.push(chunk)}
     const headers={authorization:raw,'content-type':req.headers['content-type']??'application/json',accept:req.headers.accept??'application/json, text/event-stream','content-length':size};
     if(typeof req.headers['mcp-protocol-version']==='string')headers['mcp-protocol-version']=req.headers['mcp-protocol-version'];
-    const upstream=request({socketPath,path:'/mcp',method:'POST',headers,timeout:40000},r=>{
+    const upstream=request({socketPath,path:'/mcp',method:'POST',headers,timeout:operations.upstreamTimeoutMs},r=>{
       const h={};
       for(const k of ['content-type','content-length','cache-control','www-authenticate','allow','mcp-protocol-version'])if(r.headers[k])h[k]=r.headers[k];
       res.writeHead(r.statusCode??502,h);r.pipe(res);
@@ -41,6 +42,6 @@ const server=createServer(async(req,res)=>{
     upstream.end(Buffer.concat(chunks));
   }catch{if(!res.headersSent)reply(res,500,{error:'runtime_unavailable'});else res.destroy()}
 });
-server.requestTimeout=45000;
-server.headersTimeout=10000;
+server.requestTimeout=operations.requestTimeoutMs;
+server.headersTimeout=operations.headersTimeoutMs;
 server.listen(18846,'127.0.0.1',()=>console.log('Codex MCP listening on loopback 18846'));
