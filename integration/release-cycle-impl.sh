@@ -14,6 +14,12 @@ profile="$here/features.toml"
 live="$HOME/.codex/packages/app-server-daemon/current"
 source "$here/package-manifest.sh"
 mode=${1:-automatic}
+policy_input=''
+if [[ "$mode" == policy ]]; then
+    [[ $# == 2 ]] || { echo 'Usage: release-cycle.sh policy <feature-profile.toml>' >&2; exit 2; }
+    policy_input=$(realpath "$2")
+    mode=automatic
+fi
 allow_upstream=0
 # A published qualified fork package becomes the desired release until explicitly
 # replaced or returned to upstream. Do not silently install stock over a fork.
@@ -36,7 +42,7 @@ elif [[ "$mode" == upstream ]]; then
     rm -f "$state/desired-package"
     mode=automatic
 elif [[ "$mode" != automatic ]]; then
-    echo "Usage: $0 [automatic|upstream|publish <package> <receipt|--operator-recovery>|seed <package>]" >&2; exit 2
+    echo "Usage: $0 [automatic|policy <feature-profile.toml>|upstream|publish <package> <receipt|--operator-recovery>|seed <package>]" >&2; exit 2
 fi
 if [[ -z ${candidate:-} ]]; then
     if [[ -s "$state/desired-package" ]]; then
@@ -69,6 +75,42 @@ if [[ -z ${candidate:-} ]]; then
     fi
 fi
 candidate=$(realpath "$candidate")
+# The selected independent policy is validated against each qualified binary.
+# Never rewrite the binary qualification receipt or its original baseline.
+if [[ -n "$policy_input" || ( "$mode" == automatic && "$allow_upstream" == 0 && -s "$state/desired-policy" ) ]]; then
+    [[ ${mode_receipt:-} == qualified ]] || { echo 'Policy requires qualified native publication' >&2; exit 1; }
+    baseline="$profile"
+    if [[ -n "$policy_input" ]]; then
+        policy_digest=$(sha256sum "$policy_input" | cut -d' ' -f1)
+        mkdir -p "$state/policies"
+        policy_dir="$state/policies/$policy_digest"
+        if [[ ! -d "$policy_dir" ]]; then
+            staged_policy=$(mktemp -d "$state/policies/.incoming.XXXXXXXX")
+            cp "$policy_input" "$staged_policy/features.toml"
+            [[ $(sha256sum "$staged_policy/features.toml" | cut -d' ' -f1) == "$policy_digest" ]]
+            mv -T "$staged_policy" "$policy_dir"
+        fi
+    else
+        policy_digest=$(cat "$state/desired-policy")
+        [[ "$policy_digest" =~ ^[a-f0-9]{64}$ ]]
+        policy_dir="$state/policies/$policy_digest"
+    fi
+    profile="$policy_dir/features.toml"
+    [[ $(sha256sum "$profile" | cut -d' ' -f1) == "$policy_digest" ]]
+    python3 "$here/feature-policy.py" validate "$baseline" "$profile"
+    # Strict native validation, unlike retired-switch reconciliation.
+    python3 "$here/audit-features.py" "$candidate/bin/codex" "$profile" > "$policy_dir/native-audit.log.new"
+    native_receipt="$publication/qualification.json"
+    native_receipt_digest=$(sha256sum "$native_receipt" | cut -d' ' -f1)
+    mv "$policy_dir/native-audit.log.new" "$policy_dir/$native_receipt_digest.audit.log"
+    python3 "$here/feature-policy.py" receipt "$baseline" "$profile" "$native_receipt" "$policy_dir/$native_receipt_digest.audit.log" "$policy_dir/$native_receipt_digest.json.new"
+    mv "$policy_dir/$native_receipt_digest.json.new" "$policy_dir/$native_receipt_digest.json"
+    if [[ -n "$policy_input" ]]; then
+        printf '%s\n' "$policy_digest" > "$state/desired-policy.new"
+        mv "$state/desired-policy.new" "$state/desired-policy"
+    fi
+    echo "Qualified independent feature policy $policy_digest"
+fi
 version=$("$candidate/bin/codex" --version | awk '{print $NF}')
 # Check actual feature registry before each release; no auto-enabling unrelated
 # experiments. A changed reviewed profile is a release in its own right.

@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Validate the deliberately narrow, native feature-policy publication contract."""
+import hashlib
+import json
+import sys
+import tomllib
+from pathlib import Path
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def read(path):
+    data = tomllib.loads(path.read_text())
+    if set(data) != {"features"} or not isinstance(data["features"], dict):
+        raise ValueError("Expected only a native features table")
+    features = data["features"]
+    if not features or any(type(v) is not bool for v in features.values()):
+        raise ValueError("Feature policy requires explicit boolean values")
+    return features
+
+def validate(baseline, profile):
+    if read(baseline).keys() != read(profile).keys():
+        raise ValueError("Managed feature keys changed; explicit migration required")
+
+def main():
+    mode, *args = sys.argv[1:]
+    if mode == "validate":
+        baseline, profile = map(Path, args)
+        validate(baseline, profile)
+    elif mode == "receipt":
+        baseline, profile, native_receipt, audit_log, destination = map(Path, args)
+        validate(baseline, profile)
+        native = json.loads(native_receipt.read_text())
+        if native.get("mode") != "qualified":
+            raise ValueError("Policy publication requires a qualified native package")
+        if native.get("profile_sha256") != sha(baseline):
+            raise ValueError("Native baseline mismatch")
+        if "Verified all applicable explicit overrides" not in audit_log.read_text():
+            raise ValueError("Missing native feature acceptance evidence")
+        receipt = {
+            "schema_version": 1,
+            "policy_kind": "native_feature_overrides",
+            "policy_sha256": sha(profile),
+            "runtime_package_sha256": native["package_sha256"],
+            "native_receipt_sha256": sha(native_receipt),
+            "native_feature_audit_sha256": sha(audit_log),
+        }
+        destination.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+    else:
+        raise ValueError("Unknown policy command")
+
+if __name__ == "__main__":
+    main()

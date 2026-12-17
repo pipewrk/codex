@@ -80,4 +80,5 @@ if HOME="$tmp/no-selection" bash "$here/release-cycle-impl.sh" automatic >"$tmp/
 fi
 grep -q 'refusing implicit upstream fallback' "$tmp/no-selection.log"
 bash "$here/tests/member-promotion-lock.test.sh" >&2
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/tests/feature-policy.test.py" >&2
 echo 'PASS immutable controller snapshot, no implicit upstream fallback, promotion lock and cleanup'
