@@ -15,8 +15,11 @@ state="$HOME/.local/state/codex-release"
 live="$HOME/.codex/packages/app-server-daemon/current"
 socket="$HOME/.codex/app-server-control/app-server-control.sock"
 mkdir -m700 -p "$state"
-exec 9>"$state/member-promotion.lock"
-flock -n 9
+# The wrapper retains the lock; no child process inherits its descriptor.
+if [[ ${CODEX_MEMBER_PROMOTION_LOCKED:-} != 1 ]]; then
+    exec flock -n -E 75 -o "$state/member-promotion.lock" env CODEX_MEMBER_PROMOTION_LOCKED=1 "$0" "$@"
+fi
+unset CODEX_MEMBER_PROMOTION_LOCKED
 verify() {
     [[ $(package_content_sha256 "$live") == "$expected" ]] &&
     python3 "$here/verify-native-runtime.py" atlas "$(base64 -w0 "$profile")"
