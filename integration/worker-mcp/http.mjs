@@ -1,0 +1,42 @@
+// Stateless official MCP SDK transport. The estate's resource-specific
+// Pocket ID verifier and canonical authority adapters are mandatory inputs.
+import {createServer} from 'node:http';
+import {Server} from '@modelcontextprotocol/sdk/server/index.js';
+import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import {CallToolRequestSchema,ListToolsRequestSchema} from '@modelcontextprotocol/sdk/types.js';
+const path='/mcp';
+export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools}){
+    if(new URL(resource).pathname!==path||new URL(resource).protocol!=='https:'||new URL(issuer).protocol!=='https:'||
+       !Array.isArray(scopes)||!scopes.length||typeof authenticate!=='function')throw Error('Exact native resource configuration required');
+    const metadata=new URL('/.well-known/oauth-protected-resource/mcp',resource).href;
+    const challenge='Bearer resource_metadata="'+metadata+'"';
+    const reply=(res,status,value,headers={})=>{
+        res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify(value));
+    };
+    return createServer(async(req,res)=>{
+        if(req.url==='/.well-known/oauth-protected-resource'||req.url==='/.well-known/oauth-protected-resource/mcp'){
+            if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'},{allow:'GET'});
+            return reply(res,200,{resource,authorization_servers:[issuer],scopes_supported:scopes,bearer_methods_supported:['header']});
+        }
+        if(req.url!==path)return reply(res,404,{error:'not_found'});
+        const raw=req.headers.authorization;
+        if(typeof raw!=='string'||!/^Bearer [A-Za-z0-9._~-]+$/.test(raw)||raw.length>16391)
+            return reply(res,401,{error:'authentication_required'},{'www-authenticate':challenge});
+        let caller;
+        try{caller=await authenticate(raw.slice(7),{resource,issuer,scopes})}catch{}
+        if(!caller||caller.issuer!==issuer||typeof caller.subject!=='string'||!caller.subject)
+            return reply(res,401,{error:'invalid_token'},{'www-authenticate':challenge});
+        // No cookies, client-supplied session identity or shared bearer.
+        if(req.method!=='POST')return reply(res,405,{error:'method_not_allowed'},{allow:'POST'});
+        const server=new Server({name:'codex-estate-workers',version:'0.1.0'},{capabilities:{tools:{}}});
+        const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
+        server.setRequestHandler(ListToolsRequestSchema,()=>tools.listTools(caller));
+        server.setRequestHandler(CallToolRequestSchema,request=>tools.callTool(caller,request.params));
+        try{
+            await server.connect(transport);
+            await transport.handleRequest(req,res);
+        }catch{
+            if(!res.headersSent)reply(res,500,{error:'worker_service_unavailable'});
+        }finally{await server.close()}
+    });
+}

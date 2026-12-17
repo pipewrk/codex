@@ -1,6 +1,7 @@
 // Native worker MCP tool handlers. The estate transport must supply a verified
 // Pocket ID caller and resolve the current native assignment/resource grant.
-// No HTTP listener, credential selector, generic RPC proxy or mutation.
+// No credential selector or generic RPC proxy.
+import {commissionTool} from "./commission.mjs";
 import {createHash} from 'node:crypto';
 
 const definitions = [
@@ -23,7 +24,7 @@ const finite = v=>typeof v==='number'&&Number.isFinite(v)?v:null;
 const fail = ()=>({isError:true,content:[{type:'text',text:'Worker resource unavailable or not authorised.'}]});
 const result = structuredContent=>({content:[{type:'text',text:JSON.stringify(structuredContent)}],structuredContent,isError:false});
 
-export function createWorkerTools({resolveGrant,readNative,now=Date.now}) {
+export function createWorkerTools({resolveGrant,readNative,mayCommission,commission,now=Date.now}) {
     // Both injected functions belong to the trusted estate activation layer,
     // not to MCP request arguments or unverified client metadata.
     async function grant(caller) {
@@ -50,12 +51,17 @@ export function createWorkerTools({resolveGrant,readNative,now=Date.now}) {
     }
     return {
         async listTools(caller) {
-            const g=await grant(caller);
-            return {tools:definitions.filter(t=>g.permissions.includes(t.name==='worker_list'?'workers:read':'workers:usage')).map(t=>structuredClone(t))};
+            let g;
+            try{g=await grant(caller)}catch{/* No current read grant. Commission permission is independently resolved. */}
+            const visible=definitions.filter(t=>g?.permissions.includes(t.name==='worker_list'?'workers:read':'workers:usage'));
+            if(commission&&mayCommission&&await mayCommission(caller)===true)visible.push(commissionTool);
+            return {tools:visible.map(t=>structuredClone(t))};
         },
         async callTool(caller,{name,arguments:args={}}={}) {
             try {
                 if(!args||typeof args!=='object'||Array.isArray(args))return fail();
+                if(name==='worker_commission'&&commission&&mayCommission&&await mayCommission(caller)===true)
+                    return await commission(caller,args);
                 const g=await grant(caller);
                 if(name==='worker_list'&&Object.keys(args).length===0&&g.permissions.includes('workers:read')){
                     const workers=[];
