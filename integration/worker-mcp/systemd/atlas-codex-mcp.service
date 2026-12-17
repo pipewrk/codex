@@ -1,0 +1,23 @@
+[Unit]
+Description=Atlas Codex native Pocket ID MCP ingress
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+SupplementaryGroups=atlas-codex-mcp
+WorkingDirectory=/opt/codex/worker-mcp/current
+ExecStart=/usr/bin/node estate-ingress.mjs
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

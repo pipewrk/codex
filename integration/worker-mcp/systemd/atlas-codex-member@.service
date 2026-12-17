@@ -1,0 +1,17 @@
+[Unit]
+Description=Atlas Codex individual MCP broker (%i)
+Requires=atlas-codex-member@%i.socket
+After=atlas-codex-member@%i.socket
+
+[Service]
+Type=simple
+User=%i
+WorkingDirectory=/opt/codex/worker-mcp/current
+ExecStart=/usr/bin/node estate-member.mjs
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateDevices=yes
+PrivateTmp=no
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077

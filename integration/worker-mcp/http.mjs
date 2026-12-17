@@ -9,7 +9,7 @@ export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools})
     if(new URL(resource).pathname!==path||new URL(resource).protocol!=='https:'||new URL(issuer).protocol!=='https:'||
        !Array.isArray(scopes)||!scopes.length||typeof authenticate!=='function')throw Error('Exact native resource configuration required');
     const metadata=new URL('/.well-known/oauth-protected-resource/mcp',resource).href;
-    const challenge='Bearer resource_metadata="'+metadata+'"';
+    const challenge='Bearer resource_metadata="'+metadata+'", scope="'+scopes.join(' ')+'"';
     const reply=(res,status,value,headers={})=>{
         res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify(value));
     };

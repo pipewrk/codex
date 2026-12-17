@@ -7,6 +7,6 @@
     "jose": "6.3.1"
   },
   "scripts": {
-    "test": "node --test commission.test.mjs pocket-id-auth.test.mjs ../tests/worker-mcp.test.mjs"
+    "test": "node --test commission.test.mjs pocket-id-auth.test.mjs ../tests/worker-mcp.test.mjs runtime-status.test.mjs"
   }
 }
