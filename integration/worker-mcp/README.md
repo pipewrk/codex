@@ -277,3 +277,42 @@ begin/callback enrolment operations. No public runner listener is added.
 Independent live recipient consent and a real native project remain
 necessary for two-person production acceptance. Do not substitute or
 automatically rotate accounts when provider limits are reached.
+
+### Recovery and human reauthorisation
+
+The commissioner can read `workforce_recovery({sessionId})`, or use the
+recovery object returned by a denied job submission and session read.
+A capacity or spend denial waits on the **original** worker. A missing
+project or changed native binding requires recipient review. An uncertain
+native effect is reconciled through its original receipt, never replaced
+with a newly commissioned request. A stale heartbeat is not proof that
+consent was revoked.
+
+The runner attempts ordinary OAuth renewal. If a delegated grant is
+rejected and renewal cannot restore it, the runner retires its tokens and
+durably reports a non-secret failure receipt over the private
+`/run/atlas-codex-recovery.sock` socket. The ingress verifies the session,
+recipient and exact activation ID. A failure receipt from an older
+activation cannot affect a newly authorised session. The ledger blocks
+new jobs and requests review from the original recipient via the existing
+Communications service. One notification per distinct activation incident
+is queued; retrying an incident never creates another request. No
+notification conveys a provider credential or grants authority.
+
+The recipient opens the existing Hub session and explicitly reauthorises
+through Pocket ID. The new activation still pins the original native
+account and project. Completed work and outstanding job IDs are retained.
+The commissioner cannot approve on the recipient's behalf. A revoked or
+closed session cannot be reactivated by a delayed report or callback.
+If the private reporting socket is unavailable, the retired runner
+persists and retries the failure receipt; the existing heartbeat/admission
+guards remain the fallback. No automatic quota-based account selection,
+substitution or new recipient consent is performed. Independently assigned
+project work still uses the explicit workforce request and its own
+recipient decision.
+
+Install the recovery socket and the three associated systemd drop-ins with
+the exact release. The socket's dedicated group
+`atlas-codex-runner-recovery` belongs only to the runner service and the
+local administrator. Update Communications and Telegram to understand
+the incident-bound reauthorisation event before deploying this producer.

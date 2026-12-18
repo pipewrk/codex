@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {readIdentityPolicy,currentIdentityPolicy} from './identity-policy.mjs';
 import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
+import {reportGrantFailure} from './session-recovery.mjs';
 import {createWorkforceHubAuthenticator} from './workforce-browser.mjs';
 const callback='https://hub.realtasia.sg/resources/workforce/runner/callback';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -16,7 +17,8 @@ const random=()=>randomBytes(32).toString('base64url');
 const challenge=s=>createHash('sha256').update(s).digest('base64url');
 const validToken=s=>typeof s==='string'&&s.length>0&&s.length<=16384;
 const validRefresh=s=>typeof s==='string'&&s.length>0&&s.length<=16384;
-class Reauthorise extends Error {}
+export class Reauthorise extends Error {}
+class AccessRejected extends Error {}
 export function createOAuth({policy,authenticate,fetcher=fetch,now=Date.now}){
  const client=policy.runner?.clientId;
  if(!client)throw Error('Runner client not configured');
@@ -40,17 +42,25 @@ export function createRunnerStore(path){
  const db=new DatabaseSync(path);
  db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; PRAGMA busy_timeout=3000;
  CREATE TABLE IF NOT EXISTS grants(session_id TEXT PRIMARY KEY, subject TEXT NOT NULL, access_token TEXT NOT NULL, refresh_token TEXT NOT NULL, expires_at INTEGER NOT NULL, next_at INTEGER NOT NULL, status TEXT NOT NULL);`);
- const map=r=>r?{sessionId:r.session_id,subject:r.subject,accessToken:r.access_token,refreshToken:r.refresh_token,expiresAt:r.expires_at,nextAt:r.next_at,status:r.status}:null;
+ // Existing stores migrate in place. Activation ID is non-secret and fences
+ // reports from a retired grant against a newer recipient authorisation.
+ const columns=db.prepare('PRAGMA table_info(grants)').all().map(c=>c.name);
+ if(!columns.includes('activation_id'))db.exec('ALTER TABLE grants ADD COLUMN activation_id TEXT');
+ if(!columns.includes('recovery_reported'))db.exec('ALTER TABLE grants ADD COLUMN recovery_reported INTEGER NOT NULL DEFAULT 0');
+ const map=r=>r?{sessionId:r.session_id,subject:r.subject,accessToken:r.access_token,refreshToken:r.refresh_token,expiresAt:r.expires_at,nextAt:r.next_at,status:r.status,activationId:r.activation_id}:null;
  return {
-  save(g){db.prepare("INSERT INTO grants VALUES(?,?,?,?,?,?,'active') ON CONFLICT(session_id) DO UPDATE SET subject=excluded.subject,access_token=excluded.access_token,refresh_token=excluded.refresh_token,expires_at=excluded.expires_at,next_at=excluded.next_at,status='active'").run(g.sessionId,g.subject,g.accessToken,g.refreshToken,g.expiresAt,g.nextAt);},
+  save(g){db.prepare("INSERT INTO grants(session_id,subject,access_token,refresh_token,expires_at,next_at,status,activation_id,recovery_reported) VALUES(?,?,?,?,?,?,'active',?,0) ON CONFLICT(session_id) DO UPDATE SET subject=excluded.subject,access_token=excluded.access_token,refresh_token=excluded.refresh_token,expires_at=excluded.expires_at,next_at=excluded.next_at,status='active',activation_id=excluded.activation_id,recovery_reported=0").run(g.sessionId,g.subject,g.accessToken,g.refreshToken,g.expiresAt,g.nextAt,g.activationId??null);},
   get(id){return map(db.prepare('SELECT * FROM grants WHERE session_id=?').get(id));},
   due(now){return map(db.prepare("SELECT * FROM grants WHERE status='active' AND next_at<=? ORDER BY next_at,session_id LIMIT 1").get(now));},
+  pendingRecovery(now){return map(db.prepare("SELECT * FROM grants WHERE status='reauthorisation_required' AND recovery_reported=0 AND activation_id IS NOT NULL AND next_at<=? ORDER BY next_at LIMIT 1").get(now));},
+  recoveryAck(id,activationId){db.prepare('UPDATE grants SET recovery_reported=1 WHERE session_id=? AND activation_id=?').run(id,activationId);},
+  recoveryDelay(id,activationId,at){db.prepare("UPDATE grants SET next_at=? WHERE session_id=? AND activation_id=? AND status='reauthorisation_required'").run(at,id,activationId);},
   delay(id,at){db.prepare("UPDATE grants SET next_at=? WHERE session_id=? AND status='active'").run(at,id);},
   retire(id,status){db.prepare("UPDATE grants SET status=?,access_token='',refresh_token='',expires_at=0 WHERE session_id=?").run(status,id);db.exec('PRAGMA wal_checkpoint(TRUNCATE)');},
   close(){db.close();}
  };
 }
-export function createRunnerService({policy,store,oauth,authenticateHub,call,now=Date.now}){
+export function createRunnerService({policy,store,oauth,authenticateHub,call,reportRecovery=reportGrantFailure,now=Date.now}){
  const flows=new Map(),busy=new Set();
  const respond=(res,status,value)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(value));};
  async function body(req){const chunks=[];let n=0;for await(const c of req){n+=c.length;if(n>12000)throw Error('too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
@@ -76,31 +86,53 @@ export function createRunnerService({policy,store,oauth,authenticateHub,call,now
    try{
     const tokens=await oauth.complete(data.code,flow);
     const activated=await call(tokens.accessToken,'workforce_runner_activate',{sessionId:flow.sessionId,challenge:flow.challenge});
-    if(activated?.isError||activated?.structuredContent?.activated!==true||activated.structuredContent.sessionId!==flow.sessionId)return respond(res,403,{error:'activation_denied'});
-    store.save({...tokens,sessionId:flow.sessionId,subject:flow.subject,nextAt:now()});
+    if(activated?.isError||activated?.structuredContent?.activated!==true||activated.structuredContent.sessionId!==flow.sessionId||!uuid.test(activated.structuredContent.activationId??''))return respond(res,403,{error:'activation_denied'});
+    store.save({...tokens,sessionId:flow.sessionId,subject:flow.subject,activationId:activated.structuredContent.activationId,nextAt:now()});
     return respond(res,200,{sessionId:flow.sessionId});
    }finally{busy.delete(flow.sessionId);}
   }catch{return respond(res,403,{error:'delegation_unavailable'});}
  });
  server.requestTimeout=45000;server.headersTimeout=5000;
+ async function publishRecovery(){
+  const g=store.pendingRecovery(now());if(!g)return;
+  let acknowledged=false;
+  try{acknowledged=await reportRecovery({sessionId:g.sessionId,activationId:g.activationId,subject:g.subject,reason:'delegated_grant_rejected'})}catch{}
+  if(acknowledged)store.recoveryAck(g.sessionId,g.activationId);
+  else store.recoveryDelay(g.sessionId,g.activationId,now()+30000);
+ }
  let processing=false;
  async function runOnce(){
   if(processing)return;processing=true;
   try{
+   await publishRecovery();
    let g=store.due(now());
    if(!g||busy.has(g.sessionId))return;
    busy.add(g.sessionId);
    try{
+    let refreshed=false;
     if(g.expiresAt<=now()+60000){
      const rotated=await oauth.refresh(g);
-     g={...g,...rotated};store.save(g);
+     g={...g,...rotated};store.save(g);refreshed=true;
     }
-    const out=await call(g.accessToken,'workforce_runner_tick',{sessionId:g.sessionId});
+    let out;
+    try{out=await call(g.accessToken,'workforce_runner_tick',{sessionId:g.sessionId})}
+    catch(e){
+     if(!(e instanceof AccessRejected))throw e;
+     if(refreshed)throw new Reauthorise();
+     const rotated=await oauth.refresh(g);
+     g={...g,...rotated};store.save(g);
+     // A rejected HTTP call has no native effect. Check the refreshed grant
+     // once; the native receipt protocol still protects any resumed work.
+     try{out=await call(g.accessToken,'workforce_runner_tick',{sessionId:g.sessionId})}catch(e){if(e instanceof AccessRejected)throw new Reauthorise();throw e}
+    }
     const value=out?.structuredContent;
     if(value?.status==='closed'||value?.status==='not_found'||value?.status==='not_authorised'){store.retire(g.sessionId,'closed');return;}
     if(!value||out.isError){store.delay(g.sessionId,now()+30000);return;}
     store.delay(g.sessionId,now()+Math.max(1000,Math.min(Number(value.nextDelayMs)||30000,300000)));
-   }catch(e){if(e instanceof Reauthorise)store.retire(g.sessionId,'reauthorisation_required');else store.delay(g.sessionId,now()+30000);}
+   }catch(e){
+    if(e instanceof Reauthorise){store.retire(g.sessionId,'reauthorisation_required');store.recoveryDelay(g.sessionId,g.activationId,now());await publishRecovery();}
+    else store.delay(g.sessionId,now()+30000);
+   }
    finally{busy.delete(g.sessionId);}
   }finally{processing=false;}
  }
@@ -110,7 +142,7 @@ export function createMcpCaller(policy,{fetcher=fetch}={}){
  return async(token,name,args)=>{
   const id=randomUUID();
   const res=await fetcher('http://127.0.0.1:18846/mcp',{method:'POST',headers:{host:new URL(policy.resource).host,authorization:'Bearer '+token,'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params:{name,arguments:args}}),signal:AbortSignal.timeout(45000),redirect:'error'});
-  if(res.status===401||res.status===403)throw new Reauthorise();
+  if(res.status===401||res.status===403)throw new AccessRejected();
   if(!res.ok)throw Error('MCP unavailable');
   const payload=await res.json();
   if(payload.id!==id||!payload.result||payload.error)throw Error('MCP response invalid');

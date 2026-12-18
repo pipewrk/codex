@@ -2,6 +2,7 @@ import {operations} from './operations.mjs';
 // The ingress owns voluntary work-request receipts, not any inference identity.
 // Existing native operations continue through the caller's own private broker.
 import {join} from 'node:path';
+import {createRecoveryIngress} from './session-recovery.mjs';
 import {publishWorkNotifications} from './workforce-notifications.mjs';
 import {createWorkerMcpHttp} from './http.mjs';
 import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
@@ -26,8 +27,14 @@ const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate:auth,maxRe
 server.requestTimeout=operations.requestTimeoutMs;
 server.headersTimeout=operations.headersTimeoutMs;
 if(process.env.LISTEN_FDS){
- if(process.env.LISTEN_PID!==String(process.pid)||process.env.LISTEN_FDS!=='1')throw Error('Invalid workforce browser socket activation');
- createWorkforceBrowser({requests:local,authenticate:createWorkforceHubAuthenticator({policy,isCurrent})}).listen({fd:3});
+ if(process.env.LISTEN_PID!==String(process.pid)||!['1','2'].includes(process.env.LISTEN_FDS))throw Error('Invalid workforce socket activation');
+ const names=(process.env.LISTEN_FDNAMES??'').split(':');
+ if(process.env.LISTEN_FDS==='1')createWorkforceBrowser({requests:local,authenticate:createWorkforceHubAuthenticator({policy,isCurrent})}).listen({fd:3});
+ else{
+  if(names.length!==2||!names.includes('atlas-workforce-hub')||!names.includes('atlas-codex-recovery'))throw Error('Invalid workforce socket names');
+  createWorkforceBrowser({requests:local,authenticate:createWorkforceHubAuthenticator({policy,isCurrent})}).listen({fd:3+names.indexOf('atlas-workforce-hub')});
+  createRecoveryIngress(local.recordGrantFailure).listen({fd:3+names.indexOf('atlas-codex-recovery')});
+ }
 }
 const notificationTimer=setInterval(()=>publishWorkNotifications(local).catch(()=>{}),1000);
 notificationTimer.unref();

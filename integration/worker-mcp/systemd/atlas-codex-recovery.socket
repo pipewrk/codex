@@ -1,0 +1,12 @@
+[Unit]
+Description=Atlas Codex private runner failure receipts
+[Socket]
+ListenStream=/run/atlas-codex-recovery.sock
+SocketUser=root
+SocketGroup=atlas-codex-runner-recovery
+SocketMode=0660
+FileDescriptorName=atlas-codex-recovery
+Service=atlas-codex-mcp.service
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target
