@@ -367,3 +367,47 @@ evidence integration, not the unimplemented canonical multi-worker
 assignment claim/authority service. A genuine independently authorised
 live TaskGraph-backed run and Project Pulse ingestion remain acceptance
 work.
+
+### Estate-wide claims and Project Pulse publication
+
+The shared workforce ingress claims the canonical TaskGraph project/task
+key atomically across its delegated sessions, not just within one session.
+This excludes simultaneous claims for different revisions of the same
+task. It is a coordination claim, not a substitute for TaskGraph's
+repository-native task authority, recipient consent, or native access.
+The broker persists dispatch intent before invoking the recipient. A lost
+reply, expired grant, revocation or uncertain native effect retains that
+claim. Only a confirmed terminal native receipt or an unequivocal
+pre-submission failure releases a dispatched claim. Either participant
+can withdraw an undispatched job with workforce_task_withdraw. A session
+revocation releases only undispatched claims. No timeout transfers an
+uncertain claim. A manually reported failure cannot release it.
+Standalone member_commission remains independent and is outside the
+delegated-session claim domain.
+
+New workforce_request calls can set shareTaskGraphEvidence=true. The
+recipient's existing session decision then covers an explicit metadata
+publication notice included in the immutable brief. Default is false;
+old sessions are never retrospectively opted in. The publication journal
+tracks changed execution receipts, not copied transcripts.
+
+The read-only taskgraph-pulse-export.mjs script returns bounded pages
+from the existing ledger. It publishes only verified native TaskGraph
+bindings for the configured atlas-estate project, with exact accepted
+session decision and matching digest. The Fedora Project Pulse importer
+(taskgraph-pulse-import.mjs) uses the existing authenticated Atlas SSH
+administrator path and private local Pulse /api/work publisher. Stable
+work IDs and compare-and-set revisions make restart/replay safe; the
+cursor advances only after acknowledged publication. Native evidence is
+a schema-validated immutable artifact. Native completion is needs_review,
+never human acceptance or TaskGraph done. No private brief, transcript,
+credentials, subject, provider account, or output is exported. Retain
+the source journal for replay; do not truncate it independently of the
+publisher cursor. No new public API or cross-account execution authority.
+
+The claims migration is deliberately conservative: historical uncertain
+bindings retain their claims, and conflicting historical claims fail
+startup rather than choose a winner. Production had no historical bound
+jobs at this upgrade. Dispatched but unresolved claims require the
+original receipt to be reconciled; there is no administrative force-release
+tool. Existing direct and legacy standalone commissioning remains usable.

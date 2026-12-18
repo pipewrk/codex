@@ -106,3 +106,38 @@ test('installed native TaskGraph CLI enforces actual repository, task revision a
  await writeFile(join(folder,'base.md'),base+'\nChanged.\n');
  assert.equal(await inspectTaskGraph(root,b),'taskgraph_revision_changed');
 });
+
+test('cross-session claims survive restart, withdrawn undispatched work releases, uncertain dispatch stays held',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'tg-claim-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const databasePath=join(dir,'requests.sqlite');
+ let w=createWorkforceRequests({databasePath,policy,isCurrent:()=>true});
+ const own={callTool:async(_c,p)=>p.name==='member_runner_pin'?{structuredContent:{pinned:true,status:'ordinary_allowed'}}:Promise.reject(Error('lost native reply'))};
+ const call=(actor,name,args={})=>w.callTool(actor,{name,arguments:args},actor.runner?own:null);
+ const session=async sender=>{
+  const sessionId=randomUUID();
+  const offer=await call(sender,'workforce_request',{requestId:sessionId,recipient:'b',projectRef:'native-project',brief:'Review task independently'});
+  assert.equal(offer.structuredContent.status,'pending');
+  await call(b,'workforce_accept',{requestId:sessionId,decision:'accept'});
+  const challenge=w.createRunnerChallenge(b,sessionId).structuredContent.challenge;
+  assert.equal((await call(runner,'workforce_runner_activate',{sessionId,challenge})).structuredContent.activated,true);
+  return sessionId;
+ };
+ try{
+  const s1=await session(a),s2=await session(c);
+  const one={requestId:randomUUID(),sessionId:s1,brief:'Review',taskgraph:binding};
+  const two={...one,requestId:randomUUID(),sessionId:s2};
+  assert.equal((await call(a,'workforce_session_job',one)).structuredContent.taskgraphClaim,'queued');
+  assert.equal((await call(c,'workforce_session_job',two)).structuredContent.status,'taskgraph_attempt_active');
+  assert.equal((await call(c,'workforce_task_withdraw',{requestId:one.requestId})).isError,true);
+  assert.equal((await call(a,'workforce_task_withdraw',{requestId:one.requestId})).structuredContent.status,'cancelled');
+  assert.equal((await call(c,'workforce_session_job',two)).structuredContent.status,'accepted');
+  await call(runner,'workforce_runner_tick',{sessionId:s2});
+  assert.equal((await call(c,'workforce_read',{requestId:two.requestId})).structuredContent.taskgraphClaim,'held_after_dispatch');
+  assert.equal((await call(c,'workforce_task_withdraw',{requestId:two.requestId})).structuredContent.status,'taskgraph_native_reconciliation_required');
+  assert.equal((await call(b,'workforce_report',{requestId:two.requestId,outcome:'failed',report:'Manual failure'})).structuredContent.status,'taskgraph_native_reconciliation_required');
+  await call(c,'workforce_session_revoke',{sessionId:s2});
+  w.close();w=createWorkforceRequests({databasePath,policy,isCurrent:()=>true});
+  assert.equal((await call(c,'workforce_read',{requestId:two.requestId})).structuredContent.taskgraphClaim,'held_after_dispatch');
+  assert.equal((await call(a,'workforce_session_job',{...one,requestId:randomUUID()})).structuredContent.status,'taskgraph_attempt_active');
+ }finally{w.close()}
+});
