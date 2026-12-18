@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID,createHash} from 'node:crypto';
+import {mkdtemp,rm,mkdir,writeFile,readFile,access} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {createWorkforceRequests} from './workforce-requests.mjs';
+import {createMemberSessionRunner} from './member-session-runner.mjs';
+import {createNativeWorker} from './native-worker.mjs';
+import {inspectTaskGraph,taskGraphEvidence} from './taskgraph-binding.mjs';
+import {createSessionTick} from './session-runner-tick.mjs';
+const issuer='fixture',a={issuer,subject:'a'},b={issuer,subject:'b'},runner={...b,runner:true},c={issuer,subject:'c'};
+const policy={issuer,members:[a,b,c].map(v=>({username:v.subject,subject:v.subject}))};
+const binding={projectId:'fixture',taskId:'fixture/task',taskRevision:'a'.repeat(64),repositoryRevision:'b'.repeat(40)};
+const nativeLibrary='/opt/taskgraph/current/dist/src/empirical-work/public.js';
+const installed=await access(nativeLibrary).then(()=>true,()=>false);
+test('session jobs preserve task revision, block duplicate live attempts, use recipient broker and export actual receipt binding',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'tg-wire-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ let graphState='taskgraph_blocked',checks=0,starts=0,turns=0,driftOnStart=false;
+ const threadId=randomUUID(),turnId=randomUUID(),roots=['/fixture/project'];
+ const rpc=async(method,p)=>{
+  switch(method){
+   case 'account/read':return {account:{type:'chatgpt'},userId:'fixture-recipient'};
+   case 'account/rateLimits/read':return {accountId:'fixture-own-account',ordinaryUsageAllowed:true,rateLimits:{spendControlReached:false}};
+   case 'project/read':return {project:{id:'native-project',roots:roots.map(path=>({path}))}};
+   case 'thread/start':starts++;if(driftOnStart)graphState='taskgraph_revision_changed';return {thread:{id:threadId,projectId:'native-project'},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:':read-only'},approvalPolicy:'never',sandbox:{type:'readOnly',networkAccess:false}};
+   case 'turn/start':turns++;assert.match(p.input[0].text,/TaskGraph task: fixture\/task/);return {turn:{id:turnId}};
+   case 'thread/turns/list':return {data:[{id:turnId,status:'completed',items:[{type:'agentMessage',text:'Verified result'}]}]};
+   default:throw Error(method);
+  }
+ };
+ const native=createMemberSessionRunner({issuer,subject:b.subject,directory:dir,isCurrent:()=>true,workerFactory:opts=>createNativeWorker({...opts,withRpc:fn=>fn(rpc),resolveRoots:async()=>roots,readTaskGraph:async(root,ref)=>{checks++;assert.equal(root,roots[0]);assert.deepEqual(ref,binding);return graphState}})});
+ const w=createWorkforceRequests({databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true});
+ const call=(actor,name,args={})=>w.callTool(actor,{name,arguments:args},actor.runner?native:null);
+ try{
+  const sessionId=randomUUID(),requestId=randomUUID();
+  await call(a,'workforce_request',{requestId:sessionId,recipient:'b',projectRef:'native-project',brief:'Review the authorised project independently'});
+  await call(b,'workforce_accept',{requestId:sessionId,decision:'accept'});
+  const challenge=w.createRunnerChallenge(b,sessionId).structuredContent.challenge;
+  assert.equal((await call(runner,'workforce_runner_activate',{sessionId,challenge})).structuredContent.activated,true);
+  const job={requestId,sessionId,brief:'Review the native task',taskgraph:binding};
+  assert.equal((await call(a,'workforce_session_job',job)).structuredContent.status,'accepted');
+  assert.equal((await call(a,'workforce_session_job',job)).structuredContent.status,'accepted');
+  assert.equal((await call(a,'workforce_session_job',{...job,taskgraph:{...binding,taskRevision:'c'.repeat(64)}})).isError,true);
+  assert.equal((await call(a,'workforce_session_job',{...job,requestId:randomUUID()})).structuredContent.status,'taskgraph_attempt_active');
+  assert.equal((await call(c,'workforce_task_evidence',{requestId})).isError,true);
+  assert.equal((await call(a,'workforce_task_evidence',{requestId})).structuredContent.status,'unverified');
+  assert.equal((await call(runner,'workforce_runner_tick',{sessionId})).structuredContent.status,'taskgraph_blocked');
+  assert.equal(starts,0);assert.equal(turns,0);
+  assert.equal((await call(a,'workforce_read',{requestId})).structuredContent.executionReceipt.reason,'taskgraph_blocked');
+  assert.equal((await call(a,'workforce_session_read',{sessionId})).structuredContent.admission.status,'available');
+  graphState='ready';
+  await call(runner,'workforce_runner_tick',{sessionId});
+  assert.equal(starts,1);assert.equal(turns,1);assert.equal(checks,3);
+  await call(runner,'workforce_runner_tick',{sessionId});
+  const completed=(await call(a,'workforce_read',{requestId})).structuredContent;
+  assert.equal(completed.status,'completed');assert.deepEqual(completed.taskgraph,binding);
+  assert.equal(completed.executionReceipt.turnId,turnId);
+  if(installed){
+   const e=(await call(a,'workforce_task_evidence',{requestId})).structuredContent;
+   assert.equal(e.status,'bound');assert.equal(e.runReference.attempt.attemptId,requestId);
+   assert.equal(e.runReference.runId,threadId+'/'+turnId);
+   assert.deepEqual(e,(await call(b,'workforce_task_evidence',{requestId})).structuredContent);
+   assert.equal(e.ledger.events.some(x=>x.kind==='acceptance.recorded'),false);
+  }
+  const drift={...job,requestId:randomUUID()};await call(a,'workforce_session_job',drift);
+  graphState='taskgraph_revision_changed';
+  assert.equal((await call(runner,'workforce_runner_tick',{sessionId})).structuredContent.status,'taskgraph_revision_changed');
+  assert.equal((await call(a,'workforce_read',{requestId:drift.requestId})).structuredContent.status,'failed');
+  assert.equal(turns,1);
+  const uncertain={...job,requestId:randomUUID()};await call(a,'workforce_session_job',uncertain);
+  graphState='ready';driftOnStart=true;
+  await call(runner,'workforce_runner_tick',{sessionId});
+  const u=(await call(a,'workforce_read',{requestId:uncertain.requestId})).structuredContent;
+  assert.equal(u.executionReceipt.status,'reconciliation_required');assert.equal(u.executionReceipt.turnId,null);
+  assert.equal(turns,1);await call(runner,'workforce_runner_tick',{sessionId});assert.equal(turns,1);
+ }finally{w.close();native.close()}
+});
+test('graph-blocked job does not prevent an independent job',async()=>{
+ const jobs=[{requestId:'blocked',executionReceipt:{status:'pending',reason:'taskgraph_blocked'}},{requestId:'independent'}];
+ let executed;
+ const tick=createSessionTick({now:()=>1000});
+ const out=await tick({session:{status:'accepted',admission:{status:'available',observedAt:new Date(1000).toISOString()}},readJobs:()=>jobs,execute:async j=>{executed=j.requestId;return {structuredContent:{status:'accepted'}}}});
+ assert.equal(executed,'independent');assert.equal(out.status,'accepted');
+});
+test('installed native TaskGraph CLI enforces actual repository, task revision and dependencies',{skip:!installed},async t=>{
+ const root=await mkdtemp(join(tmpdir(),'tg-native-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const tg=(...args)=>execFileSync('/usr/local/bin/tg',args,{cwd:root,encoding:'utf8'});
+ const git=(...args)=>execFileSync('/usr/bin/git',args,{cwd:root,encoding:'utf8'});
+ git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
+ tg('init','--tracking','tracked','--apply');
+ const config=JSON.parse(await readFile(join(root,'.taskgraph/project.json'),'utf8'));
+ const graph=config.graphs[0];
+ const folder=join(root,'.taskgraph',graph.tasksRoot);
+ await mkdir(folder,{recursive:true});
+ const task=(id,depends)=>'---\nid: '+id+'\ntitle: Fixture '+id+'\nstage: operations\nstatus: proposed\npriority: normal\ndepends_on: '+(depends?'\n  - '+depends:'[]')+'\ndecision_dependencies: []\nconflicts_with: []\nreview_owner: human\nupdated_at: 2026-12-19\nrequired_reading: []\n---\n\n# Fixture\n\n## Objective\n\nRead-only check.\n\n## Acceptance\n\nEvidence.\n';
+ const base=task('base'),child=task('child','base');
+ await writeFile(join(folder,'base.md'),base);await writeFile(join(folder,'child.md'),child);
+ git('add','.');git('commit','-qm','fixture');
+ const ref=(id,body)=>({projectId:config.project.id,taskId:graph.id+'/'+id,taskRevision:createHash('sha256').update(body).digest('hex'),repositoryRevision:git('rev-parse','HEAD').trim()});
+ const b=ref('base',base),c=ref('child',child);
+ assert.equal(await inspectTaskGraph(root,b),'ready');
+ assert.equal(await inspectTaskGraph(root,c),'taskgraph_blocked');
+ assert.equal(await inspectTaskGraph(root,{...b,projectId:'wrong'}),'taskgraph_unavailable');
+ await writeFile(join(folder,'base.md'),base+'\nChanged.\n');
+ assert.equal(await inspectTaskGraph(root,b),'taskgraph_revision_changed');
+});

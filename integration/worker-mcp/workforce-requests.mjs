@@ -3,6 +3,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {createSessionTick} from './session-runner-tick.mjs';
+import {validTaskGraph,canonicalTaskGraph,sameTaskGraph,taskGraphSchema,taskGraphEvidence} from './taskgraph-binding.mjs';
 import {recoveryFor} from './session-recovery.mjs';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const bounded=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
@@ -23,7 +24,8 @@ const definitions=[
  tool('workforce_members','List enrolled workforce member names for voluntary project work requests. No inference usage, account details or readiness inference.',{},[],true),
  tool('workforce_request','Open a durable read-only project work session with an explicitly chosen colleague. The brief defines the session objective. The recipient accepts once; subsequent jobs use workforce_session_job. Does not grant native access or execute anything.',{requestId:id,recipient:str(32),projectRef:str(128),brief:str(16000)},['requestId','recipient','projectRef','brief']),
  tool('workforce_session_admission','Refresh availability for your own accepted session using your own authenticated native broker. Shares only the session admission outcome, not account usage or credentials.',{sessionId:id},['sessionId']),
- tool('workforce_session_job','Add a silent job to an accepted work session with a current affirmative admission decision. Blocked or stale admission fails before creating a job. The recipient still controls execution.',{requestId:id,sessionId:id,brief:str(16000)},['requestId','sessionId','brief']),
+ tool('workforce_task_evidence','Read TaskGraph-native attempt and run binding evidence from an existing participant-visible job. Does not mark the task done or grant authority.',{requestId:id},['requestId'],true),
+ tool('workforce_session_job','Add a silent job to an accepted work session with a current affirmative admission decision. Blocked or stale admission fails before creating a job. The recipient still controls execution.',{requestId:id,sessionId:id,brief:str(16000),taskgraph:taskGraphSchema},['requestId','sessionId','brief']),
  tool('workforce_session_read','Read a participant-visible work session and its job summaries, paginated.',{sessionId:id,offset:{type:'integer',minimum:0,maximum:1000000}},['sessionId'],true),
  tool('workforce_session_revoke','Close a pending or accepted session immediately to new jobs and commissioning. Either participant may revoke; existing native turns are not cancelled.',{sessionId:id},['sessionId']),
  tool('workforce_inbox','List your own work sessions and legacy requests, newest first. Use workforce_session_read for child jobs.',{},[],true),
@@ -74,6 +76,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  );
  CREATE TABLE IF NOT EXISTS work_session_closure(session_id TEXT PRIMARY KEY, requested_at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS work_session_jobs(request_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS work_taskgraph_bindings(request_id TEXT PRIMARY KEY, binding TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS work_session_children ON work_session_jobs(session_id);
  DROP TRIGGER IF EXISTS workforce_notify_offer;
  DROP TRIGGER IF EXISTS workforce_notify_decision;
@@ -111,7 +114,9 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  const jobRead=db.prepare('SELECT session_id FROM work_session_jobs WHERE request_id=?');
  const isSession=r=>Boolean(rootRead.get(r.request_id));
  const sessionOf=r=>jobRead.get(r.request_id)?.session_id??null;
- const summary=r=>({requestId:r.request_id,kind:isSession(r)?'session':sessionOf(r)?'job':'legacy',sessionId:isSession(r)?r.request_id:sessionOf(r),projectRef:r.project_ref,sender:bySubject(r.sender)?.username??'former-member',recipient:bySubject(r.recipient)?.username??'former-member',status:r.status,createdAt:new Date(r.created_at).toISOString(),updatedAt:new Date(r.updated_at).toISOString()});
+ const graphRead=db.prepare('SELECT binding FROM work_taskgraph_bindings WHERE request_id=?');
+ const graphFor=r=>{const row=graphRead.get(r.request_id);return row?JSON.parse(row.binding):null};
+ const summary=r=>({requestId:r.request_id,kind:isSession(r)?'session':sessionOf(r)?'job':'legacy',sessionId:isSession(r)?r.request_id:sessionOf(r),projectRef:r.project_ref,...(graphFor(r)?{taskgraph:graphFor(r)}:{}),sender:bySubject(r.sender)?.username??'former-member',recipient:bySubject(r.recipient)?.username??'former-member',status:r.status,createdAt:new Date(r.created_at).toISOString(),updatedAt:new Date(r.updated_at).toISOString()});
  const decisionRead=db.prepare('SELECT * FROM work_request_decisions WHERE request_id=?');
  const executionRead=db.prepare('SELECT receipt FROM work_request_execution WHERE request_id=?');
  const executionWrite=db.prepare('INSERT INTO work_request_execution VALUES(?,?) ON CONFLICT(request_id) DO UPDATE SET receipt=excluded.receipt');
@@ -223,7 +228,8 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      if(name!=='workforce_execute'&&!previous)return err('execution_not_commissioned');
      if(name==='workforce_resume'&&previous.status!=='pending')return err('not_pending');
      const op=name==='workforce_execute'?'member_commission':name==='workforce_resume'?'member_resume':'member_result';
-     const args=op==='member_commission'?{requestId:r.request_id,projectId:r.project_ref,brief:r.brief}:{requestId:r.request_id};
+     const binding=graphFor(r);
+     const args=op==='member_commission'?{requestId:r.request_id,projectId:r.project_ref,brief:r.brief,...(binding?{taskgraph:binding}:{})}:{requestId:r.request_id};
      if(!allowed(c))return err('not_authorised');
      if(sessionId&&name!=='workforce_execution'&&find(c,sessionId)?.status!=='accepted')return err('session_not_active');
      const out=await own.callTool(c,c.runner?{name:op==='member_commission'?'member_runner_commission':op==='member_resume'?'member_runner_resume':'member_runner_result',arguments:{...args,sessionId}}:{name:op,arguments:args});
@@ -235,6 +241,12 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      // result remains private until the recipient explicitly reports it.
      const receipt={requestId:n.requestId,projectId:n.projectId,status:n.status,threadId:n.threadId??null,turnId:n.turnId??null,...(typeof n.turnStatus==='string'?{turnStatus:n.turnStatus}:{}),...(blockedReasons.has(n.failureCode)?{failureCode:n.failureCode}:{}),...(n.status==='pending'?{reason:n.reason??null,resumable:n.resumable===true}:{})};
      if(previous?.threadId&&receipt.threadId!==previous.threadId||previous?.turnId&&receipt.turnId!==previous.turnId)return err('native_receipt_conflict');
+     if(binding){
+       if(!sameTaskGraph(binding,n.taskgraph))return err('native_taskgraph_binding_conflict');
+       receipt.taskgraph=binding;
+       if(Number.isSafeInteger(n.taskgraphVerifiedAt))receipt.taskgraphVerifiedAt=previous?.taskgraphVerifiedAt??n.taskgraphVerifiedAt;
+       if(n.turnId&&Number.isSafeInteger(receipt.taskgraphVerifiedAt))receipt.firstTurnObservedAt=previous?.firstTurnObservedAt??now();
+     }
      executionWrite.run(r.request_id,JSON.stringify(receipt));
      const reason=blockedReasons.has(n.failureCode)?n.failureCode:blockedReasons.has(n.reason)?n.reason:blockedReasons.has(n.status)?n.status:blockedReasons.has(n.turnStatus)?n.turnStatus:null;
      if(session&&reason&&find(c,sessionId)?.status==='accepted')recordAdmission(session,'blocked',reason);
@@ -393,11 +405,12 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
       if(change.run('cancelled',null,now(),root.request_id,root.issuer,root.status,root.sender,root.recipient).changes!==1)return err('request_changed');
       return result(view(find(c,a.sessionId)));
     }
-    if(name==='workforce_session_job'&&exact(a,['requestId','sessionId','brief'])&&uuid(a.requestId)&&uuid(a.sessionId)&&bounded(a.brief,16000)){
+    if(name==='workforce_session_job'&&(exact(a,['requestId','sessionId','brief'])||exact(a,['requestId','sessionId','brief','taskgraph'])&&validTaskGraph(a.taskgraph))&&uuid(a.requestId)&&uuid(a.sessionId)&&bounded(a.brief,16000)){
       const root=find(c,a.sessionId);
       if(!root||!isSession(root)||root.sender!==c.subject)return err('not_authorised');
       if(root.status!=='accepted')return result({status:'session_not_active',sessionId:root.request_id,recovery:recoveryView(root)},true);
-      const h=digest([root.project_ref,a.brief,root.recipient]),at=now();
+      const binding=a.taskgraph?canonicalTaskGraph(a.taskgraph):null;
+      const h=digest([root.project_ref,a.brief,root.recipient,...(binding?[binding]:[])]),at=now();
       db.exec('BEGIN IMMEDIATE');
       try{
         const previous=read.get(a.requestId,policy.issuer);
@@ -408,17 +421,23 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
           }
           if(closingRead.get(root.request_id)){db.exec('ROLLBACK');return err('session_closing');}
           if(admissionFor(root.request_id).status!=='available'){db.exec('ROLLBACK');return blockedResult(root.request_id);}
+          if(binding){
+            const existing=db.prepare("SELECT 1 FROM work_taskgraph_bindings b JOIN work_session_jobs j ON j.request_id=b.request_id JOIN work_requests r ON r.request_id=j.request_id WHERE j.session_id=? AND r.status='accepted' AND json_extract(b.binding,'$.taskId')=? AND json_extract(b.binding,'$.projectId')=? LIMIT 1").get(root.request_id,binding.taskId,binding.projectId);
+            if(existing){db.exec('ROLLBACK');return err('taskgraph_attempt_active');}
+            db.prepare('INSERT INTO work_taskgraph_bindings VALUES(?,?)').run(a.requestId,JSON.stringify(binding));
+          }
           db.prepare('INSERT INTO work_session_jobs VALUES(?,?)').run(a.requestId,root.request_id);
           db.prepare("INSERT INTO work_requests VALUES(?,?,?,?,?,?,?,'accepted',NULL,?,?)").run(a.requestId,root.issuer,root.sender,root.recipient,root.project_ref,a.brief,h,at,at);
         }
         const r=find(c,a.requestId);
-        if(!r||sessionOf(r)!==root.request_id||r.brief_digest!==h){db.exec('ROLLBACK');return err('request_conflict');}
+        if(!r||sessionOf(r)!==root.request_id||r.brief_digest!==h||!sameTaskGraph(binding,graphFor(r))){db.exec('ROLLBACK');return err('request_conflict');}
         db.exec('COMMIT');return result(view(r));
       }catch(e){db.exec('ROLLBACK');throw e;}
     }
     if(!uuid(a?.requestId))return err('invalid_request');
     const r=find(c,a.requestId);
     if(!r)return err('not_found');
+    if(name==='workforce_task_evidence'&&exact(a,['requestId']))return result(await taskGraphEvidence(graphFor(r),executionFor(r),r.request_id));
     if(name==='workforce_read'&&exact(a,['requestId']))return result(view(r));
     if(nativeOps.has(name)&&exact(a,['requestId']))return executeOwn(c,r,name,own);
     let next,report=null,from;

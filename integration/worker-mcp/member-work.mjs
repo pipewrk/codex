@@ -4,6 +4,7 @@
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {open,readFile,rename,unlink} from 'node:fs/promises';
+import {validTaskGraph,canonicalTaskGraph,sameTaskGraph,taskGraphSchema} from './taskgraph-binding.mjs';
 import {createNativeWorker} from './native-worker.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hash=v=>createHash('sha256').update(v).digest('hex');
@@ -14,7 +15,7 @@ const tool=(name,description,properties,required,readOnlyHint)=>({name,descripti
 const definitions=[
   tool('member_projects','List native project identifiers and names in your own authenticated runtime.',{},[],true),
   tool('member_commission','Commission a read-only engineering task in an authorised native project. If the assigned worker is temporarily unavailable before execution, retain the assignment as pending. Retain requestId for status and result retrieval.',
-    {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000},requestId:{type:'string',format:'uuid'}},['projectId','brief','requestId'],false),
+    {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000},requestId:{type:'string',format:'uuid'},taskgraph:taskGraphSchema},['projectId','brief','requestId'],false),
   tool('member_resume','Resume a pending assignment on its original authorised worker after capacity returns. Never changes its worker or retries an uncertain native submission.',
     {requestId:{type:'string',format:'uuid'}},['requestId'],false),
   tool('member_result','Retrieve the status and assistant output of your own commissioned request.',
@@ -38,7 +39,7 @@ export function createMemberReceiptStore(directory){
     }
   };
 }
-const safeReceipt=r=>({requestId:r.requestId,projectId:r.projectId,threadId:r.threadId??null,turnId:r.turnId??null,status:r.status,...(r.status==='pending'?{reason:r.pendingReason,resumable:true}: {})});
+const safeReceipt=r=>({requestId:r.requestId,projectId:r.projectId,threadId:r.threadId??null,turnId:r.turnId??null,status:r.status,...(r.taskgraph?{taskgraph:r.taskgraph,...(Number.isSafeInteger(r.taskgraphVerifiedAt)?{taskgraphVerifiedAt:r.taskgraphVerifiedAt}:{})}:{}),...(r.status==='pending'?{reason:r.pendingReason,resumable:true}: {})});
 const receiptResult=r=>result(safeReceipt(r),!['accepted','pending'].includes(r.status));
 const validWorker=w=>w&&typeof w.execute==='function'&&typeof w.result==='function';
 const validBinding=b=>b&&typeof b.id==='string'&&b.id.length>0&&b.id.length<=128&&typeof b.revision==='string'&&b.revision.length>0&&validWorker(b.worker)&&(b.ownerRef===null||typeof b.ownerRef==='string'&&b.ownerRef.length>0&&b.ownerRef.length<=256);
@@ -67,8 +68,8 @@ export function createMemberWork({issuer,subject,store,isCurrent=()=>false,resol
   const execute=async(caller,initial,brief,{resume=false}={})=>{
     let r=initial;
     const persist=async(status,patch={})=>{
-      const {threadId,turnId,workerEvidence,pendingReason}=patch;
-      r={...r,...(threadId!==undefined?{threadId}:{}),...(turnId!==undefined?{turnId}:{}),...(workerEvidence!==undefined?{workerEvidence:structuredClone(workerEvidence)}:{}),status};
+      const {threadId,turnId,workerEvidence,pendingReason,taskgraphVerifiedAt}=patch;
+      r={...r,...(Number.isSafeInteger(taskgraphVerifiedAt)&&r.taskgraphVerifiedAt==null?{taskgraphVerifiedAt}:{}),...(threadId!==undefined?{threadId}:{}),...(turnId!==undefined?{turnId}:{}),...(workerEvidence!==undefined?{workerEvidence:structuredClone(workerEvidence)}:{}),status};
       if(status==='pending'){r.pendingReason=pendingReason;r.pendingBrief=brief;}
       else{delete r.pendingReason;delete r.pendingBrief;}
       await store.save(r);
@@ -121,12 +122,12 @@ export function createMemberWork({issuer,subject,store,isCurrent=()=>false,resol
             return await execute(caller,{...r,binding:normaliseBinding(r.binding)},r.pendingBrief,{resume:true});
           }finally{await release();}
         }
-        if(name!=='member_commission'||!exact(args,['projectId','brief','requestId'])||!uuid.test(args.requestId)||!projectId(args.projectId)||typeof args.brief!=='string'||!args.brief.trim()||args.brief.length>16000)
+        if(name!=='member_commission'||!(exact(args,['projectId','brief','requestId'])||exact(args,['projectId','brief','requestId','taskgraph'])&&validTaskGraph(args.taskgraph))||!uuid.test(args.requestId)||!projectId(args.projectId)||typeof args.brief!=='string'||!args.brief.trim()||args.brief.length>16000)
           return result({status:'invalid_request'},true);
         const briefDigest=hash(args.brief);
-        const r={issuer,subject,requestId:args.requestId,projectId:args.projectId,briefDigest,status:'checking',threadId:null,turnId:null};
+        const r={issuer,subject,requestId:args.requestId,projectId:args.projectId,briefDigest,...(args.taskgraph?{taskgraph:canonicalTaskGraph(args.taskgraph)}:{}),status:'checking',threadId:null,turnId:null};
         const previous=await store.read(args.requestId);
-        const replay=p=>p&&p.issuer===issuer&&p.subject===subject&&p.projectId===args.projectId&&p.briefDigest===briefDigest
+        const replay=p=>p&&p.issuer===issuer&&p.subject===subject&&p.projectId===args.projectId&&p.briefDigest===briefDigest&&sameTaskGraph(p.taskgraph,args.taskgraph)
           ?receiptResult(p):result({status:'request_conflict'},true);
         if(previous)return replay(previous);
         if(!await store.claim(r))return replay(await store.read(args.requestId));

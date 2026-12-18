@@ -316,3 +316,54 @@ the exact release. The socket's dedicated group
 `atlas-codex-runner-recovery` belongs only to the runner service and the
 local administrator. Update Communications and Telegram to understand
 the incident-bound reauthorisation event before deploying this producer.
+
+### Optional TaskGraph binding
+
+A session can contain ordinary jobs and TaskGraph-backed jobs. The latter
+supply a `taskgraph` object to `workforce_session_job` (also supported by
+own-runtime `member_commission`):
+
+- `projectId`: canonical TaskGraph project ID, not the native Codex project ID.
+- `taskId`: qualified native graph/task key.
+- `taskRevision`: exact native task SHA-256 from tg inspect.
+- `repositoryRevision`: Git HEAD of the selected primary native project root.
+
+The binding is immutable for a request UUID. A second active attempt for
+the same task in the same session is rejected. This is not a global
+cross-session claim or a project grant. The existing recipient decision,
+native project permissions, own provider identity and admission remain
+mandatory. Standalone requests need no TaskGraph installation.
+
+The recipient's broker reads the root-local native TaskGraph manifest
+using the installed CLI. It verifies the project, exact task bytes and
+Git HEAD, checks lifecycle and causal blockers before native thread
+creation, and rechecks before turn submission. HEAD identifies the
+observed source revision, not a frozen or certified clean worktree.
+The task key and revision are included in the read-only native brief.
+A blocked or unavailable graph leaves the job pending without denying
+other independent jobs. A changed revision before thread creation
+fails that attempt without submitting a turn. A change after thread
+creation retains the original receipt for reconciliation. Neither
+automatically creates replacement work.
+
+`workforce_task_evidence({requestId})` returns participant-scoped,
+schema-validated TaskGraph empirical work evidence projected from the
+existing execution receipt. A verified task binding produces
+attempt.recorded. An observed native thread/turn produces run.annotated
+with unknown role and run.bound; the installed native library creates
+the run reference. Event times identify when the service observed these
+facts, not provider-reported native start time. No transcript, credential,
+usage estimate or fabricated acceptance is added. The adapter does not
+write TaskGraph lifecycle, reserve tasks or append into Project Pulse's
+own storage. Consumers can import the stable event IDs via their native
+ledger API. TaskGraph remains authoritative for tasks and dependencies;
+native Codex retains authoritative execution receipts.
+
+Qualified against Atlas's installed beta.7 CLI and empirical-work
+library. The existing estate task is atlas-estate/delegated-work
+(FED-04 J10, FED-08E and FED-08E-AUTHORISATION). Its outstanding Termix
+dependency remains unchanged. This is a bounded task-reference and
+evidence integration, not the unimplemented canonical multi-worker
+assignment claim/authority service. A genuine independently authorised
+live TaskGraph-backed run and Project Pulse ingestion remain acceptance
+work.

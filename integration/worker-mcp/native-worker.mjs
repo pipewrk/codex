@@ -7,6 +7,7 @@ import {join,isAbsolute} from 'node:path';
 import {realpath,stat} from 'node:fs/promises';
 import WS from 'ws';
 import {operations} from './operations.mjs';
+import {inspectTaskGraph} from './taskgraph-binding.mjs';
 import {usageState} from './usage-state.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hash=v=>createHash('sha256').update(v).digest('hex');
@@ -51,7 +52,7 @@ const validRoots=async p=>{
   for(const root of roots)if(typeof root!=='string'||!isAbsolute(root)||root==='/'||await realpath(root)!==root||!(await stat(root)).isDirectory())throw Error('noncanonical project root');
   return roots;
 };
-export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null,expectedProject=null}={}) {
+export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null,expectedProject=null,readTaskGraph=inspectTaskGraph,now=Date.now}={}) {
   return Object.freeze({
     async listProjects(){return withRpc(async rpc=>{
       const r=await rpc('project/list',{limit:100});
@@ -87,11 +88,16 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         const projectFingerprint=hash(JSON.stringify({projectId:project.id,roots}));
         if((expectedProject!==null&&expectedProject!==projectFingerprint)||(r.workerEvidence?.projectFingerprint&&r.workerEvidence.projectFingerprint!==projectFingerprint)){await persist('effective_scope_mismatch');return}
         const workerEvidence={ownerFingerprint:first.identity,projectFingerprint};
+        const graphCheck=()=>r.taskgraph?readTaskGraph(roots[0],r.taskgraph):Promise.resolve('ready');
         await checkAuthority();
+        const graph=await graphCheck();
+        if(graph==='taskgraph_revision_changed'){await persist(graph,{workerEvidence});return}
+        if(graph!=='ready'){await persist('pending',{pendingReason:graph,workerEvidence});return}
+        const graphEvidence=r.taskgraph?{taskgraphVerifiedAt:now()}:{};
         // Pending is possible only before native creation and with a known,
         // pinned owner and project. Resumption checks the same binding again.
-        if(first.status==='ordinary_blocked'){await persist('pending',{pendingReason:first.status,workerEvidence});return}
-        await persist('creating',{workerEvidence});
+        if(first.status==='ordinary_blocked'){await persist('pending',{pendingReason:first.status,workerEvidence,...graphEvidence});return}
+        await persist('creating',{workerEvidence,...graphEvidence});
         await checkAuthority();
         const t=await rpc('thread/start',{projectId:project.id,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:':read-only',approvalPolicy:'never',ephemeral:false});
         if(!uuid.test(t?.thread?.id??''))throw Error('native thread unavailable');
@@ -106,9 +112,12 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         if(current.identity!==first.identity){await persist('account_mismatch');return}
         if(current.status!=='ordinary_allowed'){await persist(current.status);return}
         await checkAuthority();
+        // Re-read after native thread creation. A changed task is not a
+        // licence to submit the old brief; retain the original thread receipt.
+        if(await graphCheck()!=='ready'){await persist('reconciliation_required');return}
         await persist('submitting');
         await checkAuthority();
-        const turn=await rpc('turn/start',{threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:'Read-only task in the selected native project. Work only with relevant project material; do not modify files or request elevation.\n\n'+brief}]});
+        const turn=await rpc('turn/start',{threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:'Read-only task in the selected native project. Work only with relevant project material; do not modify files or request elevation.\n\n'+(r.taskgraph?'TaskGraph task: '+r.taskgraph.taskId+'; task revision: '+r.taskgraph.taskRevision+'; repository revision: '+r.taskgraph.repositoryRevision+'. Read the native task and its governing context before working. Do not mutate task lifecycle.\n\n':'')+brief}]});
         if(typeof turn?.turn?.id!=='string'||!turn.turn.id)throw Error('native turn unavailable');
         await persist('accepted',{turnId:turn.turn.id});
       });

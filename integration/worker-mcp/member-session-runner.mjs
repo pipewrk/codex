@@ -2,6 +2,7 @@
 // project fingerprint remain inside this Unix member's own state directory.
 import {DatabaseSync} from 'node:sqlite';
 import {join} from 'node:path';
+import {validTaskGraph} from './taskgraph-binding.mjs';
 import {createNativeWorker} from './native-worker.mjs';
 import {createMemberWork,createMemberReceiptStore} from './member-work.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -33,7 +34,7 @@ export function createMemberSessionRunner({issuer,subject,directory,isCurrent,wo
     return result({pinned:true,available:true,accountIdentified:true,status:observed.status});
    }
    const commission=name==='member_runner_commission';
-   if(!exact(a,commission?['sessionId','requestId','projectId','brief']:['sessionId','requestId'])||!uuid.test(a.requestId??''))return denied();
+   if(!(exact(a,commission?['sessionId','requestId','projectId','brief']:['sessionId','requestId'])||commission&&exact(a,['sessionId','requestId','projectId','brief','taskgraph'])&&validTaskGraph(a.taskgraph))||!uuid.test(a.requestId??''))return denied();
    const row=read.get(a.sessionId);
    if(!row||commission&&row.project_id!==a.projectId)return denied();
    // No alternate native login is selected. Existing member receipt
