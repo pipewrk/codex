@@ -2,7 +2,8 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';
-import {dirname} from 'node:path';
+import {dirname,join} from 'node:path';
+import {homedir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {realpathSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -67,7 +68,7 @@ async function run(){
  await mkdir(dirname(cursorPath),{recursive:true,mode:0o700});
  let published=0;
  for(let i=0;i<10;i++){
-  const {stdout}=await exec('/usr/bin/ssh',['-o','BatchMode=yes','-o','ConnectTimeout=8','-o','StrictHostKeyChecking=yes','--','atlas','sudo -n /usr/bin/node /opt/codex/worker-mcp/current/taskgraph-pulse-export.mjs '+cursor],{timeout:30000,maxBuffer:8*1024*1024});
+  const {stdout}=await exec('/usr/bin/ssh',['-F',join(homedir(),'.ssh','config'),'-o','BatchMode=yes','-o','ConnectTimeout=8','-o','StrictHostKeyChecking=yes','--','atlas','sudo -n /usr/bin/node /opt/codex/worker-mcp/current/taskgraph-pulse-export.mjs '+cursor],{timeout:30000,maxBuffer:8*1024*1024});
   const page=JSON.parse(stdout);
   cursor=await publishPage(page,{cursor,publish:async r=>{await publishWork(r);published++}});
   await writeFile(cursorPath+'.next',String(cursor)+'\n',{mode:0o600});await rename(cursorPath+'.next',cursorPath);
@@ -75,4 +76,6 @@ async function run(){
  }
  console.log(JSON.stringify({status:'ok',cursor,published}));
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href)await run();
+if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href){
+ try{await run()}catch(e){console.error('Atlas TaskGraph import failed; cursor retained. '+(e.code?'Code: '+e.code:'Check the Atlas export and local Pulse publisher.'));process.exitCode=1;}
+}
