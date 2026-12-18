@@ -16,6 +16,9 @@ const definitions=[
  tool('workforce_inbox','List your own incoming and outgoing work requests, newest first. Requests do not grant native access.',{},[],true),
  tool('workforce_read','Read a work request you sent or received, including voluntarily shared results.',{requestId:id},['requestId'],true),
  tool('workforce_accept','Personally accept or decline a request addressed to you after independently confirming you are authorised to undertake that project work. Does not start inference or grant access.',{requestId:id,decision:{type:'string',enum:['accept','decline']}},['requestId','decision']),
+ tool('workforce_execute','As the accepting recipient, personally commission the exact accepted brief in your own authorised native project. No other member can execute it and no account is selected or switched.',{requestId:id},['requestId']),
+ tool('workforce_execution','As the accepting recipient, retrieve the original native execution status and output. Only status and native receipt identifiers are shared with the request sender.',{requestId:id},['requestId'],true),
+ tool('workforce_resume','As the accepting recipient, resume your own previously pending native execution. The original project, brief and worker remain fixed.',{requestId:id},['requestId']),
  tool('workforce_report','As the accepting colleague, publish a terminal result or failure for your own accepted work. This is your report, not a native execution receipt. No reassignment.',{requestId:id,outcome:{type:'string',enum:['completed','failed']},report:str(16000)},['requestId','outcome','report']),
  tool('workforce_cancel','Withdraw your own unaccepted request. Accepted assignments remain bound to their accepting colleague.',{requestId:id},['requestId'])
 ];
@@ -34,6 +37,9 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
   recipient TEXT NOT NULL, brief_digest TEXT NOT NULL, decision TEXT NOT NULL CHECK(decision IN ('accept','decline')),
   method TEXT NOT NULL CHECK(method IN ('mcp','browser')), decided_at INTEGER NOT NULL
  );
+ CREATE TABLE IF NOT EXISTS work_request_execution(
+  request_id TEXT PRIMARY KEY REFERENCES work_requests(request_id), receipt TEXT NOT NULL
+ );
  CREATE INDEX IF NOT EXISTS request_sender ON work_requests(issuer,sender,updated_at);
  CREATE INDEX IF NOT EXISTS request_recipient ON work_requests(issuer,recipient,updated_at);`);
  const bySubject=s=>policy.members.find(m=>m.subject===s);
@@ -43,7 +49,10 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  const find=(c,r)=>{const row=read.get(r,policy.issuer);return row&&(row.sender===c.subject||row.recipient===c.subject)?row:null};
  const summary=r=>({requestId:r.request_id,projectRef:r.project_ref,sender:bySubject(r.sender)?.username??'former-member',recipient:bySubject(r.recipient)?.username??'former-member',status:r.status,createdAt:new Date(r.created_at).toISOString(),updatedAt:new Date(r.updated_at).toISOString()});
  const decisionRead=db.prepare('SELECT * FROM work_request_decisions WHERE request_id=?');
- const view=r=>{const d=decisionRead.get(r.request_id);return {...summary(r),brief:r.brief,briefDigest:r.brief_digest,report:r.report,
+ const executionRead=db.prepare('SELECT receipt FROM work_request_execution WHERE request_id=?');
+ const executionWrite=db.prepare('INSERT INTO work_request_execution VALUES(?,?) ON CONFLICT(request_id) DO UPDATE SET receipt=excluded.receipt');
+ const executionFor=r=>{const e=executionRead.get(r.request_id);return e?JSON.parse(e.receipt):null;};
+ const view=r=>{const d=decisionRead.get(r.request_id);return {...summary(r),brief:r.brief,briefDigest:r.brief_digest,report:r.report,executionReceipt:executionFor(r),
    decisionReceipt:d?{requestId:d.request_id,issuer:d.issuer,subject:d.recipient,briefDigest:d.brief_digest,decision:d.decision,method:d.method,decidedAt:new Date(d.decided_at).toISOString()}:null};};
  const err=status=>result({status},true);
  const change=db.prepare('UPDATE work_requests SET status=?,report=?,updated_at=? WHERE request_id=? AND issuer=? AND status=? AND sender=? AND recipient=?');
@@ -65,12 +74,43 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      db.exec('COMMIT');return result(view(find(c,requestId)));
    }catch{db.exec('ROLLBACK');return err('work_request_unavailable');}
  }
+ const nativeOps=new Set(['workforce_execute','workforce_execution','workforce_resume']);
+ const busy=new Set();
+ async function executeOwn(c,r,name,own){
+   if(!allowed(c)||r.recipient!==c.subject||!['accepted','completed','failed'].includes(r.status)||!own?.callTool)return err('not_authorised');
+   const decision=decisionRead.get(r.request_id);
+   if(!decision||decision.decision!=='accept'||decision.recipient!==c.subject||decision.brief_digest!==r.brief_digest||decision.issuer!==c.issuer)return err('not_authorised');
+   if(r.project_ref.length>128)return err('native_project_id_required');
+   if(name!=='workforce_execution'&&r.status!=='accepted')return err('invalid_transition');
+   if(busy.has(r.request_id))return err('execution_in_progress');
+   busy.add(r.request_id);
+   try {
+     const previous=executionFor(r);
+     if(name==='workforce_execute'&&previous)return result(previous,!['accepted','pending'].includes(previous.status));
+     if(name!=='workforce_execute'&&!previous)return err('execution_not_commissioned');
+     if(name==='workforce_resume'&&previous.status!=='pending')return err('not_pending');
+     const op=name==='workforce_execute'?'member_commission':name==='workforce_resume'?'member_resume':'member_result';
+     const args=op==='member_commission'?{requestId:r.request_id,projectId:r.project_ref,brief:r.brief}:{requestId:r.request_id};
+     if(!allowed(c))return err('not_authorised');
+     const out=await own.callTool(c,{name:op,arguments:args});
+     const n=out?.structuredContent;
+     if(!n||n.requestId!==r.request_id||n.projectId!==r.project_ref||typeof n.status!=='string')return err('native_execution_unavailable');
+     if(!allowed(c))return err('not_authorised');
+     // Native broker independently validates the original recipient's bearer and
+     // project access. Store only native receipt identifiers/status; the full
+     // result remains private until the recipient explicitly reports it.
+     const receipt={requestId:n.requestId,projectId:n.projectId,status:n.status,threadId:n.threadId??null,turnId:n.turnId??null,...(typeof n.turnStatus==='string'?{turnStatus:n.turnStatus}:{}),...(n.status==='pending'?{reason:n.reason??null,resumable:n.resumable===true}:{})};
+     if(previous?.threadId&&receipt.threadId!==previous.threadId||previous?.turnId&&receipt.turnId!==previous.turnId)return err('native_receipt_conflict');
+     executionWrite.run(r.request_id,JSON.stringify(receipt));
+     return result({...receipt,...(name==='workforce_execution'&&typeof n.output==='string'?{output:n.output}:{})},out.isError===true);
+   }catch{return err('native_execution_unavailable');}finally{busy.delete(r.request_id);}
+ }
  const names=new Set(definitions.map(t=>t.name));
  return {
   names,close:()=>db.close(),
   decideInBrowser:(c,args)=>decide(c,args,'browser'),
   async listTools(c){return {tools:allowed(c)?definitions:[]}},
-  async callTool(c,{name,arguments:a={}}={}){
+  async callTool(c,{name,arguments:a={}}={},own=null){
    if(!allowed(c)||!names.has(name))return err('not_authorised');
    try{
     if(name==='workforce_members'&&exact(a,[]))return result({members:policy.members.map(m=>({username:m.username,isYou:m.subject===c.subject}))});
@@ -92,6 +132,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
     const r=find(c,a.requestId);
     if(!r)return err('not_found');
     if(name==='workforce_read'&&exact(a,['requestId']))return result(view(r));
+    if(nativeOps.has(name)&&exact(a,['requestId']))return executeOwn(c,r,name,own);
     let next,report=null,from;
     if(name==='workforce_accept'&&exact(a,['requestId','decision'])&&['accept','decline'].includes(a.decision)){
       return decide(c,a,'mcp');

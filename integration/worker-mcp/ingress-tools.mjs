@@ -26,7 +26,7 @@ export function composeIngressTools(local,own){
      catch{return a}
    },
    async callTool(caller,params){
-     if(local.names.has(params.name))return local.callTool(caller,params);
+     if(local.names.has(params.name))return local.callTool(caller,params,own);
      try{return await own.callTool(caller,params)}
      catch{return {structuredContent:{status:'runtime_unavailable'},content:[{type:'text',text:'Own member broker unavailable.'}],isError:true}}
    }

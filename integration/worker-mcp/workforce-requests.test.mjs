@@ -140,3 +140,46 @@ test('Hub identity is accepted only by the limited browser authority, not the wo
  assert.equal(await hub(await token({},'JWT')),null);
  current=false;assert.equal(await hub(valid),null);
 });
+
+test('accepted recipient commissions exact native project and brief using only own authenticated broker',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'workforce-own-execution-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const opts={databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true};
+ let w=createWorkforceRequests(opts);
+ const requestId=randomUUID(),projectRef='native-project-id',brief='Independently review this authorised project.';
+ const calls=[];
+ const broker={
+  listTools:async()=>({tools:[]}),
+  callTool:async(c,req)=>{
+   assert.equal(c.subject,b.subject);
+   calls.push(req);
+   const status=req.name==='member_commission'?'pending':'accepted';
+   return {structuredContent:{requestId,projectId:projectRef,status,threadId:status==='pending'?null:'thread-1',turnId:status==='pending'?null:'turn-1',...(req.name==='member_result'?{turnStatus:'completed',output:'Private native output'}:{})}};
+  }
+ };
+ const call=(c,n,args={requestId})=>composeIngressTools(w,broker).callTool(c,{name:n,arguments:args});
+ try{
+  await call(a,'workforce_request',{requestId,recipient:'b',projectRef,brief});
+  assert.equal((await call(b,'workforce_execute')).isError,true);
+  await call(b,'workforce_accept',{requestId,decision:'accept'});
+  assert.equal((await call(a,'workforce_execute')).isError,true);
+  assert.equal((await call(c,'workforce_execute')).isError,true);
+  assert.equal((await call(b,'workforce_execute',{requestId,brief:'changed'})).isError,true);
+  assert.equal((await call(b,'workforce_resume')).isError,true);
+  assert.equal(calls.length,0);
+  assert.equal((await call(b,'workforce_execute')).structuredContent.status,'pending');
+  assert.equal((await call(b,'workforce_execute')).structuredContent.status,'pending');
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0],{name:'member_commission',arguments:{requestId,projectId:projectRef,brief}});
+  w.close();w=createWorkforceRequests(opts);
+  assert.equal((await call(a,'workforce_read')).structuredContent.executionReceipt.status,'pending');
+  assert.equal((await call(a,'workforce_execution')).isError,true);
+  assert.equal((await call(b,'workforce_resume')).structuredContent.status,'accepted');
+  assert.equal((await call(b,'workforce_execution')).structuredContent.output,'Private native output');
+  const seen=(await call(a,'workforce_read')).structuredContent;
+  assert.equal(seen.executionReceipt.turnStatus,'completed');
+  assert.equal(seen.executionReceipt.output,undefined);
+  assert.equal(seen.status,'accepted','native receipt is distinct from voluntary report');
+  assert.equal(calls.length,3);
+ }finally{w.close();}
+});

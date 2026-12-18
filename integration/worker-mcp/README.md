@@ -170,3 +170,25 @@ inspection, reassignment or quota-based dispatch is introduced.
 Install the packaged atlas-workforce-hub.socket and ingress unit drop-in
 with the exact tested broker release. The Hub runtime must be the socket
 group member. Preserve the existing SQLite ledger and member brokers.
+
+### Recipient-owned native execution
+
+An accepted request may now be commissioned by its recipient using their
+own independently authenticated Codex MCP session. The project reference
+must be the exact native project ID in the recipient's authorised catalogue.
+
+- `workforce_execute`: personally commission the immutable accepted brief
+  with the existing request UUID, through the recipient's own private broker.
+- `workforce_execution`: retrieve the native status and output as the recipient.
+- `workforce_resume`: explicitly resume a pending native receipt on the same
+  recipient's runtime; never select an alternative worker.
+- `workforce_read`: both participants see the correlated native execution
+  receipt, but output is shared only by the recipient's explicit report.
+
+The Hub decision is still collaboration authority only. It is not a Codex
+resource token. Telegram notifications remain communication, not execution
+authority. Native project admission, provider admission, effective scope and
+receipt idempotency remain enforced by the existing member broker. No
+credential substitution, automatic account routing or execution on Hub
+acceptance is introduced. A live two-person journey remains necessary to
+qualify independent execution and reporting.
