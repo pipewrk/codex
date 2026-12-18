@@ -1,7 +1,8 @@
 // Work requests are voluntary, provider-neutral handoffs, not native execution
 // grants. Session admission uses only the recipient’s own authenticated broker.
 import {DatabaseSync} from 'node:sqlite';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
+import {createSessionTick} from './session-runner-tick.mjs';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const bounded=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
@@ -11,8 +12,12 @@ const tool=(name,description,properties,required,readOnlyHint=false)=>({name,des
 const id={type:'string',format:'uuid'};
 const str=maxLength=>({type:'string',minLength:1,maxLength});
 const admissionTtl=300000, admissionCooldown=30000;
-const blockedReasons=new Set(['ordinary_blocked','spend_control_blocked','usageLimitExceeded','sessionBudgetExceeded','apiKeySpendLimitExceeded','projectSpendLimitExceeded','organizationSpendLimitExceeded','gatewaySpendLimitExceeded','rateLimitExceeded']);
+const blockedReasons=new Set(['ordinary_blocked','spend_control_blocked','usageLimitExceeded','sessionBudgetExceeded','apiKeySpendLimitExceeded','projectSpendLimitExceeded','organizationSpendLimitExceeded','gatewaySpendLimitExceeded','rateLimitExceeded','account_mismatch','effective_scope_mismatch']);
+const runnerOps=new Set(['workforce_runner_activate','workforce_runner_tick']);
 const definitions=[
+ tool('workforce_runner_activate','Activate the exact independently confirmed session using its one-time Hub challenge. Dedicated delegated runner client only.',{sessionId:id,challenge:str(128)},['sessionId','challenge']),
+ tool('workforce_runner_tick','Advance only your own explicitly activated session. Dedicated delegated runner client only.',{sessionId:id},['sessionId']),
+ tool('workforce_session_finish','Stop adding jobs and finish this session once all its jobs have terminal results.',{sessionId:id},['sessionId']),
  tool('workforce_members','List enrolled workforce member names for voluntary project work requests. No inference usage, account details or readiness inference.',{},[],true),
  tool('workforce_request','Open a durable read-only project work session with an explicitly chosen colleague. The brief defines the session objective. The recipient accepts once; subsequent jobs use workforce_session_job. Does not grant native access or execute anything.',{requestId:id,recipient:str(32),projectRef:str(128),brief:str(16000)},['requestId','recipient','projectRef','brief']),
  tool('workforce_session_admission','Refresh availability for your own accepted session using your own authenticated native broker. Shares only the session admission outcome, not account usage or credentials.',{sessionId:id},['sessionId']),
@@ -54,6 +59,13 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  CREATE TABLE IF NOT EXISTS work_session_admission(
   session_id TEXT PRIMARY KEY, status TEXT NOT NULL, reason TEXT NOT NULL, observed_at INTEGER NOT NULL
  );
+ CREATE TABLE IF NOT EXISTS work_session_runner(
+  session_id TEXT PRIMARY KEY, subject TEXT NOT NULL, brief_digest TEXT NOT NULL, enabled_at INTEGER NOT NULL, last_seen INTEGER NOT NULL
+ );
+ CREATE TABLE IF NOT EXISTS work_session_runner_challenge(
+  challenge_hash TEXT PRIMARY KEY, session_id TEXT NOT NULL, subject TEXT NOT NULL, brief_digest TEXT NOT NULL, expires_at INTEGER NOT NULL
+ );
+ CREATE TABLE IF NOT EXISTS work_session_closure(session_id TEXT PRIMARY KEY, requested_at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS work_session_jobs(request_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS work_session_children ON work_session_jobs(session_id);
  DROP TRIGGER IF EXISTS workforce_notify_offer;
@@ -97,6 +109,9 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  const executionRead=db.prepare('SELECT receipt FROM work_request_execution WHERE request_id=?');
  const executionWrite=db.prepare('INSERT INTO work_request_execution VALUES(?,?) ON CONFLICT(request_id) DO UPDATE SET receipt=excluded.receipt');
  const executionFor=r=>{const e=executionRead.get(r.request_id);return e?JSON.parse(e.receipt):null;};
+ const runnerRead=db.prepare('SELECT * FROM work_session_runner WHERE session_id=?');
+ const closingRead=db.prepare('SELECT 1 FROM work_session_closure WHERE session_id=?');
+ const runnerEnabled=r=>{const grant=runnerRead.get(r.request_id);return Boolean(grant&&grant.subject===r.recipient&&grant.brief_digest===r.brief_digest);};
  const admissionRead=db.prepare('SELECT * FROM work_session_admission WHERE session_id=?');
  const admissionWrite=db.prepare('INSERT INTO work_session_admission VALUES(?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET status=excluded.status,reason=excluded.reason,observed_at=excluded.observed_at');
  const admissionFor=id=>{
@@ -114,7 +129,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      db.exec('COMMIT');
    }catch(e){db.exec('ROLLBACK');throw e;}
  }
- const view=r=>{const d=decisionRead.get(r.request_id);return {...summary(r),brief:r.brief,briefDigest:r.brief_digest,report:r.report,executionReceipt:executionFor(r),...(isSession(r)?{admission:admissionFor(r.request_id)}:{}),
+ const view=r=>{const d=decisionRead.get(r.request_id);return {...summary(r),brief:r.brief,briefDigest:r.brief_digest,report:r.report,executionReceipt:executionFor(r),...(isSession(r)?{admission:admissionFor(r.request_id),runnerEnabled:runnerEnabled(r),runnerLastSeen:runnerEnabled(r)?new Date(runnerRead.get(r.request_id).last_seen).toISOString():null,closing:Boolean(closingRead.get(r.request_id))}:{}),
    decisionReceipt:d?{requestId:d.request_id,issuer:d.issuer,subject:d.recipient,briefDigest:d.brief_digest,decision:d.decision,method:d.method,decidedAt:new Date(d.decided_at).toISOString()}:null};};
  const err=status=>result({status},true);
  const change=db.prepare('UPDATE work_requests SET status=?,report=?,updated_at=? WHERE request_id=? AND issuer=? AND status=? AND sender=? AND recipient=?');
@@ -149,10 +164,10 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
    try{
      let status='unknown',reason='admission_unavailable';
      try{
-       const response=await own.callTool(c,{name:'account_usage',arguments:{}});
+       const response=await own.callTool(c,c.runner?{name:'member_runner_admission',arguments:{sessionId:root.request_id,projectId:root.project_ref}}:{name:'account_usage',arguments:{}});
        const n=response?.structuredContent;
-       if(!response?.isError&&n?.available===true&&n.accountIdentified===true){
-         if(n.status==='ordinary_allowed'){status='available';reason='native_admitted';}
+       if(n?.available===true&&n.accountIdentified===true){
+         if(!response?.isError&&n.status==='ordinary_allowed'){status='available';reason='native_admitted';}
          else if(blockedReasons.has(n.status)){status='blocked';reason=n.status;}
        }
      }catch{}
@@ -169,6 +184,8 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
    if(isSession(r))return err('session_requires_job');
    const sessionId=sessionOf(r),session=sessionId?find(c,sessionId):null;
    if(sessionId&&(!session||!isSession(session)||session.sender!==r.sender||session.recipient!==r.recipient||session.project_ref!==r.project_ref))return err('not_authorised');
+   if(session&&runnerEnabled(session)&&!c.runner)return err('runner_managed_session');
+   if(c.runner&&(!session||!runnerEnabled(session)))return err('not_authorised');
    if(session&&name!=='workforce_execution'&&session.status!=='accepted')return err('session_not_active');
    const authority=session??r,decision=decisionRead.get(authority.request_id);
    if(!decision||decision.decision!=='accept'||decision.recipient!==c.subject||decision.brief_digest!==authority.brief_digest||decision.issuer!==c.issuer)return err('not_authorised');
@@ -185,7 +202,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      const args=op==='member_commission'?{requestId:r.request_id,projectId:r.project_ref,brief:r.brief}:{requestId:r.request_id};
      if(!allowed(c))return err('not_authorised');
      if(sessionId&&name!=='workforce_execution'&&find(c,sessionId)?.status!=='accepted')return err('session_not_active');
-     const out=await own.callTool(c,{name:op,arguments:args});
+     const out=await own.callTool(c,c.runner?{name:op==='member_commission'?'member_runner_commission':op==='member_resume'?'member_runner_resume':'member_runner_result',arguments:{...args,sessionId}}:{name:op,arguments:args});
      const n=out?.structuredContent;
      if(!n||n.requestId!==r.request_id||n.projectId!==r.project_ref||typeof n.status!=='string')return err('native_execution_unavailable');
      if(!allowed(c))return err('not_authorised');
@@ -195,7 +212,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      const receipt={requestId:n.requestId,projectId:n.projectId,status:n.status,threadId:n.threadId??null,turnId:n.turnId??null,...(typeof n.turnStatus==='string'?{turnStatus:n.turnStatus}:{}),...(blockedReasons.has(n.failureCode)?{failureCode:n.failureCode}:{}),...(n.status==='pending'?{reason:n.reason??null,resumable:n.resumable===true}:{})};
      if(previous?.threadId&&receipt.threadId!==previous.threadId||previous?.turnId&&receipt.turnId!==previous.turnId)return err('native_receipt_conflict');
      executionWrite.run(r.request_id,JSON.stringify(receipt));
-     const reason=blockedReasons.has(n.failureCode)?n.failureCode:blockedReasons.has(n.reason)?n.reason:blockedReasons.has(n.status)?n.status:null;
+     const reason=blockedReasons.has(n.failureCode)?n.failureCode:blockedReasons.has(n.reason)?n.reason:blockedReasons.has(n.status)?n.status:blockedReasons.has(n.turnStatus)?n.turnStatus:null;
      if(session&&reason&&find(c,sessionId)?.status==='accepted')recordAdmission(session,'blocked',reason);
      // Native admission already checked the actual worker; a successful start
      // or resume refreshes the session observation without a third RPC.
@@ -203,16 +220,90 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      return result({...receipt,...(session?{admission:admissionFor(sessionId)}:{}),...(name==='workforce_execution'&&typeof n.output==='string'?{output:n.output}:{})},out.isError===true||Boolean(reason)||n.turnStatus==='failed'||n.turnStatus==='interrupted');
    }catch{return err('native_execution_unavailable');}finally{busy.delete(r.request_id);}
  }
+ const runnerBusy=new Set(),tick=createSessionTick({now});
+ function createRunnerChallenge(c,sessionId){
+   const root=find(c,sessionId);
+   if(!allowed(c)||c.runner||!root||!isSession(root)||root.status!=='accepted'||root.recipient!==c.subject)return err('not_authorised');
+   const d=decisionRead.get(root.request_id);
+   if(!d||d.decision!=='accept'||d.recipient!==c.subject||d.brief_digest!==root.brief_digest)return err('not_authorised');
+   const challenge=randomBytes(32).toString('base64url');
+   db.prepare('DELETE FROM work_session_runner_challenge WHERE expires_at<=? OR (session_id=? AND subject=?)').run(now(),sessionId,c.subject);
+   db.prepare('INSERT INTO work_session_runner_challenge VALUES(?,?,?,?,?)').run(digest(challenge),sessionId,c.subject,root.brief_digest,now()+600000);
+   return result({sessionId,challenge,subject:c.subject});
+ }
+ async function activateRunner(c,root,challenge,own){
+   if(!c.runner||root.recipient!==c.subject||root.status!=='accepted'||!own?.callTool||typeof challenge!=='string')return err('not_authorised');
+   const key=digest(challenge);
+   const ch=db.prepare('SELECT * FROM work_session_runner_challenge WHERE challenge_hash=?').get(key);
+   if(!ch||ch.session_id!==root.request_id||ch.subject!==c.subject||ch.brief_digest!==root.brief_digest||ch.expires_at<=now())return err('not_authorised');
+   if(!runnerEnabled(root)&&db.prepare('SELECT 1 FROM work_session_jobs j JOIN work_request_execution e ON e.request_id=j.request_id WHERE j.session_id=? LIMIT 1').get(root.request_id))return err('manual_execution_already_started');
+   // Pin the member's actual native owner and exact project locally.
+   const native=await own.callTool(c,{name:'member_runner_pin',arguments:{sessionId:root.request_id,projectId:root.project_ref}});
+   if(native?.isError||native?.structuredContent?.pinned!==true)return err('native_project_or_owner_unavailable');
+   if(!allowed(c)||find(c,root.request_id)?.status!=='accepted')return err('session_not_active');
+   db.exec('BEGIN IMMEDIATE');
+   try{
+     if(db.prepare('DELETE FROM work_session_runner_challenge WHERE challenge_hash=? AND expires_at>?').run(key,now()).changes!==1){db.exec('ROLLBACK');return err('not_authorised');}
+     db.prepare('INSERT INTO work_session_runner VALUES(?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET subject=excluded.subject,brief_digest=excluded.brief_digest,enabled_at=excluded.enabled_at,last_seen=excluded.last_seen').run(root.request_id,c.subject,root.brief_digest,now(),now());
+     db.exec('COMMIT');
+   }catch(e){db.exec('ROLLBACK');throw e;}
+   const status=native.structuredContent.status;
+   if(status==='ordinary_allowed')recordAdmission(root,'available','native_admitted');
+   else if(blockedReasons.has(status))recordAdmission(root,'blocked',status);
+   else recordAdmission(root,'unknown','admission_unavailable');
+   return result({sessionId:root.request_id,activated:true});
+ }
+ async function runnerTick(c,root,own){
+   if(!c.runner||root.recipient!==c.subject||!runnerEnabled(root)||!own?.callTool)return err('not_authorised');
+   if(root.status!=='accepted')return result({status:'closed',nextDelayMs:null});
+   if(runnerBusy.has(root.request_id))return result({status:'busy',nextDelayMs:5000});
+   runnerBusy.add(root.request_id);
+   try{
+     db.prepare('UPDATE work_session_runner SET last_seen=? WHERE session_id=?').run(now(),root.request_id);
+     const live=()=>allowed(c)&&find(c,root.request_id)?.status==='accepted'&&runnerEnabled(root);
+     const row=j=>find(c,j.requestId);
+     const act=(j,n)=>live()&&row(j)?executeOwn(c,row(j),n,own):err('session_not_active');
+     const out=await tick({
+       session:view(root),
+       readJobs:()=>db.prepare("SELECT r.* FROM work_requests r JOIN work_session_jobs j ON j.request_id=r.request_id WHERE j.session_id=? AND r.status='accepted' ORDER BY r.created_at,r.request_id").all(root.request_id).map(r=>({...summary(r),executionReceipt:executionFor(r)})),
+       refresh:()=>live()?refreshAdmission(c,root,own):err('session_not_active'),
+       execute:j=>act(j,'workforce_execute'),observe:j=>act(j,'workforce_execution'),resume:j=>act(j,'workforce_resume'),
+       finishJob:(j,outcome,report)=>{const r=row(j);if(live()&&r?.status==='accepted')change.run(outcome,report,now(),r.request_id,r.issuer,'accepted',r.sender,r.recipient);},
+       finishSession:()=>{
+         if(!live()||!closingRead.get(root.request_id))return;
+         const counts=db.prepare("SELECT r.status,count(*) n FROM work_requests r JOIN work_session_jobs j ON j.request_id=r.request_id WHERE j.session_id=? GROUP BY r.status").all(root.request_id);
+         if(counts.some(r=>r.status==='accepted'))return;
+         const report='Native session finished. '+(counts.map(r=>r.n+' '+r.status).join(', ')||'No jobs.')+'. Read individual job reports for details.';
+         change.run(counts.some(r=>r.status==='failed')?'failed':'completed',report,now(),root.request_id,root.issuer,'accepted',root.sender,root.recipient);
+       },
+       markBlocked:reason=>{if(live())recordAdmission(root,'blocked',reason);}
+     });
+     return result(out);
+   }finally{runnerBusy.delete(root.request_id);}
+ }
  const names=new Set(definitions.map(t=>t.name));
  return {
   names,close:()=>db.close(),
   pendingNotifications(){if(!isCurrent())return [];return db.prepare('SELECT request_id AS requestId,subject,stage FROM work_notification_outbox WHERE acknowledged=0 AND EXISTS(SELECT 1 FROM work_sessions s WHERE s.session_id=work_notification_outbox.request_id) ORDER BY rowid LIMIT 32').all().filter(e=>bySubject(e.subject)).map(e=>({...e}));},
   acknowledgeNotification(e){db.prepare('UPDATE work_notification_outbox SET acknowledged=1 WHERE request_id=? AND subject=? AND stage=?').run(e.requestId,e.subject,e.stage);},
+  createRunnerChallenge,
   decideInBrowser:(c,args)=>decide(c,args,'browser'),
-  async listTools(c){return {tools:allowed(c)?definitions:[]}},
+  async listTools(c){return {tools:allowed(c)?definitions.filter(t=>c.runner?runnerOps.has(t.name):!runnerOps.has(t.name)):[]}},
   async callTool(c,{name,arguments:a={}}={},own=null){
-   if(!allowed(c)||!names.has(name))return err('not_authorised');
+   if(!allowed(c)||!names.has(name)||Boolean(c.runner)!==runnerOps.has(name))return err('not_authorised');
    try{
+    if(name==='workforce_runner_activate'&&exact(a,['sessionId','challenge'])&&uuid(a.sessionId)){
+      const root=find(c,a.sessionId);return root&&isSession(root)?activateRunner(c,root,a.challenge,own):err('not_found');
+    }
+    if(name==='workforce_runner_tick'&&exact(a,['sessionId'])&&uuid(a.sessionId)){
+      const root=find(c,a.sessionId);return root&&isSession(root)?runnerTick(c,root,own):err('not_found');
+    }
+    if(name==='workforce_session_finish'&&exact(a,['sessionId'])&&uuid(a.sessionId)){
+      const root=find(c,a.sessionId);
+      if(!root||!isSession(root)||root.status!=='accepted')return err('not_authorised');
+      db.prepare('INSERT OR IGNORE INTO work_session_closure VALUES(?,?)').run(root.request_id,now());
+      return result(view(root));
+    }
     if(name==='workforce_members'&&exact(a,[]))return result({members:policy.members.map(m=>({username:m.username,isYou:m.subject===c.subject}))});
     if(name==='workforce_inbox'&&exact(a,[])){
       const rows=db.prepare('SELECT * FROM work_requests WHERE issuer=? AND (sender=? OR recipient=?) AND NOT EXISTS(SELECT 1 FROM work_session_jobs j WHERE j.request_id=work_requests.request_id) ORDER BY updated_at DESC, request_id LIMIT 101').all(policy.issuer,c.subject,c.subject);
@@ -247,6 +338,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
     if(name==='workforce_session_admission'&&exact(a,['sessionId'])&&uuid(a.sessionId)){
       const root=find(c,a.sessionId);
       if(!root||!isSession(root))return err('not_found');
+      if(runnerEnabled(root))return err('runner_managed_session');
       return refreshAdmission(c,root,own);
     }
     if(name==='workforce_session_revoke'&&exact(a,['sessionId'])&&uuid(a.sessionId)){
@@ -265,6 +357,8 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
       try{
         const previous=read.get(a.requestId,policy.issuer);
         if(!previous){
+          if(runnerEnabled(root)&&now()-runnerRead.get(root.request_id).last_seen>120000&&admissionFor(root.request_id).status==='available'){db.exec('ROLLBACK');return result({status:'runner_unavailable',sessionId:root.request_id},true);}
+          if(closingRead.get(root.request_id)){db.exec('ROLLBACK');return err('session_closing');}
           if(admissionFor(root.request_id).status!=='available'){db.exec('ROLLBACK');return blockedResult(root.request_id);}
           db.prepare('INSERT INTO work_session_jobs VALUES(?,?)').run(a.requestId,root.request_id);
           db.prepare("INSERT INTO work_requests VALUES(?,?,?,?,?,?,?,'accepted',NULL,?,?)").run(a.requestId,root.issuer,root.sender,root.recipient,root.project_ref,a.brief,h,at,at);

@@ -22,11 +22,13 @@ export function composeIngressTools(local,own){
  return {
    async listTools(caller){
      const a=await local.listTools(caller);
+     if(caller.runner)return a;
      try{const b=await own.listTools(caller);if(!Array.isArray(b.tools))throw Error('invalid broker catalogue');return {tools:[...b.tools.filter(t=>!local.names.has(t.name)),...a.tools]}}
      catch{return a}
    },
    async callTool(caller,params){
      if(local.names.has(params.name))return local.callTool(caller,params,own);
+     if(caller.runner)return {structuredContent:{status:'not_authorised'},content:[{type:'text',text:'Session runner scope does not grant direct native tools.'}],isError:true};
      try{return await own.callTool(caller,params)}
      catch{return {structuredContent:{status:'runtime_unavailable'},content:[{type:'text',text:'Own member broker unavailable.'}],isError:true}}
    }

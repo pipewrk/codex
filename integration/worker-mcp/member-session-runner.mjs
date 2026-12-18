@@ -1,0 +1,51 @@
+// Private member broker extension. The pinned native account and exact
+// project fingerprint remain inside this Unix member's own state directory.
+import {DatabaseSync} from 'node:sqlite';
+import {join} from 'node:path';
+import {createNativeWorker} from './native-worker.mjs';
+import {createMemberWork,createMemberReceiptStore} from './member-work.mjs';
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const fingerprint=/^[0-9a-f]{64}$/;
+const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+const result=(v,isError=false)=>({structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}],isError});
+export const runnerNativeOps=new Set(['member_runner_pin','member_runner_admission','member_runner_commission','member_runner_resume','member_runner_result']);
+export function createMemberSessionRunner({issuer,subject,directory,isCurrent,workerFactory=options=>createNativeWorker(options),store=createMemberReceiptStore(directory),database=join(directory,'session-pins.sqlite')}){
+ const db=new DatabaseSync(database);
+ db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS pins(session_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, owner_fp TEXT NOT NULL, project_fp TEXT NOT NULL);');
+ const read=db.prepare('SELECT * FROM pins WHERE session_id=?');
+ const pin=(row,observed)=>row&&row.owner_fp===observed?.ownerFingerprint&&row.project_fp===observed?.projectFingerprint;
+ const allowed=c=>c?.runner===true&&c.issuer===issuer&&c.subject===subject&&isCurrent();
+ const denied=()=>result({status:'not_authorised'},true);
+ return {close:()=>db.close(),async callTool(c,{name,arguments:a={}}){
+  if(!allowed(c)||!runnerNativeOps.has(name)||!uuid.test(a.sessionId??''))return denied();
+  try{
+   if(name==='member_runner_pin'||name==='member_runner_admission'){
+    if(!exact(a,['sessionId','projectId'])||typeof a.projectId!=='string'||!a.projectId||a.projectId.length>128)return denied();
+    const prior=read.get(a.sessionId);
+    if(prior&&prior.project_id!==a.projectId||!prior&&name==='member_runner_admission')return denied();
+    const observed=await workerFactory({}).observeBinding(a.projectId);
+    if(!allowed(c)||!fingerprint.test(observed?.ownerFingerprint??'')||!fingerprint.test(observed?.projectFingerprint??''))return result({available:false,accountIdentified:false,status:'unknown'},true);
+    if(name==='member_runner_pin'){
+     db.prepare('INSERT OR IGNORE INTO pins VALUES(?,?,?,?)').run(a.sessionId,a.projectId,observed.ownerFingerprint,observed.projectFingerprint);
+    }
+    const stored=read.get(a.sessionId);
+    if(stored?.project_id!==a.projectId||!pin(stored,observed))return result({available:true,accountIdentified:true,status:'account_mismatch'},true);
+    return result({pinned:true,available:true,accountIdentified:true,status:observed.status});
+   }
+   const commission=name==='member_runner_commission';
+   if(!exact(a,commission?['sessionId','requestId','projectId','brief']:['sessionId','requestId'])||!uuid.test(a.requestId??''))return denied();
+   const row=read.get(a.sessionId);
+   if(!row||commission&&row.project_id!==a.projectId)return denied();
+   // No alternate native login is selected. Existing member receipt
+   // idempotency also prevents a manually commissioned job being replayed.
+   const worker=workerFactory({expectedOwner:row.owner_fp,expectedProject:row.project_fp});
+   const binding={id:'session-'+a.sessionId,revision:'1',ownerRef:row.owner_fp,worker};
+   const work=createMemberWork({issuer,subject,store,isCurrent,worker,resolveBinding:async(caller,r)=>{
+    const current=read.get(a.sessionId);
+    return allowed(caller)&&current?.owner_fp===row.owner_fp&&current?.project_fp===row.project_fp&&r.projectId===row.project_id&&(!r.binding||r.binding.id===binding.id&&r.binding.revision===binding.revision&&r.binding.ownerRef===binding.ownerRef)?binding:null;
+   }});
+   const {sessionId,...args}=a;
+   return work.callTool(c,{name:commission?'member_commission':name==='member_runner_resume'?'member_resume':'member_result',arguments:args});
+  }catch{return result({status:'native_unavailable'},true);}
+ }};
+}

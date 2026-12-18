@@ -1,0 +1,11 @@
+[Unit]
+Description=Atlas Codex delegated session enrolment socket
+[Socket]
+ListenStream=/run/atlas-codex-session-runner.sock
+SocketUser=root
+SocketGroup=realtasia-estate-hub
+SocketMode=0660
+RemoveOnStop=yes
+Service=atlas-codex-session-runner.service
+[Install]
+WantedBy=sockets.target

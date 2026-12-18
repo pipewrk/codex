@@ -8,6 +8,6 @@
     "ws": "8.23.3"
   },
   "scripts": {
-    "test": "node --test commission.test.mjs pocket-id-auth.test.mjs ../tests/worker-mcp.test.mjs runtime-status.test.mjs operations.test.mjs identity-policy.test.mjs member-work.test.mjs workforce-requests.test.mjs"
+    "test": "node --test commission.test.mjs pocket-id-auth.test.mjs ../tests/worker-mcp.test.mjs runtime-status.test.mjs operations.test.mjs identity-policy.test.mjs member-work.test.mjs workforce-requests.test.mjs session-runner.test.mjs"
   }
 }

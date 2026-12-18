@@ -8,6 +8,7 @@ import {readIdentityPolicy,currentIdentityPolicy,memberForUser} from './identity
 import {createRuntimeTools,readOwnRuntime} from './runtime-status.mjs';
 import {readRuntimeInventory} from './runtime-inventory.mjs';
 import {createDirectMemberWork,createMemberReceiptStore} from './member-work.mjs';
+import {createMemberSessionRunner,runnerNativeOps} from './member-session-runner.mjs';
 const policy=readIdentityPolicy();
 const {resource,issuer,scopes}=policy;
 const user=userInfo();
@@ -21,9 +22,12 @@ if(process.argv[2]==='--probe') {
   const authenticate=async(token,context)=>{const c=await verify(token,context);return c?.subject===subject?c:null};
   const runtime=createRuntimeTools({subject,readInventory:readRuntimeInventory,mayReadInventory:caller=>currentIdentityPolicy(policy)&&policy.inventoryReaders.includes(caller.subject)});
   const work=process.env.STATE_DIRECTORY?createDirectMemberWork({issuer,subject,isCurrent:()=>currentIdentityPolicy(policy),store:createMemberReceiptStore(process.env.STATE_DIRECTORY)}):null;
+  const runner=process.env.STATE_DIRECTORY?createMemberSessionRunner({issuer,subject,directory:process.env.STATE_DIRECTORY,isCurrent:()=>currentIdentityPolicy(policy)}):null;
   const tools={
-    async listTools(caller){return {tools:[...(await runtime.listTools(caller)).tools,...(work?(await work.listTools(caller)).tools:[])]}},
-    async callTool(caller,request){return work&&['member_projects','member_commission','member_resume','member_result'].includes(request.name)?work.callTool(caller,request):runtime.callTool(caller,request)}
+    async listTools(caller){if(caller.runner)return {tools:[]};return {tools:[...(await runtime.listTools(caller)).tools,...(work?(await work.listTools(caller)).tools:[])]}},
+    async callTool(caller,request){
+      if(caller.runner||runnerNativeOps.has(request.name))return runner&&caller.runner&&runnerNativeOps.has(request.name)?runner.callTool(caller,request):{structuredContent:{status:'not_authorised'},content:[{type:'text',text:'Not authorised'}],isError:true};
+      return work&&['member_projects','member_commission','member_resume','member_result'].includes(request.name)?work.callTool(caller,request):runtime.callTool(caller,request)}
   };
   const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools});
   if(Number(process.env.LISTEN_FDS)!==1||Number(process.env.LISTEN_PID)!==process.pid)throw Error('systemd socket required');

@@ -51,12 +51,24 @@ const validRoots=async p=>{
   for(const root of roots)if(typeof root!=='string'||!isAbsolute(root)||root==='/'||await realpath(root)!==root||!(await stat(root)).isDirectory())throw Error('noncanonical project root');
   return roots;
 };
-export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null}={}) {
+export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null,expectedProject=null}={}) {
   return Object.freeze({
     async listProjects(){return withRpc(async rpc=>{
       const r=await rpc('project/list',{limit:100});
       return {projects:r.data.map(p=>({projectId:p.id,name:p.name,rootCount:p.roots?.length??0})),more:Boolean(r.nextCursor)};
     })},
+    async observeBinding(project){
+      return withRpc(async rpc=>{
+        const account=await rpc('account/read',{refreshToken:false});
+        const usage=await rpc('account/rateLimits/read',{excludeResetCreditDetails:true});
+        const ownerFingerprint=accountFingerprint(account,usage);
+        if(!ownerFingerprint)return null;
+        const p=(await rpc('project/read',{projectId:project})).project;
+        if(p?.id!==project)return null;
+        const roots=await resolveRoots(p);
+        return {ownerFingerprint,projectFingerprint:hash(JSON.stringify({projectId:p.id,roots})),status:usageState(usage).status};
+      });
+    },
     async execute({receipt:r,brief,persist,checkAuthority}){
       return withRpc(async rpc=>{
         const observe=async threadId=>{
@@ -73,7 +85,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         if(project?.id!==r.projectId)throw Error('project mismatch');
         const roots=await resolveRoots(project);
         const projectFingerprint=hash(JSON.stringify({projectId:project.id,roots}));
-        if(r.workerEvidence?.projectFingerprint&&r.workerEvidence.projectFingerprint!==projectFingerprint){await persist('effective_scope_mismatch');return}
+        if((expectedProject!==null&&expectedProject!==projectFingerprint)||(r.workerEvidence?.projectFingerprint&&r.workerEvidence.projectFingerprint!==projectFingerprint)){await persist('effective_scope_mismatch');return}
         const workerEvidence={ownerFingerprint:first.identity,projectFingerprint};
         await checkAuthority();
         // Pending is possible only before native creation and with a known,

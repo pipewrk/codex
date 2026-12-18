@@ -28,10 +28,12 @@ export function createPocketIdAuthenticator({
           typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 255 ||
           typeof payload.jti !== 'string' || !payload.jti ||
           typeof payload.iat !== 'number' || payload.iat > now + 30 ||
-          !clients.has(payload.client_id)) return null;
+          !clients.has(payload.client_id)&&payload.client_id!==policy.runner?.clientId) return null;
       const held = typeof payload.scope === 'string' ? payload.scope.split(/\s+/) :
         Array.isArray(payload.scp) ? payload.scp : [];
-      if (!scopes.every(s => held.includes(s))) return null;
+      const runner=Boolean(policy.runner&&payload.client_id===policy.runner.clientId);
+      if (!(runner?policy.runner.scopes:scopes).every(s => held.includes(s))) return null;
+      if(runner&&held.includes(policy.permission))return null;
       const response = await fetcher(new URL('/api/oidc/userinfo', issuer), {
         headers: { authorization: 'Bearer ' + token, accept: 'application/json' },
         signal: AbortSignal.timeout(operations.authenticationTimeoutMs),
@@ -43,7 +45,7 @@ export function createPocketIdAuthenticator({
           !identity.groups.includes(requiredGroup) || !isCurrent()) return null;
       // This is authentication only. Native assignment resolution controls
       // tool eligibility and all execution; do not derive grants from groups.
-      return { issuer, subject: payload.sub };
+      return { issuer, subject: payload.sub, ...(runner?{runner:true}:{}) };
     } catch { return null; }
   };
 }

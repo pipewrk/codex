@@ -16,7 +16,7 @@ function https(value,path) {
 }
 export function parseIdentityPolicy(bytes) {
     const v=JSON.parse(bytes);
-    if(!exact(v,['schemaVersion','issuer','resource','permission','requiredGroup','clients','members',...(Object.hasOwn(v??{},'inventoryReaders')?['inventoryReaders']:[])])||v.schemaVersion!==1)
+    if(!exact(v,['schemaVersion','issuer','resource','permission','requiredGroup','clients','members',...(Object.hasOwn(v??{},'inventoryReaders')?['inventoryReaders']:[]),...(Object.hasOwn(v??{},'runner')?['runner']:[])])||v.schemaVersion!==1)
         throw Error('Invalid identity policy');
     const issuer=https(v.issuer,'/'),resource=https(v.resource,'/mcp');
     if(!bounded(v.permission)||!/^[A-Za-z0-9:._-]+$/.test(v.permission)||
@@ -38,7 +38,12 @@ export function parseIdentityPolicy(bytes) {
     const inventoryReaders=Object.hasOwn(v,"inventoryReaders")?v.inventoryReaders:[];
     if(!Array.isArray(inventoryReaders)||inventoryReaders.some(s=>!seenSubjects.has(s))||
        new Set(inventoryReaders).size!==inventoryReaders.length)throw Error('Invalid inventory reader binding');
-    return Object.freeze({inventoryReaders:Object.freeze([...inventoryReaders]),issuer,resource,permission:v.permission,requiredGroup:v.requiredGroup,
+    let runner=null;
+    if(v.runner!==undefined){
+      if(!exact(v.runner,['clientId','permission'])||!bounded(v.runner.clientId)||!bounded(v.runner.permission)||!/^urn:[A-Za-z0-9:._-]+$/.test(v.runner.permission)||v.runner.permission===v.permission||clients.includes(v.runner.clientId))throw Error('Invalid session runner policy');
+      runner=Object.freeze({...v.runner,scopes:Object.freeze(['openid','groups',v.runner.permission])});
+    }
+    return Object.freeze({runner,inventoryReaders:Object.freeze([...inventoryReaders]),issuer,resource,permission:v.permission,requiredGroup:v.requiredGroup,
         scopes:Object.freeze(['openid','groups',v.permission]),clients:Object.freeze(clients),
         members:Object.freeze(members),revision:digest(bytes)});
 }

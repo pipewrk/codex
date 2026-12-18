@@ -28,7 +28,7 @@ export function createWorkforceBrowser({requests,authenticate,now=Date.now}){
  const challenges=new Map();
  const call=(caller,name,args={})=>requests.callTool(caller,{name,arguments:args});
  const server=createServer(async(req,res)=>{
-  if(req.method!=='POST'||!['/inbox','/read','/decide'].includes(req.url))return result(res,404,{error:'not_found'});
+  if(req.method!=='POST'||!['/inbox','/read','/decide','/runner-challenge'].includes(req.url))return result(res,404,{error:'not_found'});
   try{
    const input=await body(req),raw=req.headers.authorization;
    const caller=typeof raw==='string'&&raw.startsWith('Bearer ')?await authenticate(raw.slice(7)):null;
@@ -38,6 +38,10 @@ export function createWorkforceBrowser({requests,authenticate,now=Date.now}){
     const out=await call(caller,'workforce_inbox');return result(res,out.isError?403:200,out.structuredContent);
    }
    if(!uuid.test(input.requestId??''))return result(res,400,{error:'invalid_request'});
+   if(req.url==='/runner-challenge'){
+     const out=requests.createRunnerChallenge(caller,input.requestId);
+     return result(res,out.isError?403:200,out.structuredContent);
+   }
    if(req.url==='/read'){
     const out=await call(caller,'workforce_read',{requestId:input.requestId});
     if(out.isError)return result(res,404,{error:'not_found'});
@@ -49,6 +53,7 @@ export function createWorkforceBrowser({requests,authenticate,now=Date.now}){
     }
     const members=await call(caller,'workforce_members');
     const own=members.structuredContent.members?.find(m=>m.isYou)?.username;
+    if(view.kind==='session'&&view.status==='accepted'&&view.recipient===own)view={...view,canEnableRunner:true};
     if(view.status==='pending'&&view.recipient===own){
       if(challenges.size>=1024)return result(res,503,{error:'busy'});
       const challenge=randomBytes(32).toString('base64url');

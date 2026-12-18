@@ -1,0 +1,25 @@
+[Unit]
+Description=Atlas Codex independently delegated project session runner
+Requires=atlas-codex-session-runner.socket
+After=atlas-codex-session-runner.socket network-online.target atlas-codex-mcp.service
+Wants=network-online.target
+[Service]
+Type=simple
+DynamicUser=yes
+User=atlas-codex-session-runner
+WorkingDirectory=/opt/codex/worker-mcp/current
+ExecStart=/usr/bin/node session-runner-service.mjs
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StateDirectory=atlas-codex-session-runner
+StateDirectoryMode=0700
+UMask=0077
+CapabilityBoundingSet=
+[Install]
+WantedBy=multi-user.target

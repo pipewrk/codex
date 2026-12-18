@@ -235,3 +235,45 @@ denials are silent. The live system has no cross-member provider token
 delegation, automatic account selection or quota-based routing. A Hub-only
 acceptance does not supply a native admission observation. No automatic
 completion observer is introduced by this change.
+
+### Independently delegated session runner
+
+The background orchestration service is `atlas-codex-session-runner.service`,
+with a private socket for Hub. A recipient can choose **Accept and enable
+background work** (or enable an accepted session afterwards). The Hub
+creates a one-time challenge bound to that recipient and immutable session
+objective. The dedicated public PKCE Pocket ID client obtains only the
+`urn:realtasia:codex:session-runner` delegated permission on the existing
+Codex resource. It does not request offline access, client credentials,
+or general worker scope. The service stores its own rotating session-bound
+tokens in its private systemd StateDirectory. It verifies the live user
+grant at each MCP call; no ChatGPT token is retained.
+
+The root-owned identity policy has an optional `runner` object with the
+exact registered client ID and permission. Normal clients retain the
+existing tools. Runner tokens expose only activation and tick operations
+for the explicitly approved session. The private member broker pins the
+native owner and project-root fingerprint in its own state. These values
+never leave that broker. Account changes or project-root changes fail
+closed. Activation is denied if manual execution has already started.
+The accepted recipient explicitly agrees to share read-only job output.
+
+A tick observes outstanding native work before dispatching new work. It
+refreshes admission when the observation is stale, with backoff after
+denial; it does not poll other workers or select accounts. Jobs and
+receipts keep their original UUIDs. Uncertain native effects are not
+retried. Completed/failed native turns produce participant-visible job
+reports without job-level notifications. `workforce_session_finish`
+closes intake and drains the original session before its consolidated
+report. Revocation stops new work; an already submitted native turn may
+finish. Closed/revoked grants retire locally. A stale runner heartbeat
+also prevents new jobs when a previously positive admission is retained.
+Refresh rejection requires fresh recipient authorisation.
+
+Deploy the packaged service/socket alongside an exact broker release
+and the reviewed root-owned identity projection, then enable the
+socket and service. The Hub's native workforce route proxies only the
+begin/callback enrolment operations. No public runner listener is added.
+Independent live recipient consent and a real native project remain
+necessary for two-person production acceptance. Do not substitute or
+automatically rotate accounts when provider limits are reached.

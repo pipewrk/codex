@@ -38,3 +38,12 @@ test('policy withdrawal during UserInfo fails closed',async()=>{
       fetcher:async()=>{current=false;return Response.json({sub:'test-subject',groups:['fixture-admin']})}});
   assert.equal(await verify(await issue(),ctx),null);
 });
+
+test('dedicated runner scope is separate from general native worker grants',async()=>{
+ const p={...policy,runner:{clientId:'fixture-runner',permission:'urn:fixture:runner',scopes:['openid','groups','urn:fixture:runner']}};
+ const verify=createPocketIdAuthenticator({policy:p,isCurrent:()=>true,keys:publicKey,fetcher:async()=>Response.json({sub:'test-subject',groups:['fixture-admin']})});
+ assert.deepEqual(await verify(await issue({client_id:'fixture-runner',scope:p.runner.scopes.join(' ')}),ctx),{issuer,subject:'test-subject',runner:true});
+ assert.equal(await verify(await issue({client_id:'fixture-runner',scope:scopes.join(' ')}),ctx),null);
+ assert.equal(await verify(await issue({client_id:'fixture-runner',scope:[...p.runner.scopes,policy.permission].join(' ')}),ctx),null);
+ assert.equal(await verify(await issue({scope:p.runner.scopes.join(' ')}),ctx),null);
+});
