@@ -149,3 +149,24 @@ The shared request tools remain usable if the caller's native broker is
 unavailable. The new fixture covers restart durability, duplicate requests,
 immutable recipient and brief, recipient-only acceptance and result,
 third-party denial, withdrawal, and the actual SDK/Unix broker composition.
+
+### Human work inbox — 18 December
+
+The protected Hub can present the existing voluntary requests through
+`/resources/workforce`. The collaboration-only Unix socket
+`/run/atlas-workforce-hub.sock` accepts only the exact current Hub client,
+issuer, audience, scopes, enrolled subject and live membership; it never
+calls a member broker and never accepts a Hub token on the Codex MCP.
+The recipient sees the immutable brief and submits an explicit same-origin
+accept or decline. A five-minute, single-use challenge binds the exact
+request, recipient subject and brief digest; the SQLite transaction records
+the decision and its service-attested provenance atomically. MCP participants
+read the same decision receipt; old rows are not retroactively attested.
+This is a server-side authenticated decision, not a user-held-key signature
+or proof of fresh passkey verification. It conveys no provider, project,
+execution or runtime authority. No automatic native execution, capacity
+inspection, reassignment or quota-based dispatch is introduced.
+
+Install the packaged atlas-workforce-hub.socket and ingress unit drop-in
+with the exact tested broker release. The Hub runtime must be the socket
+group member. Preserve the existing SQLite ledger and member brokers.

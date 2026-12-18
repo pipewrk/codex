@@ -1,0 +1,13 @@
+[Unit]
+Description=Atlas human work-request inbox socket
+
+[Socket]
+ListenStream=/run/atlas-workforce-hub.sock
+SocketUser=root
+SocketGroup=realtasia-estate-hub
+SocketMode=0660
+Service=atlas-codex-mcp.service
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

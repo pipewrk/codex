@@ -29,6 +29,11 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
   status TEXT NOT NULL CHECK(status IN ('pending','accepted','declined','completed','failed','cancelled')),
   report TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
  );
+ CREATE TABLE IF NOT EXISTS work_request_decisions(
+  request_id TEXT PRIMARY KEY REFERENCES work_requests(request_id), issuer TEXT NOT NULL,
+  recipient TEXT NOT NULL, brief_digest TEXT NOT NULL, decision TEXT NOT NULL CHECK(decision IN ('accept','decline')),
+  method TEXT NOT NULL CHECK(method IN ('mcp','browser')), decided_at INTEGER NOT NULL
+ );
  CREATE INDEX IF NOT EXISTS request_sender ON work_requests(issuer,sender,updated_at);
  CREATE INDEX IF NOT EXISTS request_recipient ON work_requests(issuer,recipient,updated_at);`);
  const bySubject=s=>policy.members.find(m=>m.subject===s);
@@ -37,12 +42,33 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  const read=db.prepare('SELECT * FROM work_requests WHERE request_id=? AND issuer=?');
  const find=(c,r)=>{const row=read.get(r,policy.issuer);return row&&(row.sender===c.subject||row.recipient===c.subject)?row:null};
  const summary=r=>({requestId:r.request_id,projectRef:r.project_ref,sender:bySubject(r.sender)?.username??'former-member',recipient:bySubject(r.recipient)?.username??'former-member',status:r.status,createdAt:new Date(r.created_at).toISOString(),updatedAt:new Date(r.updated_at).toISOString()});
- const view=r=>({...summary(r),brief:r.brief,report:r.report});
+ const decisionRead=db.prepare('SELECT * FROM work_request_decisions WHERE request_id=?');
+ const view=r=>{const d=decisionRead.get(r.request_id);return {...summary(r),brief:r.brief,briefDigest:r.brief_digest,report:r.report,
+   decisionReceipt:d?{requestId:d.request_id,issuer:d.issuer,subject:d.recipient,briefDigest:d.brief_digest,decision:d.decision,method:d.method,decidedAt:new Date(d.decided_at).toISOString()}:null};};
  const err=status=>result({status},true);
  const change=db.prepare('UPDATE work_requests SET status=?,report=?,updated_at=? WHERE request_id=? AND issuer=? AND status=? AND sender=? AND recipient=?');
+ function decide(c,{requestId,decision,briefDigest},method){
+   if(!allowed(c)||!uuid(requestId)||!['accept','decline'].includes(decision))return err('not_authorised');
+   if(!['mcp','browser'].includes(method))return err('invalid_request');
+   const next=decision==='accept'?'accepted':'declined';
+   db.exec('BEGIN IMMEDIATE');
+   try {
+     const r=find(c,requestId);
+     if(!r||r.recipient!==c.subject||(method==='browser'&&briefDigest!==r.brief_digest)){
+       db.exec('ROLLBACK');return err('not_authorised');
+     }
+     if(r.status===next){db.exec('COMMIT');return result(view(r));}
+     if(r.status!=='pending'||!isCurrent()){db.exec('ROLLBACK');return err('invalid_transition');}
+     const at=now();
+     if(change.run(next,null,at,r.request_id,r.issuer,'pending',r.sender,r.recipient).changes!==1)throw Error('request changed');
+     db.prepare('INSERT INTO work_request_decisions VALUES(?,?,?,?,?,?,?)').run(r.request_id,r.issuer,r.recipient,r.brief_digest,decision,method,at);
+     db.exec('COMMIT');return result(view(find(c,requestId)));
+   }catch{db.exec('ROLLBACK');return err('work_request_unavailable');}
+ }
  const names=new Set(definitions.map(t=>t.name));
  return {
   names,close:()=>db.close(),
+  decideInBrowser:(c,args)=>decide(c,args,'browser'),
   async listTools(c){return {tools:allowed(c)?definitions:[]}},
   async callTool(c,{name,arguments:a={}}={}){
    if(!allowed(c)||!names.has(name))return err('not_authorised');
@@ -68,8 +94,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
     if(name==='workforce_read'&&exact(a,['requestId']))return result(view(r));
     let next,report=null,from;
     if(name==='workforce_accept'&&exact(a,['requestId','decision'])&&['accept','decline'].includes(a.decision)){
-      if(r.recipient!==c.subject)return err('not_authorised');
-      next=a.decision==='accept'?'accepted':'declined';from='pending';
+      return decide(c,a,'mcp');
     }else if(name==='workforce_report'&&exact(a,['requestId','outcome','report'])&&['completed','failed'].includes(a.outcome)&&bounded(a.report,16000)){
       if(r.recipient!==c.subject)return err('not_authorised');
       next=a.outcome;report=a.report;from='accepted';

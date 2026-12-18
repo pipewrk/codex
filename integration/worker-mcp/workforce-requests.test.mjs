@@ -79,3 +79,64 @@ test('SDK ingress merges voluntary requests with the original caller-bound broke
   valid=false;assert.equal((await call('token-a','tools/list')).status,401);
  }finally{ingress.closeAllConnections();own.closeAllConnections();await Promise.all([new Promise(r=>ingress.close(r)),new Promise(r=>own.close(r))]);w.close()}
 });
+
+test('browser confirmation is bound to the recipient and exact brief, and survives restart',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'workforce-browser-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const opts={databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true};
+ let w=createWorkforceRequests(opts);
+ const {createWorkforceBrowser}=await import('./workforce-browser.mjs');
+ let clock=1000;
+ const server=createWorkforceBrowser({requests:w,authenticate:async token=>({a,b,c}[token]??null),now:()=>clock});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ const post=async(actor,path,body={})=>{
+  const res=await fetch('http://127.0.0.1:'+server.address().port+path,{method:'POST',headers:{authorization:'Bearer '+actor,'content-type':'application/json'},body:JSON.stringify(body)});
+  return {status:res.status,data:await res.json()};
+ };
+ try{
+  const requestId=randomUUID();
+  await invoke(w,a,'workforce_request',{requestId,recipient:'b',projectRef:'fixture/docs',brief:'Review and report independently.'});
+  assert.equal((await post('bad','/inbox')).status,403);
+  assert.equal((await post('c','/read',{requestId})).status,404);
+  assert.equal((await post('a','/read',{requestId})).data.challenge,undefined);
+  const offer=(await post('b','/read',{requestId})).data;
+  assert.ok(offer.challenge);assert.ok(offer.briefDigest);
+  const confirm={requestId,challenge:offer.challenge,briefDigest:offer.briefDigest,decision:'accept'};
+  assert.equal((await post('a','/decide',confirm)).status,403);
+  assert.equal((await post('b','/decide',{...confirm,briefDigest:'changed'})).status,403);
+  clock+=300001;
+  assert.equal((await post('b','/decide',confirm)).status,403);
+  const fresh=(await post('b','/read',{requestId})).data;
+  const accepted=await post('b','/decide',{...confirm,challenge:fresh.challenge});
+  assert.equal(accepted.status,200);
+  assert.deepEqual(accepted.data.decisionReceipt,{requestId,issuer,subject:b.subject,briefDigest:offer.briefDigest,decision:'accept',method:'browser',decidedAt:accepted.data.updatedAt});
+  assert.equal((await post('b','/decide',{...confirm,challenge:fresh.challenge})).status,403);
+  const result=await invoke(w,a,'workforce_read',{requestId});assert.deepEqual(result.structuredContent.decisionReceipt,accepted.data.decisionReceipt);
+  await invoke(w,b,'workforce_report',{requestId,outcome:'completed',report:'Review report'});
+  assert.equal((await post('a','/read',{requestId})).data.status,'completed');
+  const receipt=accepted.data.decisionReceipt;
+  server.closeAllConnections();await new Promise(r=>server.close(r));w.close();w=createWorkforceRequests(opts);
+  assert.deepEqual((await invoke(w,a,'workforce_read',{requestId})).structuredContent.decisionReceipt,receipt);
+ }finally{if(server.listening){server.closeAllConnections();await new Promise(r=>server.close(r));}w.close();}
+});
+
+test('Hub identity is accepted only by the limited browser authority, not the worker resource',async()=>{
+ const {generateKeyPair,SignJWT}=await import('jose');
+ const {createWorkforceHubAuthenticator}=await import('./workforce-browser.mjs');
+ const {createPocketIdAuthenticator}=await import('./pocket-id-auth.mjs');
+ const {privateKey,publicKey}=await generateKeyPair('RS256');
+ const client='0d82b482-20fd-4e11-a893-c35c556c4baf';
+ const pol={...policy,resource,scopes,requiredGroup:'estate-members',clients:['https://client.fixture.invalid/']};
+ let current=true;
+ const fetcher=async()=>new Response(JSON.stringify({sub:b.subject,groups:['estate-members']}),{status:200});
+ const hub=createWorkforceHubAuthenticator({policy:pol,isCurrent:()=>current,keys:publicKey,fetcher});
+ const codex=createPocketIdAuthenticator({policy:pol,isCurrent:()=>current,keys:publicKey,fetcher});
+ const token=async(extra={},typ='at+jwt')=>new SignJWT({sub:b.subject,client_id:client,scope:'openid profile email groups',...extra}).setProtectedHeader({alg:'RS256',typ}).setIssuer(issuer).setAudience(extra.aud??[issuer,client]).setIssuedAt().setExpirationTime('5m').sign(privateKey);
+ const valid=await token();
+ assert.deepEqual(await hub(valid),b);
+ assert.equal(await codex(valid,{issuer,resource,scopes}),null);
+ assert.equal(await hub(await token({aud:[issuer,resource]})),null);
+ assert.equal(await hub(await token({sub:'unregistered'})),null);
+ assert.equal(await hub(await token({scope:'openid groups'})),null);
+ assert.equal(await hub(await token({},'JWT')),null);
+ current=false;assert.equal(await hub(valid),null);
+});

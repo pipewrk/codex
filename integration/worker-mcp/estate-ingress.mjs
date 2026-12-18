@@ -7,6 +7,7 @@ import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
 import {readIdentityPolicy,currentIdentityPolicy,memberForSubject,brokerSocket} from './identity-policy.mjs';
 import {createWorkforceRequests} from './workforce-requests.mjs';
 import {brokerTools,composeIngressTools} from './ingress-tools.mjs';
+import {createWorkforceBrowser,createWorkforceHubAuthenticator} from './workforce-browser.mjs';
 const policy=readIdentityPolicy(),{resource,issuer,scopes}=policy;
 const isCurrent=()=>currentIdentityPolicy(policy);
 const auth=createPocketIdAuthenticator({policy,isCurrent});
@@ -23,4 +24,8 @@ const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate:auth,maxRe
  }});
 server.requestTimeout=operations.requestTimeoutMs;
 server.headersTimeout=operations.headersTimeoutMs;
+if(process.env.LISTEN_FDS){
+ if(process.env.LISTEN_PID!==String(process.pid)||process.env.LISTEN_FDS!=='1')throw Error('Invalid workforce browser socket activation');
+ createWorkforceBrowser({requests:local,authenticate:createWorkforceHubAuthenticator({policy,isCurrent})}).listen({fd:3});
+}
 server.listen(18846,'127.0.0.1',()=>console.log('Codex MCP listening on loopback 18846'));
