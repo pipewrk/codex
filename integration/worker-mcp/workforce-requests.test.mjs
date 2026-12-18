@@ -12,6 +12,8 @@ const issuer='https://id.fixture.invalid',resource='https://codex.fixture.invali
 const members=['a','b','c'].map((username,i)=>({username,subject:'subject-'+i,uid:1001+i}));
 const policy={issuer,members}, [a,b,c]=members.map(m=>({issuer,subject:m.subject}));
 const invoke=(w,c,name,args={})=>w.callTool(c,{name,arguments:args});
+const availableBroker={callTool:async(_c,req)=>{assert.equal(req.name,'account_usage');return {structuredContent:{available:true,accountIdentified:true,status:'ordinary_allowed'}};}};
+const admit=(w,c,sessionId,broker=availableBroker)=>w.callTool(c,{name:'workforce_session_admission',arguments:{sessionId}},broker);
 test('durable independently accepted requests, exact replay and terminal outcome',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'workforce-requests-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const opts={databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true};
@@ -164,6 +166,7 @@ test('accepted recipient commissions exact native project and brief using only o
   assert.equal((await call(b,'workforce_execute',{requestId:sessionId})).isError,true);
   await call(b,'workforce_accept',{requestId:sessionId,decision:'accept'});
   assert.equal((await call(b,'workforce_execute',{requestId:sessionId})).isError,true);
+  await admit(w,b,sessionId);
   await call(a,'workforce_session_job',{requestId,sessionId,brief});
   assert.equal((await call(a,'workforce_execute')).isError,true);
   assert.equal((await call(c,'workforce_execute')).isError,true);
@@ -220,6 +223,7 @@ test('one durable session decision, silent repeated jobs, scoped revocation and 
   assert.equal((await call(a,'workforce_request',{...open,requestId:randomUUID()})).structuredContent.status,'active_session_exists');
   assert.equal((await call(a,'workforce_session_job',{requestId,sessionId,brief:'Review A'})).structuredContent.status,'session_not_active');
   assert.equal((await call(b,'workforce_accept',{requestId:sessionId,decision:'accept'})).structuredContent.status,'accepted');
+  await admit(w,b,sessionId);
   for(const e of w.pendingNotifications())w.acknowledgeNotification(e);
   w.close();w=createWorkforceRequests(opts);
   const job={requestId,sessionId,brief:'Review A'};
@@ -252,6 +256,7 @@ test('100 routine child jobs emit no notifications; only consolidated session co
   const sessionId=randomUUID();
   await call(a,'workforce_request',{requestId:sessionId,recipient:'b',projectRef:'project',brief:'Review documentation'});
   await call(b,'workforce_accept',{requestId:sessionId,decision:'accept'});
+  await admit(w,b,sessionId);
   for(const e of w.pendingNotifications())w.acknowledgeNotification(e);
   for(let i=0;i<105;i++){
     const requestId=randomUUID();
@@ -265,5 +270,48 @@ test('100 routine child jobs emit no notifications; only consolidated session co
   assert.equal((await call(b,'workforce_session_read',{sessionId,offset:100})).structuredContent.jobs.length,5);
   assert.equal((await call(b,'workforce_report',{requestId:sessionId,outcome:'completed',report:'Reviewed all 105 files'})).structuredContent.status,'completed');
   assert.deepEqual(w.pendingNotifications(),[{requestId:sessionId,subject:a.subject,stage:'completed'}]);
+ }finally{w.close();}
+});
+
+test('recipient admission fails fast, caches probes, latches native usage failure and survives restart',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'workforce-admission-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ let clock=1000000,probes=0,status='ordinary_blocked';
+ const opts={databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true,now:()=>clock};
+ let w=createWorkforceRequests(opts);
+ const call=(c,n,x)=>invoke(w,c,n,x);
+ const sessionId=randomUUID(),requestId=randomUUID(),projectRef='project';
+ const job={sessionId,requestId,brief:'Review document'};
+ const own={callTool:async(c,req)=>{assert.equal(c.subject,b.subject);assert.equal(req.name,'account_usage');probes++;return {structuredContent:{available:true,accountIdentified:true,status,primary:{usedPercent:99},accountId:'private'}};}};
+ try{
+  await call(a,'workforce_request',{requestId:sessionId,recipient:'b',projectRef,brief:'Read-only review'});
+  await call(b,'workforce_accept',{requestId:sessionId,decision:'accept'});
+  for(const e of w.pendingNotifications())w.acknowledgeNotification(e);
+  assert.equal((await call(a,'workforce_session_job',job)).structuredContent.admission.status,'unknown');
+  assert.equal((await admit(w,a,sessionId,own)).isError,true);
+  assert.equal(probes,0);
+  const denied=await admit(w,b,sessionId,own);
+  assert.equal(denied.isError,true);
+  assert.equal(denied.structuredContent.admission.reason,'ordinary_blocked');
+  assert.equal(JSON.stringify(denied).includes('private'),false);
+  for(let i=0;i<50;i++)assert.equal((await call(a,'workforce_session_job',{...job,requestId:randomUUID()})).isError,true);
+  await admit(w,b,sessionId,own);
+  assert.equal(probes,1);
+  assert.equal((await call(a,'workforce_session_read',{sessionId})).structuredContent.jobs.length,0);
+  assert.deepEqual(w.pendingNotifications(),[{requestId:sessionId,subject:a.subject,stage:'pending'}]);
+  w.close();w=createWorkforceRequests(opts);
+  assert.equal((await call(a,'workforce_session_job',job)).structuredContent.admission.status,'blocked');
+  clock+=30001;status='ordinary_allowed';await admit(w,b,sessionId,own);
+  assert.equal(probes,2);
+  assert.equal((await call(a,'workforce_session_job',job)).structuredContent.status,'accepted');
+  const native={callTool:async()=>({structuredContent:{requestId,projectId:projectRef,status:'accepted',threadId:'t',turnId:'u'}})};
+  assert.equal((await w.callTool(b,{name:'workforce_execute',arguments:{requestId}},native)).isError,false);
+  const failure={callTool:async()=>({structuredContent:{requestId,projectId:projectRef,status:'accepted',threadId:'t',turnId:'u',turnStatus:'failed',failureCode:'usageLimitExceeded'}})};
+  assert.equal((await w.callTool(b,{name:'workforce_execution',arguments:{requestId}},failure)).isError,true);
+  assert.equal((await call(a,'workforce_session_read',{sessionId})).structuredContent.admission.reason,'usageLimitExceeded');
+  assert.equal((await call(a,'workforce_session_job',{...job,requestId:randomUUID()})).isError,true);
+  assert.equal(w.pendingNotifications().length,1);
+  clock+=30001;await admit(w,b,sessionId,own);
+  clock+=300001;
+  assert.equal((await call(a,'workforce_session_job',{...job,requestId:randomUUID()})).structuredContent.admission.status,'stale');
  }finally{w.close();}
 });

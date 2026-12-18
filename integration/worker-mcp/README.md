@@ -214,3 +214,24 @@ Pocket ID authentication remains independently validated; session consent
 survives sign-in/token renewal but never bypasses it. The objective is a
 human-agreed scope; native project admission and read-only execution enforce
 the technical boundary.
+
+### Fail-fast session admission
+
+The accepting recipient refreshes the session's native availability through
+`workforce_session_admission` with their own authenticated Codex MCP.
+Only a coarse outcome and observation timestamp are shared; no account
+IDs, usage windows, balances or credentials are persisted. An affirmative
+observation is valid for five minutes, with a 30-second minimum interval
+between explicit probes. Native successful dispatch refreshes a positive
+observation without another probe. Unknown, stale and blocked observations
+reject new job creation synchronously; replay of a previously created
+immutable job remains idempotent. The recipient must independently refresh
+a blocked observation. A provider limit or spend-control failure recorded
+during commission, resume or result observation latches the session blocked;
+a concurrent successful dispatch cannot clear it. The existing native
+pre-thread and pre-turn checks remain the authoritative execution safeguards.
+One pending alert per session is delivered to the commissioner; repeated
+denials are silent. The live system has no cross-member provider token
+delegation, automatic account selection or quota-based routing. A Hub-only
+acceptance does not supply a native admission observation. No automatic
+completion observer is introduced by this change.

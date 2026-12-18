@@ -111,7 +111,9 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         const turn=list.data.find(t=>t.id===r.turnId);
         await checkAuthority();
         if(await identity()!==retainedOwner)return mismatch;
-        return {turnStatus:turn?.status??'unknown',output:turn?.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
+        const code=turn?.error?.codexErrorInfo;
+        const failureCode=typeof code==='string'&&['usageLimitExceeded','sessionBudgetExceeded','apiKeySpendLimitExceeded','projectSpendLimitExceeded','organizationSpendLimitExceeded','gatewaySpendLimitExceeded','rateLimitExceeded'].includes(code)?code:null;
+        return {turnStatus:turn?.status??'unknown',...(failureCode?{failureCode}:{}),output:turn?.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
       });
     }
   });

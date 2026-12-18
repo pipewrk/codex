@@ -108,7 +108,7 @@ export function createMemberWork({issuer,subject,store,isCurrent=()=>false,resol
           const route=await checkBinding(caller,retained,'result');
           const output=await route.worker.result({receipt:r,checkAuthority:()=>checkBinding(caller,retained,'result')});
           await checkBinding(caller,retained,'result');
-          return result({...safeReceipt(r),turnStatus:output.turnStatus,output:output.output});
+          return result({...safeReceipt(r),turnStatus:output.turnStatus,...(output.failureCode?{failureCode:output.failureCode}:{}),output:output.output});
         }
         if(name==='member_resume'&&exact(args,['requestId'])&&uuid.test(args.requestId)){
           const release=await store.acquireResume(args.requestId);

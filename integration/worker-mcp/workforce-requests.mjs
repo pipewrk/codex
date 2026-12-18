@@ -1,5 +1,5 @@
 // Work requests are voluntary, provider-neutral handoffs, not native execution
-// grants. No inference, capacity/entitlement observations or account routing.
+// grants. Session admission uses only the recipient’s own authenticated broker.
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -10,10 +10,13 @@ const result=(v,isError=false)=>({structuredContent:v,content:[{type:'text',text
 const tool=(name,description,properties,required,readOnlyHint=false)=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint,idempotentHint:true,destructiveHint:false,openWorldHint:false}});
 const id={type:'string',format:'uuid'};
 const str=maxLength=>({type:'string',minLength:1,maxLength});
+const admissionTtl=300000, admissionCooldown=30000;
+const blockedReasons=new Set(['ordinary_blocked','spend_control_blocked','usageLimitExceeded','sessionBudgetExceeded','apiKeySpendLimitExceeded','projectSpendLimitExceeded','organizationSpendLimitExceeded','gatewaySpendLimitExceeded','rateLimitExceeded']);
 const definitions=[
  tool('workforce_members','List enrolled workforce member names for voluntary project work requests. No inference usage, account details or readiness inference.',{},[],true),
  tool('workforce_request','Open a durable read-only project work session with an explicitly chosen colleague. The brief defines the session objective. The recipient accepts once; subsequent jobs use workforce_session_job. Does not grant native access or execute anything.',{requestId:id,recipient:str(32),projectRef:str(128),brief:str(16000)},['requestId','recipient','projectRef','brief']),
- tool('workforce_session_job','Add a silent job to an accepted work session. The session fixes the participants and native project. The recipient still controls execution.',{requestId:id,sessionId:id,brief:str(16000)},['requestId','sessionId','brief']),
+ tool('workforce_session_admission','Refresh availability for your own accepted session using your own authenticated native broker. Shares only the session admission outcome, not account usage or credentials.',{sessionId:id},['sessionId']),
+ tool('workforce_session_job','Add a silent job to an accepted work session with a current affirmative admission decision. Blocked or stale admission fails before creating a job. The recipient still controls execution.',{requestId:id,sessionId:id,brief:str(16000)},['requestId','sessionId','brief']),
  tool('workforce_session_read','Read a participant-visible work session and its job summaries, paginated.',{sessionId:id,offset:{type:'integer',minimum:0,maximum:1000000}},['sessionId'],true),
  tool('workforce_session_revoke','Close a pending or accepted session immediately to new jobs and commissioning. Either participant may revoke; existing native turns are not cancelled.',{sessionId:id},['sessionId']),
  tool('workforce_inbox','List your own work sessions and legacy requests, newest first. Use workforce_session_read for child jobs.',{},[],true),
@@ -48,6 +51,9 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
   PRIMARY KEY(request_id,subject,stage)
  );
  CREATE TABLE IF NOT EXISTS work_sessions(session_id TEXT PRIMARY KEY);
+ CREATE TABLE IF NOT EXISTS work_session_admission(
+  session_id TEXT PRIMARY KEY, status TEXT NOT NULL, reason TEXT NOT NULL, observed_at INTEGER NOT NULL
+ );
  CREATE TABLE IF NOT EXISTS work_session_jobs(request_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS work_session_children ON work_session_jobs(session_id);
  DROP TRIGGER IF EXISTS workforce_notify_offer;
@@ -91,7 +97,24 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  const executionRead=db.prepare('SELECT receipt FROM work_request_execution WHERE request_id=?');
  const executionWrite=db.prepare('INSERT INTO work_request_execution VALUES(?,?) ON CONFLICT(request_id) DO UPDATE SET receipt=excluded.receipt');
  const executionFor=r=>{const e=executionRead.get(r.request_id);return e?JSON.parse(e.receipt):null;};
- const view=r=>{const d=decisionRead.get(r.request_id);return {...summary(r),brief:r.brief,briefDigest:r.brief_digest,report:r.report,executionReceipt:executionFor(r),
+ const admissionRead=db.prepare('SELECT * FROM work_session_admission WHERE session_id=?');
+ const admissionWrite=db.prepare('INSERT INTO work_session_admission VALUES(?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET status=excluded.status,reason=excluded.reason,observed_at=excluded.observed_at');
+ const admissionFor=id=>{
+   const a=admissionRead.get(id);
+   if(!a)return {status:'unknown',reason:'admission_required',observedAt:null};
+   const status=a.status==='available'&&now()-a.observed_at>=admissionTtl?'stale':a.status;
+   return {status,reason:status==='stale'?'admission_refresh_required':a.reason,observedAt:new Date(a.observed_at).toISOString()};
+ };
+ const blockedResult=id=>result({status:'admission_denied',sessionId:id,admission:admissionFor(id)},true);
+ function recordAdmission(root,status,reason){
+   db.exec('BEGIN IMMEDIATE');
+   try{
+     admissionWrite.run(root.request_id,status,reason,now());
+     if(status==='blocked')db.prepare("INSERT OR IGNORE INTO work_notification_outbox(request_id,subject,stage) VALUES(?,?,'pending')").run(root.request_id,root.sender);
+     db.exec('COMMIT');
+   }catch(e){db.exec('ROLLBACK');throw e;}
+ }
+ const view=r=>{const d=decisionRead.get(r.request_id);return {...summary(r),brief:r.brief,briefDigest:r.brief_digest,report:r.report,executionReceipt:executionFor(r),...(isSession(r)?{admission:admissionFor(r.request_id)}:{}),
    decisionReceipt:d?{requestId:d.request_id,issuer:d.issuer,subject:d.recipient,briefDigest:d.brief_digest,decision:d.decision,method:d.method,decidedAt:new Date(d.decided_at).toISOString()}:null};};
  const err=status=>result({status},true);
  const change=db.prepare('UPDATE work_requests SET status=?,report=?,updated_at=? WHERE request_id=? AND issuer=? AND status=? AND sender=? AND recipient=?');
@@ -114,7 +137,33 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
    }catch{db.exec('ROLLBACK');return err('work_request_unavailable');}
  }
  const nativeOps=new Set(['workforce_execute','workforce_execution','workforce_resume']);
- const busy=new Set();
+ const busy=new Set(), admissionBusy=new Set();
+ async function refreshAdmission(c,root,own){
+   if(root.recipient!==c.subject||root.status!=='accepted'||!own?.callTool)return err('not_authorised');
+   const d=decisionRead.get(root.request_id);
+   if(!d||d.decision!=='accept'||d.recipient!==c.subject||d.issuer!==c.issuer||d.brief_digest!==root.brief_digest)return err('not_authorised');
+   const prior=admissionRead.get(root.request_id);
+   if(prior&&now()-prior.observed_at<admissionCooldown)return result({sessionId:root.request_id,admission:admissionFor(root.request_id)},prior.status!=='available');
+   if(admissionBusy.has(root.request_id))return err('admission_in_progress');
+   admissionBusy.add(root.request_id);
+   try{
+     let status='unknown',reason='admission_unavailable';
+     try{
+       const response=await own.callTool(c,{name:'account_usage',arguments:{}});
+       const n=response?.structuredContent;
+       if(!response?.isError&&n?.available===true&&n.accountIdentified===true){
+         if(n.status==='ordinary_allowed'){status='available';reason='native_admitted';}
+         else if(blockedReasons.has(n.status)){status='blocked';reason=n.status;}
+       }
+     }catch{}
+     if(!allowed(c)||find(c,root.request_id)?.status!=='accepted')return err('session_not_active');
+     // A native failure observed during this async probe wins over its result.
+     const current=admissionRead.get(root.request_id);
+     if(current?.observed_at!==prior?.observed_at)return result({sessionId:root.request_id,admission:admissionFor(root.request_id)},current?.status!=='available');
+     recordAdmission(root,status,reason);
+     return result({sessionId:root.request_id,admission:admissionFor(root.request_id)},status!=='available');
+   }finally{admissionBusy.delete(root.request_id);}
+ }
  async function executeOwn(c,r,name,own){
    if(!allowed(c)||r.recipient!==c.subject||!['accepted','completed','failed'].includes(r.status)||!own?.callTool)return err('not_authorised');
    if(isSession(r))return err('session_requires_job');
@@ -143,10 +192,15 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      // Native broker independently validates the original recipient's bearer and
      // project access. Store only native receipt identifiers/status; the full
      // result remains private until the recipient explicitly reports it.
-     const receipt={requestId:n.requestId,projectId:n.projectId,status:n.status,threadId:n.threadId??null,turnId:n.turnId??null,...(typeof n.turnStatus==='string'?{turnStatus:n.turnStatus}:{}),...(n.status==='pending'?{reason:n.reason??null,resumable:n.resumable===true}:{})};
+     const receipt={requestId:n.requestId,projectId:n.projectId,status:n.status,threadId:n.threadId??null,turnId:n.turnId??null,...(typeof n.turnStatus==='string'?{turnStatus:n.turnStatus}:{}),...(blockedReasons.has(n.failureCode)?{failureCode:n.failureCode}:{}),...(n.status==='pending'?{reason:n.reason??null,resumable:n.resumable===true}:{})};
      if(previous?.threadId&&receipt.threadId!==previous.threadId||previous?.turnId&&receipt.turnId!==previous.turnId)return err('native_receipt_conflict');
      executionWrite.run(r.request_id,JSON.stringify(receipt));
-     return result({...receipt,...(name==='workforce_execution'&&typeof n.output==='string'?{output:n.output}:{})},out.isError===true);
+     const reason=blockedReasons.has(n.failureCode)?n.failureCode:blockedReasons.has(n.reason)?n.reason:blockedReasons.has(n.status)?n.status:null;
+     if(session&&reason&&find(c,sessionId)?.status==='accepted')recordAdmission(session,'blocked',reason);
+     // Native admission already checked the actual worker; a successful start
+     // or resume refreshes the session observation without a third RPC.
+     else if(session&&['workforce_execute','workforce_resume'].includes(name)&&n.status==='accepted'&&n.turnId&&find(c,sessionId)?.status==='accepted'&&admissionFor(sessionId).status!=='blocked')recordAdmission(session,'available','native_admitted');
+     return result({...receipt,...(session?{admission:admissionFor(sessionId)}:{}),...(name==='workforce_execution'&&typeof n.output==='string'?{output:n.output}:{})},out.isError===true||Boolean(reason)||n.turnStatus==='failed'||n.turnStatus==='interrupted');
    }catch{return err('native_execution_unavailable');}finally{busy.delete(r.request_id);}
  }
  const names=new Set(definitions.map(t=>t.name));
@@ -190,6 +244,11 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
       const rows=db.prepare('SELECT r.* FROM work_requests r JOIN work_session_jobs j ON j.request_id=r.request_id WHERE j.session_id=? ORDER BY r.created_at,r.request_id LIMIT 101 OFFSET ?').all(root.request_id,a.offset??0);
       return result({...view(root),jobs:rows.slice(0,100).map(r=>({...summary(r),executionReceipt:executionFor(r)})),more:rows.length>100,nextOffset:rows.length>100?(a.offset??0)+100:null});
     }
+    if(name==='workforce_session_admission'&&exact(a,['sessionId'])&&uuid(a.sessionId)){
+      const root=find(c,a.sessionId);
+      if(!root||!isSession(root))return err('not_found');
+      return refreshAdmission(c,root,own);
+    }
     if(name==='workforce_session_revoke'&&exact(a,['sessionId'])&&uuid(a.sessionId)){
       const root=find(c,a.sessionId);if(!root||!isSession(root))return err('not_found');
       if(root.status==='cancelled')return result(view(root));
@@ -206,6 +265,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
       try{
         const previous=read.get(a.requestId,policy.issuer);
         if(!previous){
+          if(admissionFor(root.request_id).status!=='available'){db.exec('ROLLBACK');return blockedResult(root.request_id);}
           db.prepare('INSERT INTO work_session_jobs VALUES(?,?)').run(a.requestId,root.request_id);
           db.prepare("INSERT INTO work_requests VALUES(?,?,?,?,?,?,?,'accepted',NULL,?,?)").run(a.requestId,root.issuer,root.sender,root.recipient,root.project_ref,a.brief,h,at,at);
         }
