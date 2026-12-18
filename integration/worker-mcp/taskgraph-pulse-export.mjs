@@ -2,6 +2,7 @@
 // Only an expressly opted-in, independently accepted Atlas task is eligible.
 import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
+import {realpathSync} from 'node:fs';
 import {validTaskGraph,taskGraphEvidence} from './taskgraph-binding.mjs';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const integer=n=>Number.isSafeInteger(n)&&n>=0;
@@ -42,7 +43,7 @@ export async function exportPulsePage({databasePath,cursor=0,limit=100}){
   return {schemaVersion:1,records,nextCursor:events.at(-1)?.sequence??cursor,more:events.length===limit};
  }finally{db.close()}
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href){
  const cursor=Number(process.argv[2]??0);
  const databasePath='/var/lib/private/atlas-codex-workforce/work-requests.sqlite';
  console.log(JSON.stringify(await exportPulsePage({databasePath,cursor})));

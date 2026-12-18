@@ -4,6 +4,7 @@ import {promisify} from 'node:util';
 import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';
 import {dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {realpathSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const exec=promisify(execFile);
 const origin='http://127.0.0.1:18770';
@@ -74,4 +75,4 @@ async function run(){
  }
  console.log(JSON.stringify({status:'ok',cursor,published}));
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await run();
+if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href)await run();
