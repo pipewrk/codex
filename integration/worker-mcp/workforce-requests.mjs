@@ -40,6 +40,31 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  CREATE TABLE IF NOT EXISTS work_request_execution(
   request_id TEXT PRIMARY KEY REFERENCES work_requests(request_id), receipt TEXT NOT NULL
  );
+ CREATE TABLE IF NOT EXISTS work_notification_outbox(
+  request_id TEXT NOT NULL, subject TEXT NOT NULL, stage TEXT NOT NULL, acknowledged INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(request_id,subject,stage)
+ );
+ CREATE TRIGGER IF NOT EXISTS workforce_notify_offer AFTER INSERT ON work_requests
+ BEGIN INSERT OR IGNORE INTO work_notification_outbox(request_id,subject,stage) VALUES(NEW.request_id,NEW.recipient,'offered'); END;
+ CREATE TRIGGER IF NOT EXISTS workforce_notify_decision AFTER UPDATE OF status ON work_requests
+ WHEN OLD.status<>NEW.status AND NEW.status IN ('accepted','declined','cancelled','completed','failed')
+ BEGIN
+ INSERT OR IGNORE INTO work_notification_outbox(request_id,subject,stage) VALUES(NEW.request_id,
+ CASE WHEN NEW.status='cancelled' THEN NEW.recipient ELSE NEW.sender END,
+ CASE WHEN NEW.status IN ('completed','failed') THEN 'reported' ELSE NEW.status END);
+ END;
+ CREATE TRIGGER IF NOT EXISTS workforce_notify_execution_insert AFTER INSERT ON work_request_execution
+ WHEN json_extract(NEW.receipt,'$.status') IN ('accepted','pending') OR json_extract(NEW.receipt,'$.turnStatus') IN ('completed','failed','interrupted')
+ BEGIN INSERT OR IGNORE INTO work_notification_outbox(request_id,subject,stage)
+ SELECT NEW.request_id,sender,CASE WHEN json_extract(NEW.receipt,'$.turnStatus')='completed' THEN 'completed'
+ WHEN json_extract(NEW.receipt,'$.turnStatus') IN ('failed','interrupted') THEN 'failed'
+ WHEN json_extract(NEW.receipt,'$.status')='pending' THEN 'pending' ELSE 'started' END FROM work_requests WHERE request_id=NEW.request_id; END;
+ CREATE TRIGGER IF NOT EXISTS workforce_notify_execution_update AFTER UPDATE OF receipt ON work_request_execution
+ WHEN json_extract(NEW.receipt,'$.status') IN ('accepted','pending') OR json_extract(NEW.receipt,'$.turnStatus') IN ('completed','failed','interrupted')
+ BEGIN INSERT OR IGNORE INTO work_notification_outbox(request_id,subject,stage)
+ SELECT NEW.request_id,sender,CASE WHEN json_extract(NEW.receipt,'$.turnStatus')='completed' THEN 'completed'
+ WHEN json_extract(NEW.receipt,'$.turnStatus') IN ('failed','interrupted') THEN 'failed'
+ WHEN json_extract(NEW.receipt,'$.status')='pending' THEN 'pending' ELSE 'started' END FROM work_requests WHERE request_id=NEW.request_id; END;
  CREATE INDEX IF NOT EXISTS request_sender ON work_requests(issuer,sender,updated_at);
  CREATE INDEX IF NOT EXISTS request_recipient ON work_requests(issuer,recipient,updated_at);`);
  const bySubject=s=>policy.members.find(m=>m.subject===s);
@@ -108,6 +133,8 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  const names=new Set(definitions.map(t=>t.name));
  return {
   names,close:()=>db.close(),
+  pendingNotifications(){if(!isCurrent())return [];return db.prepare('SELECT request_id AS requestId,subject,stage FROM work_notification_outbox WHERE acknowledged=0 ORDER BY rowid LIMIT 32').all().filter(e=>bySubject(e.subject)).map(e=>({...e}));},
+  acknowledgeNotification(e){db.prepare('UPDATE work_notification_outbox SET acknowledged=1 WHERE request_id=? AND subject=? AND stage=?').run(e.requestId,e.subject,e.stage);},
   decideInBrowser:(c,args)=>decide(c,args,'browser'),
   async listTools(c){return {tools:allowed(c)?definitions:[]}},
   async callTool(c,{name,arguments:a={}}={},own=null){

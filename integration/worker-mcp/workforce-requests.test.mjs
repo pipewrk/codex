@@ -183,3 +183,24 @@ test('accepted recipient commissions exact native project and brief using only o
   assert.equal(calls.length,3);
  }finally{w.close();}
 });
+
+test('notification outbox follows durable assignment transitions and retries unacknowledged delivery',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'workforce-notify-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const opts={databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true};
+ let w=createWorkforceRequests(opts);
+ const requestId=randomUUID(),args={requestId,recipient:'b',projectRef:'native-project-id',brief:'Private project review'};
+ const {publishWorkNotifications}=await import('./workforce-notifications.mjs');
+ try{
+  await invoke(w,a,'workforce_request',args);
+  await invoke(w,a,'workforce_request',args);
+  assert.deepEqual(w.pendingNotifications(),[{requestId,subject:b.subject,stage:'offered'}]);
+  await publishWorkNotifications(w,async()=>false);
+  w.close();w=createWorkforceRequests(opts);
+  assert.equal(w.pendingNotifications().length,1);
+  await publishWorkNotifications(w,async e=>{assert.equal(e.subject,b.subject);assert.equal(e.brief,undefined);return true;});
+  assert.deepEqual(w.pendingNotifications(),[]);
+  await invoke(w,b,'workforce_accept',{requestId,decision:'accept'});
+  assert.deepEqual(w.pendingNotifications(),[{requestId,subject:a.subject,stage:'accepted'}]);
+ }finally{w.close();}
+});

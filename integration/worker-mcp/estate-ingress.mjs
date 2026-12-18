@@ -2,6 +2,7 @@ import {operations} from './operations.mjs';
 // The ingress owns voluntary work-request receipts, not any inference identity.
 // Existing native operations continue through the caller's own private broker.
 import {join} from 'node:path';
+import {publishWorkNotifications} from './workforce-notifications.mjs';
 import {createWorkerMcpHttp} from './http.mjs';
 import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
 import {readIdentityPolicy,currentIdentityPolicy,memberForSubject,brokerSocket} from './identity-policy.mjs';
@@ -28,4 +29,6 @@ if(process.env.LISTEN_FDS){
  if(process.env.LISTEN_PID!==String(process.pid)||process.env.LISTEN_FDS!=='1')throw Error('Invalid workforce browser socket activation');
  createWorkforceBrowser({requests:local,authenticate:createWorkforceHubAuthenticator({policy,isCurrent})}).listen({fd:3});
 }
+const notificationTimer=setInterval(()=>publishWorkNotifications(local).catch(()=>{}),1000);
+notificationTimer.unref();
 server.listen(18846,'127.0.0.1',()=>console.log('Codex MCP listening on loopback 18846'));
