@@ -159,9 +159,12 @@ test('accepted recipient commissions exact native project and brief using only o
  };
  const call=(c,n,args={requestId})=>composeIngressTools(w,broker).callTool(c,{name:n,arguments:args});
  try{
-  await call(a,'workforce_request',{requestId,recipient:'b',projectRef,brief});
-  assert.equal((await call(b,'workforce_execute')).isError,true);
-  await call(b,'workforce_accept',{requestId,decision:'accept'});
+  const sessionId=randomUUID();
+  await call(a,'workforce_request',{requestId:sessionId,recipient:'b',projectRef,brief:'Read-only review session'});
+  assert.equal((await call(b,'workforce_execute',{requestId:sessionId})).isError,true);
+  await call(b,'workforce_accept',{requestId:sessionId,decision:'accept'});
+  assert.equal((await call(b,'workforce_execute',{requestId:sessionId})).isError,true);
+  await call(a,'workforce_session_job',{requestId,sessionId,brief});
   assert.equal((await call(a,'workforce_execute')).isError,true);
   assert.equal((await call(c,'workforce_execute')).isError,true);
   assert.equal((await call(b,'workforce_execute',{requestId,brief:'changed'})).isError,true);
@@ -202,5 +205,65 @@ test('notification outbox follows durable assignment transitions and retries una
   assert.deepEqual(w.pendingNotifications(),[]);
   await invoke(w,b,'workforce_accept',{requestId,decision:'accept'});
   assert.deepEqual(w.pendingNotifications(),[{requestId,subject:a.subject,stage:'accepted'}]);
+ }finally{w.close();}
+});
+
+test('one durable session decision, silent repeated jobs, scoped revocation and consolidated close',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'workforce-session-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const opts={databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true};
+ let w=createWorkforceRequests(opts);
+ const call=(c,n,x)=>invoke(w,c,n,x);
+ const sessionId=randomUUID(),projectRef='native-project',requestId=randomUUID();
+ try{
+  const open={requestId:sessionId,recipient:'b',projectRef,brief:'Review project documentation'};
+  assert.equal((await call(a,'workforce_request',open)).structuredContent.kind,'session');
+  assert.equal((await call(a,'workforce_request',{...open,requestId:randomUUID()})).structuredContent.status,'active_session_exists');
+  assert.equal((await call(a,'workforce_session_job',{requestId,sessionId,brief:'Review A'})).structuredContent.status,'session_not_active');
+  assert.equal((await call(b,'workforce_accept',{requestId:sessionId,decision:'accept'})).structuredContent.status,'accepted');
+  for(const e of w.pendingNotifications())w.acknowledgeNotification(e);
+  w.close();w=createWorkforceRequests(opts);
+  const job={requestId,sessionId,brief:'Review A'};
+  assert.equal((await call(a,'workforce_session_job',job)).structuredContent.status,'accepted');
+  assert.equal((await call(a,'workforce_session_job',job)).structuredContent.kind,'job');
+  assert.equal((await call(a,'workforce_session_job',{...job,brief:'Changed'})).isError,true);
+  assert.equal((await call(a,'workforce_session_job',{...job,projectRef:'other'})).isError,true);
+  assert.equal((await call(c,'workforce_session_job',{...job,requestId:randomUUID()})).isError,true);
+  assert.equal((await call(b,'workforce_accept',{requestId,decision:'accept'})).isError,true);
+  assert.equal((await call(b,'workforce_report',{requestId:sessionId,outcome:'completed',report:'premature'})).structuredContent.status,'session_has_open_jobs');
+  await call(b,'workforce_report',{requestId,outcome:'completed',report:'Reviewed A'});
+  const next={requestId:randomUUID(),sessionId,brief:'Review B'};
+  await call(a,'workforce_session_job',next);
+  assert.deepEqual(w.pendingNotifications(),[]);
+  assert.equal((await call(c,'workforce_session_read',{sessionId})).isError,true);
+  assert.equal((await call(b,'workforce_session_read',{sessionId})).structuredContent.jobs.length,2);
+  assert.equal((await call(b,'workforce_session_revoke',{sessionId})).structuredContent.status,'cancelled');
+  assert.equal((await call(a,'workforce_session_job',{...next,requestId:randomUUID()})).structuredContent.status,'session_not_active');
+  const own={callTool:async()=>{throw Error('must not dispatch');}};
+  assert.equal((await w.callTool(b,{name:'workforce_execute',arguments:{requestId:next.requestId}},own)).structuredContent.status,'session_not_active');
+  assert.ok(w.pendingNotifications().every(e=>e.requestId===sessionId&&e.stage==='cancelled'));
+  assert.equal(w.pendingNotifications().length,2);
+ }finally{w.close();}
+});
+
+test('100 routine child jobs emit no notifications; only consolidated session completion',async()=>{
+ const w=createWorkforceRequests({databasePath:':memory:',policy,isCurrent:()=>true});
+ const call=(c,n,x)=>invoke(w,c,n,x);
+ try{
+  const sessionId=randomUUID();
+  await call(a,'workforce_request',{requestId:sessionId,recipient:'b',projectRef:'project',brief:'Review documentation'});
+  await call(b,'workforce_accept',{requestId:sessionId,decision:'accept'});
+  for(const e of w.pendingNotifications())w.acknowledgeNotification(e);
+  for(let i=0;i<105;i++){
+    const requestId=randomUUID();
+    assert.equal((await call(a,'workforce_session_job',{requestId,sessionId,brief:'Review file '+i})).structuredContent.status,'accepted');
+    assert.equal((await call(b,'workforce_report',{requestId,outcome:'completed',report:'Reviewed'})).structuredContent.status,'completed');
+  }
+  assert.deepEqual(w.pendingNotifications(),[]);
+  assert.equal((await call(b,'workforce_inbox',{})).structuredContent.requests.length,1);
+  const first=(await call(b,'workforce_session_read',{sessionId})).structuredContent;
+  assert.equal(first.jobs.length,100);assert.equal(first.nextOffset,100);
+  assert.equal((await call(b,'workforce_session_read',{sessionId,offset:100})).structuredContent.jobs.length,5);
+  assert.equal((await call(b,'workforce_report',{requestId:sessionId,outcome:'completed',report:'Reviewed all 105 files'})).structuredContent.status,'completed');
+  assert.deepEqual(w.pendingNotifications(),[{requestId:sessionId,subject:a.subject,stage:'completed'}]);
  }finally{w.close();}
 });

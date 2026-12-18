@@ -192,3 +192,25 @@ receipt idempotency remain enforced by the existing member broker. No
 credential substitution, automatic account routing or execution on Hub
 acceptance is introduced. A live two-person journey remains necessary to
 qualify independent execution and reporting.
+
+### Session-scoped workforce collaboration
+
+New `workforce_request` calls open a durable project session. Its immutable
+objective, commissioner, recipient and exact native project ID are accepted
+once by the recipient through Hub or MCP. A second active session for the
+same directed participant pair and project returns the existing session ID.
+`workforce_session_job` adds an immutable child brief under that ID, without
+another acceptance or Telegram notification. `workforce_session_read`
+provides participant-scoped paginated job and native receipt summaries.
+The root is never executable. Children use the recipient's own authenticated
+native broker; the session does not grant provider or project permissions.
+Either participant may revoke the session via `workforce_session_revoke`.
+New jobs, execution and resume are denied after revocation; already issued
+native calls may finish. The recipient closes the session via
+`workforce_report` on the root when all children are terminal. Routine child
+events remain in the ledger. Only the session invitation, decision, one
+pending alert and terminal session events are sent to Communications.
+Pocket ID authentication remains independently validated; session consent
+survives sign-in/token renewal but never bypasses it. The objective is a
+human-agreed scope; native project admission and read-only execution enforce
+the technical boundary.

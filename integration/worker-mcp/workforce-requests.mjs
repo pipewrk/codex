@@ -12,10 +12,13 @@ const id={type:'string',format:'uuid'};
 const str=maxLength=>({type:'string',minLength:1,maxLength});
 const definitions=[
  tool('workforce_members','List enrolled workforce member names for voluntary project work requests. No inference usage, account details or readiness inference.',{},[],true),
- tool('workforce_request','Send a new project work request to an explicitly chosen independent colleague. Shares the brief with that recipient. Does not grant project access or execute anything.',{requestId:id,recipient:str(32),projectRef:str(256),brief:str(16000)},['requestId','recipient','projectRef','brief']),
- tool('workforce_inbox','List your own incoming and outgoing work requests, newest first. Requests do not grant native access.',{},[],true),
+ tool('workforce_request','Open a durable read-only project work session with an explicitly chosen colleague. The brief defines the session objective. The recipient accepts once; subsequent jobs use workforce_session_job. Does not grant native access or execute anything.',{requestId:id,recipient:str(32),projectRef:str(128),brief:str(16000)},['requestId','recipient','projectRef','brief']),
+ tool('workforce_session_job','Add a silent job to an accepted work session. The session fixes the participants and native project. The recipient still controls execution.',{requestId:id,sessionId:id,brief:str(16000)},['requestId','sessionId','brief']),
+ tool('workforce_session_read','Read a participant-visible work session and its job summaries, paginated.',{sessionId:id,offset:{type:'integer',minimum:0,maximum:1000000}},['sessionId'],true),
+ tool('workforce_session_revoke','Close a pending or accepted session immediately to new jobs and commissioning. Either participant may revoke; existing native turns are not cancelled.',{sessionId:id},['sessionId']),
+ tool('workforce_inbox','List your own work sessions and legacy requests, newest first. Use workforce_session_read for child jobs.',{},[],true),
  tool('workforce_read','Read a work request you sent or received, including voluntarily shared results.',{requestId:id},['requestId'],true),
- tool('workforce_accept','Personally accept or decline a request addressed to you after independently confirming you are authorised to undertake that project work. Does not start inference or grant access.',{requestId:id,decision:{type:'string',enum:['accept','decline']}},['requestId','decision']),
+ tool('workforce_accept','Personally accept or decline a work session addressed to you after confirming its objective and project permissions. Child jobs inherit session acceptance, not native access.',{requestId:id,decision:{type:'string',enum:['accept','decline']}},['requestId','decision']),
  tool('workforce_execute','As the accepting recipient, personally commission the exact accepted brief in your own authorised native project. No other member can execute it and no account is selected or switched.',{requestId:id},['requestId']),
  tool('workforce_execution','As the accepting recipient, retrieve the original native execution status and output. Only status and native receipt identifiers are shared with the request sender.',{requestId:id},['requestId'],true),
  tool('workforce_resume','As the accepting recipient, resume your own previously pending native execution. The original project, brief and worker remain fixed.',{requestId:id},['requestId']),
@@ -44,27 +47,34 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
   request_id TEXT NOT NULL, subject TEXT NOT NULL, stage TEXT NOT NULL, acknowledged INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(request_id,subject,stage)
  );
- CREATE TRIGGER IF NOT EXISTS workforce_notify_offer AFTER INSERT ON work_requests
+ CREATE TABLE IF NOT EXISTS work_sessions(session_id TEXT PRIMARY KEY);
+ CREATE TABLE IF NOT EXISTS work_session_jobs(request_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS work_session_children ON work_session_jobs(session_id);
+ DROP TRIGGER IF EXISTS workforce_notify_offer;
+ DROP TRIGGER IF EXISTS workforce_notify_decision;
+ DROP TRIGGER IF EXISTS workforce_notify_execution_insert;
+ DROP TRIGGER IF EXISTS workforce_notify_execution_update;
+ CREATE TRIGGER workforce_notify_offer AFTER INSERT ON work_requests WHEN EXISTS(SELECT 1 FROM work_sessions WHERE session_id=NEW.request_id)
  BEGIN INSERT OR IGNORE INTO work_notification_outbox(request_id,subject,stage) VALUES(NEW.request_id,NEW.recipient,'offered'); END;
- CREATE TRIGGER IF NOT EXISTS workforce_notify_decision AFTER UPDATE OF status ON work_requests
- WHEN OLD.status<>NEW.status AND NEW.status IN ('accepted','declined','cancelled','completed','failed')
+ CREATE TRIGGER workforce_notify_decision AFTER UPDATE OF status ON work_requests
+ WHEN EXISTS(SELECT 1 FROM work_sessions WHERE session_id=NEW.request_id) AND OLD.status<>NEW.status AND NEW.status IN ('accepted','declined','cancelled','completed','failed')
  BEGIN
  INSERT OR IGNORE INTO work_notification_outbox(request_id,subject,stage) VALUES(NEW.request_id,
- CASE WHEN NEW.status='cancelled' THEN NEW.recipient ELSE NEW.sender END,
- CASE WHEN NEW.status IN ('completed','failed') THEN 'reported' ELSE NEW.status END);
+ NEW.sender,
+ NEW.status);
+ INSERT OR IGNORE INTO work_notification_outbox(request_id,subject,stage)
+ SELECT NEW.request_id,NEW.recipient,'cancelled' WHERE NEW.status='cancelled';
  END;
- CREATE TRIGGER IF NOT EXISTS workforce_notify_execution_insert AFTER INSERT ON work_request_execution
- WHEN json_extract(NEW.receipt,'$.status') IN ('accepted','pending') OR json_extract(NEW.receipt,'$.turnStatus') IN ('completed','failed','interrupted')
+ CREATE TRIGGER workforce_notify_execution_insert AFTER INSERT ON work_request_execution
+ WHEN json_extract(NEW.receipt,'$.status')='pending'
  BEGIN INSERT OR IGNORE INTO work_notification_outbox(request_id,subject,stage)
- SELECT NEW.request_id,sender,CASE WHEN json_extract(NEW.receipt,'$.turnStatus')='completed' THEN 'completed'
- WHEN json_extract(NEW.receipt,'$.turnStatus') IN ('failed','interrupted') THEN 'failed'
- WHEN json_extract(NEW.receipt,'$.status')='pending' THEN 'pending' ELSE 'started' END FROM work_requests WHERE request_id=NEW.request_id; END;
- CREATE TRIGGER IF NOT EXISTS workforce_notify_execution_update AFTER UPDATE OF receipt ON work_request_execution
- WHEN json_extract(NEW.receipt,'$.status') IN ('accepted','pending') OR json_extract(NEW.receipt,'$.turnStatus') IN ('completed','failed','interrupted')
+ SELECT j.session_id,s.sender,'pending' FROM work_session_jobs j JOIN work_requests s ON s.request_id=j.session_id
+ WHERE j.request_id=NEW.request_id AND s.status='accepted'; END;
+ CREATE TRIGGER workforce_notify_execution_update AFTER UPDATE OF receipt ON work_request_execution
+ WHEN json_extract(NEW.receipt,'$.status')='pending'
  BEGIN INSERT OR IGNORE INTO work_notification_outbox(request_id,subject,stage)
- SELECT NEW.request_id,sender,CASE WHEN json_extract(NEW.receipt,'$.turnStatus')='completed' THEN 'completed'
- WHEN json_extract(NEW.receipt,'$.turnStatus') IN ('failed','interrupted') THEN 'failed'
- WHEN json_extract(NEW.receipt,'$.status')='pending' THEN 'pending' ELSE 'started' END FROM work_requests WHERE request_id=NEW.request_id; END;
+ SELECT j.session_id,s.sender,'pending' FROM work_session_jobs j JOIN work_requests s ON s.request_id=j.session_id
+ WHERE j.request_id=NEW.request_id AND s.status='accepted'; END;
  CREATE INDEX IF NOT EXISTS request_sender ON work_requests(issuer,sender,updated_at);
  CREATE INDEX IF NOT EXISTS request_recipient ON work_requests(issuer,recipient,updated_at);`);
  const bySubject=s=>policy.members.find(m=>m.subject===s);
@@ -72,7 +82,11 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  const allowed=c=>c?.issuer===policy.issuer&&Boolean(bySubject(c.subject))&&isCurrent();
  const read=db.prepare('SELECT * FROM work_requests WHERE request_id=? AND issuer=?');
  const find=(c,r)=>{const row=read.get(r,policy.issuer);return row&&(row.sender===c.subject||row.recipient===c.subject)?row:null};
- const summary=r=>({requestId:r.request_id,projectRef:r.project_ref,sender:bySubject(r.sender)?.username??'former-member',recipient:bySubject(r.recipient)?.username??'former-member',status:r.status,createdAt:new Date(r.created_at).toISOString(),updatedAt:new Date(r.updated_at).toISOString()});
+ const rootRead=db.prepare('SELECT session_id FROM work_sessions WHERE session_id=?');
+ const jobRead=db.prepare('SELECT session_id FROM work_session_jobs WHERE request_id=?');
+ const isSession=r=>Boolean(rootRead.get(r.request_id));
+ const sessionOf=r=>jobRead.get(r.request_id)?.session_id??null;
+ const summary=r=>({requestId:r.request_id,kind:isSession(r)?'session':sessionOf(r)?'job':'legacy',sessionId:isSession(r)?r.request_id:sessionOf(r),projectRef:r.project_ref,sender:bySubject(r.sender)?.username??'former-member',recipient:bySubject(r.recipient)?.username??'former-member',status:r.status,createdAt:new Date(r.created_at).toISOString(),updatedAt:new Date(r.updated_at).toISOString()});
  const decisionRead=db.prepare('SELECT * FROM work_request_decisions WHERE request_id=?');
  const executionRead=db.prepare('SELECT receipt FROM work_request_execution WHERE request_id=?');
  const executionWrite=db.prepare('INSERT INTO work_request_execution VALUES(?,?) ON CONFLICT(request_id) DO UPDATE SET receipt=excluded.receipt');
@@ -88,7 +102,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
    db.exec('BEGIN IMMEDIATE');
    try {
      const r=find(c,requestId);
-     if(!r||r.recipient!==c.subject||(method==='browser'&&briefDigest!==r.brief_digest)){
+     if(!r||sessionOf(r)||r.recipient!==c.subject||(method==='browser'&&briefDigest!==r.brief_digest)){
        db.exec('ROLLBACK');return err('not_authorised');
      }
      if(r.status===next){db.exec('COMMIT');return result(view(r));}
@@ -103,8 +117,12 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  const busy=new Set();
  async function executeOwn(c,r,name,own){
    if(!allowed(c)||r.recipient!==c.subject||!['accepted','completed','failed'].includes(r.status)||!own?.callTool)return err('not_authorised');
-   const decision=decisionRead.get(r.request_id);
-   if(!decision||decision.decision!=='accept'||decision.recipient!==c.subject||decision.brief_digest!==r.brief_digest||decision.issuer!==c.issuer)return err('not_authorised');
+   if(isSession(r))return err('session_requires_job');
+   const sessionId=sessionOf(r),session=sessionId?find(c,sessionId):null;
+   if(sessionId&&(!session||!isSession(session)||session.sender!==r.sender||session.recipient!==r.recipient||session.project_ref!==r.project_ref))return err('not_authorised');
+   if(session&&name!=='workforce_execution'&&session.status!=='accepted')return err('session_not_active');
+   const authority=session??r,decision=decisionRead.get(authority.request_id);
+   if(!decision||decision.decision!=='accept'||decision.recipient!==c.subject||decision.brief_digest!==authority.brief_digest||decision.issuer!==c.issuer)return err('not_authorised');
    if(r.project_ref.length>128)return err('native_project_id_required');
    if(name!=='workforce_execution'&&r.status!=='accepted')return err('invalid_transition');
    if(busy.has(r.request_id))return err('execution_in_progress');
@@ -117,6 +135,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      const op=name==='workforce_execute'?'member_commission':name==='workforce_resume'?'member_resume':'member_result';
      const args=op==='member_commission'?{requestId:r.request_id,projectId:r.project_ref,brief:r.brief}:{requestId:r.request_id};
      if(!allowed(c))return err('not_authorised');
+     if(sessionId&&name!=='workforce_execution'&&find(c,sessionId)?.status!=='accepted')return err('session_not_active');
      const out=await own.callTool(c,{name:op,arguments:args});
      const n=out?.structuredContent;
      if(!n||n.requestId!==r.request_id||n.projectId!==r.project_ref||typeof n.status!=='string')return err('native_execution_unavailable');
@@ -133,7 +152,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  const names=new Set(definitions.map(t=>t.name));
  return {
   names,close:()=>db.close(),
-  pendingNotifications(){if(!isCurrent())return [];return db.prepare('SELECT request_id AS requestId,subject,stage FROM work_notification_outbox WHERE acknowledged=0 ORDER BY rowid LIMIT 32').all().filter(e=>bySubject(e.subject)).map(e=>({...e}));},
+  pendingNotifications(){if(!isCurrent())return [];return db.prepare('SELECT request_id AS requestId,subject,stage FROM work_notification_outbox WHERE acknowledged=0 AND EXISTS(SELECT 1 FROM work_sessions s WHERE s.session_id=work_notification_outbox.request_id) ORDER BY rowid LIMIT 32').all().filter(e=>bySubject(e.subject)).map(e=>({...e}));},
   acknowledgeNotification(e){db.prepare('UPDATE work_notification_outbox SET acknowledged=1 WHERE request_id=? AND subject=? AND stage=?').run(e.requestId,e.subject,e.stage);},
   decideInBrowser:(c,args)=>decide(c,args,'browser'),
   async listTools(c){return {tools:allowed(c)?definitions:[]}},
@@ -142,18 +161,58 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
    try{
     if(name==='workforce_members'&&exact(a,[]))return result({members:policy.members.map(m=>({username:m.username,isYou:m.subject===c.subject}))});
     if(name==='workforce_inbox'&&exact(a,[])){
-      const rows=db.prepare('SELECT * FROM work_requests WHERE issuer=? AND (sender=? OR recipient=?) ORDER BY updated_at DESC, request_id LIMIT 101').all(policy.issuer,c.subject,c.subject);
+      const rows=db.prepare('SELECT * FROM work_requests WHERE issuer=? AND (sender=? OR recipient=?) AND NOT EXISTS(SELECT 1 FROM work_session_jobs j WHERE j.request_id=work_requests.request_id) ORDER BY updated_at DESC, request_id LIMIT 101').all(policy.issuer,c.subject,c.subject);
       return result({requests:rows.slice(0,100).map(summary),more:rows.length>100});
     }
     if(name==='workforce_request'){
-      if(!exact(a,['requestId','recipient','projectRef','brief'])||!uuid(a.requestId)||!bounded(a.recipient,32)||!bounded(a.projectRef,256)||!bounded(a.brief,16000))return err('invalid_request');
+      if(!exact(a,['requestId','recipient','projectRef','brief'])||!uuid(a.requestId)||!bounded(a.recipient,32)||!bounded(a.projectRef,128)||!bounded(a.brief,16000))return err('invalid_request');
       const target=byName(a.recipient);
       if(!target||target.subject===c.subject)return err('recipient_unavailable');
       const h=digest([a.projectRef,a.brief,target.subject]),at=now();
-      // Atomic insert; repeated identical request cannot change recipient or brief.
-      db.prepare("INSERT OR IGNORE INTO work_requests VALUES(?,?,?,?,?,?,?,'pending',NULL,?,?)").run(a.requestId,policy.issuer,c.subject,target.subject,a.projectRef,a.brief,h,at,at);
+      // The original workforce_request shape now opens a session, not a job.
+      // A session root never commissions a native turn.
+      db.exec('BEGIN IMMEDIATE');
+      try{
+        const previous=read.get(a.requestId,policy.issuer);
+        if(!previous){
+          const active=db.prepare("SELECT r.request_id FROM work_requests r JOIN work_sessions s ON s.session_id=r.request_id WHERE r.issuer=? AND r.sender=? AND r.recipient=? AND r.project_ref=? AND r.status IN ('pending','accepted') LIMIT 1").get(policy.issuer,c.subject,target.subject,a.projectRef);
+          if(active){db.exec('ROLLBACK');return result({status:'active_session_exists',sessionId:active.request_id},true);}
+          db.prepare('INSERT INTO work_sessions VALUES(?)').run(a.requestId);
+          db.prepare("INSERT INTO work_requests VALUES(?,?,?,?,?,?,?,'pending',NULL,?,?)").run(a.requestId,policy.issuer,c.subject,target.subject,a.projectRef,a.brief,h,at,at);
+        }
+        db.exec('COMMIT');
+      }catch(e){db.exec('ROLLBACK');throw e;}
       const r=find(c,a.requestId);
-      return r&&r.sender===c.subject&&r.recipient===target.subject&&r.brief_digest===h?result(view(r)):err('request_conflict');
+      return r&&isSession(r)&&r.sender===c.subject&&r.recipient===target.subject&&r.brief_digest===h?result(view(r)):err('request_conflict');
+    }
+    if(name==='workforce_session_read'&&(exact(a,['sessionId'])||exact(a,['sessionId','offset'])&&Number.isSafeInteger(a.offset)&&a.offset>=0&&a.offset<=1000000)&&uuid(a.sessionId)){
+      const root=find(c,a.sessionId);if(!root||!isSession(root))return err('not_found');
+      const rows=db.prepare('SELECT r.* FROM work_requests r JOIN work_session_jobs j ON j.request_id=r.request_id WHERE j.session_id=? ORDER BY r.created_at,r.request_id LIMIT 101 OFFSET ?').all(root.request_id,a.offset??0);
+      return result({...view(root),jobs:rows.slice(0,100).map(r=>({...summary(r),executionReceipt:executionFor(r)})),more:rows.length>100,nextOffset:rows.length>100?(a.offset??0)+100:null});
+    }
+    if(name==='workforce_session_revoke'&&exact(a,['sessionId'])&&uuid(a.sessionId)){
+      const root=find(c,a.sessionId);if(!root||!isSession(root))return err('not_found');
+      if(root.status==='cancelled')return result(view(root));
+      if(!['pending','accepted'].includes(root.status))return err('invalid_transition');
+      if(change.run('cancelled',null,now(),root.request_id,root.issuer,root.status,root.sender,root.recipient).changes!==1)return err('request_changed');
+      return result(view(find(c,a.sessionId)));
+    }
+    if(name==='workforce_session_job'&&exact(a,['requestId','sessionId','brief'])&&uuid(a.requestId)&&uuid(a.sessionId)&&bounded(a.brief,16000)){
+      const root=find(c,a.sessionId);
+      if(!root||!isSession(root)||root.sender!==c.subject)return err('not_authorised');
+      if(root.status!=='accepted')return err('session_not_active');
+      const h=digest([root.project_ref,a.brief,root.recipient]),at=now();
+      db.exec('BEGIN IMMEDIATE');
+      try{
+        const previous=read.get(a.requestId,policy.issuer);
+        if(!previous){
+          db.prepare('INSERT INTO work_session_jobs VALUES(?,?)').run(a.requestId,root.request_id);
+          db.prepare("INSERT INTO work_requests VALUES(?,?,?,?,?,?,?,'accepted',NULL,?,?)").run(a.requestId,root.issuer,root.sender,root.recipient,root.project_ref,a.brief,h,at,at);
+        }
+        const r=find(c,a.requestId);
+        if(!r||sessionOf(r)!==root.request_id||r.brief_digest!==h){db.exec('ROLLBACK');return err('request_conflict');}
+        db.exec('COMMIT');return result(view(r));
+      }catch(e){db.exec('ROLLBACK');throw e;}
     }
     if(!uuid(a?.requestId))return err('invalid_request');
     const r=find(c,a.requestId);
@@ -165,6 +224,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
       return decide(c,a,'mcp');
     }else if(name==='workforce_report'&&exact(a,['requestId','outcome','report'])&&['completed','failed'].includes(a.outcome)&&bounded(a.report,16000)){
       if(r.recipient!==c.subject)return err('not_authorised');
+      if(isSession(r)&&db.prepare("SELECT 1 FROM work_session_jobs j JOIN work_requests r ON r.request_id=j.request_id WHERE j.session_id=? AND r.status='accepted' LIMIT 1").get(r.request_id))return err('session_has_open_jobs');
       next=a.outcome;report=a.report;from='accepted';
     }else if(name==='workforce_cancel'&&exact(a,['requestId'])){
       if(r.sender!==c.subject)return err('not_authorised');

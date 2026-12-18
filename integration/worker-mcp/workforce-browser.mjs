@@ -41,7 +41,12 @@ export function createWorkforceBrowser({requests,authenticate,now=Date.now}){
    if(req.url==='/read'){
     const out=await call(caller,'workforce_read',{requestId:input.requestId});
     if(out.isError)return result(res,404,{error:'not_found'});
-    const view=out.structuredContent;
+    let view=out.structuredContent;
+    if(view.kind==='session'){
+      const session=await call(caller,'workforce_session_read',{sessionId:view.requestId});
+      if(session.isError)return result(res,404,{error:'not_found'});
+      view=session.structuredContent;
+    }
     const members=await call(caller,'workforce_members');
     const own=members.structuredContent.members?.find(m=>m.isYou)?.username;
     if(view.status==='pending'&&view.recipient===own){
