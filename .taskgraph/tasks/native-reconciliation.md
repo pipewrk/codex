@@ -1,0 +1,50 @@
+---
+id: "native-reconciliation"
+title: "Resolve uncertain native receipts without replay"
+stage: "engineering"
+status: "proposed"
+priority: "normal"
+depends_on: []
+decision_dependencies: []
+conflicts_with: []
+updated_at: "2026-12-19"
+---
+
+# native-reconciliation: Resolve uncertain native receipts without replay
+
+## Objective
+
+Provide read-only native receipt reconciliation using original request, thread and turn correlation. Resume or release coordination claims only after authoritative evidence; make unavailable or ambiguous outcomes understandable.
+
+## Why this exists
+
+Persistent claims prevent duplicate effects but the supported operator resolution path is incomplete.
+
+## Inputs
+
+- [Original remediation register](../../docs/federated-workers-remediation.md): C02–C03, F04.
+- [Current reconciliation](../../docs/federated-workers-current.md).
+
+## In scope
+
+- Trace native client message correlation and retained receipt. Resolve uncertain effect using existing owner-scoped native readback; never infer nonexecution from missing output or automatically replay.
+
+## Out of scope
+
+- Unrelated estate permission changes, quota-based account substitution, mandatory TaskGraph for standalone work, and unqualified production migration.
+
+## Acceptance criteria
+
+- Lost response and restart leave one retained attempt; supported reconciliation reports conclusive native result or explicit unresolved state. No arbitrary force-release.
+
+## Verification
+
+- Test native readback, lost response, pending/revoked session and repeated reconciliation using isolated fixtures.
+
+## Work log
+
+19 December 2026 — Durable claims and conservative recovery deployed; conclusive native lookup/operator resolution remains open.
+
+## Handoff
+
+Continue from the native brief and original evidence. Do not infer human acceptance from deployment or test passes.

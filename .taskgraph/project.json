@@ -1,0 +1,33 @@
+{
+  "commands": [],
+  "externalReadingSources": [],
+  "graphs": [
+    {
+      "decisionsRoot": "decisions",
+      "governingReading": [
+        "README.md",
+        "docs/federated-workers.md",
+        "docs/federated-workers-remediation.md",
+        "docs/federated-workers-current.md"
+      ],
+      "id": "codex",
+      "label": "Codex federation",
+      "tasksRoot": "tasks"
+    }
+  ],
+  "localState": {
+    "root": ".taskgraph/local",
+    "tracking": "ignored"
+  },
+  "outputContractVersion": 2,
+  "planning": {
+    "root": ".taskgraph",
+    "tracking": "tracked"
+  },
+  "project": {
+    "id": "codex",
+    "label": "Codex federation and plugin integration"
+  },
+  "schemaVersion": 1,
+  "taskSchemaVersion": 2
+}

@@ -1,0 +1,65 @@
+# Current federation and plugin extraction programme
+
+19 December 2026. Reconciliation of the original 16–17 December plan,
+audit and remediation register with deployed integration revision
+2933b24f. This is not a replacement for the historical audit.
+
+## What exists
+
+- Stock native Codex client and App Server remain the execution authority.
+  Managed 0.178.0 distribution and native lifecycle changes have earlier
+  qualification evidence. Current separate member runtimes do not require
+  a single multi-account daemon.
+- Independently accepted work sessions, silent durable jobs, native
+  admission, original-recipient recovery and participant-visible results
+  are deployed. Queueing is independent of temporary execution availability.
+- Optional TaskGraph task/revision binding, delegated-session coordination
+  claims and consented Project Pulse evidence are implemented. Standalone
+  commissioning does not require a task graph. Native authority remains
+  authoritative; no second entitlement registry or per-job prompt.
+- 57 worker-MCP integration tests passed for 2933b24f. Actual independent
+  member execution and human review remain outstanding. The broader estate
+  delegation acceptance and its native dependencies remain separately owned.
+
+## What is still an experiment
+
+Compared with the release tag rust-v0.178.0 (fa33ba54), 2933b24f changes
+128 paths: 19 under codex-rs, 101 under integration, 7 under docs and the
+root README. Native diff: 3,127 additions and 264 deletions including
+tests, a typed-client example and Cargo.lock. The older upstream/main
+ref predates the release and is not the right patch-size baseline.
+
+| Component | Current disposition |
+| --- | --- |
+| Native account-bound thread lifecycle and Guardian ownership | Candidate native correctness improvements; reassess need under independent daemon architecture |
+| Native plugin store home projection | Candidate correctness fix; qualify stock equivalent |
+| Native ordinary-use admission and account usage attribution | Retain provider/native safeguards; evaluate stock equivalents |
+| estate-read typed upstream Rust client | Qualified read-only proof; not the production transport |
+| commission.mjs and workforce-binding.mjs | Test-only callers in current tree; compare with deployed member-work and workforce-requests before removal |
+| worker-mcp session, receipt, recovery and TaskGraph adapters | Useful deployed integration; extract portable parts, keep estate-specific authority outside Core |
+| release, feature-policy and runtime-inventory tooling | Operational infrastructure; qualify independent packaging and maintenance rather than discard |
+| Native plugin-host/extension API | Existing upstream surfaces; determine supported packaging seam through actual tests |
+
+The original audit explicitly warned against wholesale plugin extraction
+before stock-runtime comparison. No independent plugin distribution,
+stock-versus-extended equivalence result or final patch-removal decision
+exists yet. Preserve working production while testing isolated candidates.
+
+## Native plan
+
+The repository now carries its own tracked TaskGraph project. These are
+remaining-work briefs, not retrospective claims of accepted completion.
+
+- plugin-boundary: stock/extended compatibility and extension seam
+- native-correctness: retain only justified native fixes
+- portable-adapter: consolidate native client and portable orchestration
+- native-reconciliation: safe receipt resolution
+- commissioning-acceptance: actual independent participant journey
+- release-qualification: independent binary, policy and adapter releases
+- plugin-package: package after the actual prerequisites are qualified
+
+The [original checklist](federated-workers-remediation.md) remains the
+finding-level evidence index. Do not mechanically mark items done from
+related passing tests. The project graph tracks the current deliverables;
+the estate graph owns the broader cross-service acceptance. They are
+not duplicate execution ledgers or security gates.

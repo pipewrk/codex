@@ -22,7 +22,12 @@ Pocket ID establishes the commissioning principal and workforce membership. Exis
 
 ## Current implementation
 
-The live MCP endpoint offers explicitly direct member commissioning, native project discovery, pending assignment resumption and result retrieval. Its generic worker lifecycle requires an explicit authority resolver and has no implicit default-worker fallback. The production cross-member resolver and unassigned-work intake have not been activated. Native account contexts, scoped Guardian domains, durable receipts and rolling releases are independent supporting capabilities. Component qualification is not production workforce acceptance.
+See the [19 December reconciliation](federated-workers-current.md) and
+[repository-native TaskGraph](../.taskgraph/project.json) for current
+deployment, remaining plugin evaluation and the evidence boundary.
+The original delivery and acceptance criteria below remain historical
+planning context; do not interpret earlier pending implementation
+descriptions as the current deployed catalogue.
 
 ## What Codex already provides
 
