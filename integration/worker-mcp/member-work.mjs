@@ -13,10 +13,10 @@ const projectId=v=>typeof v==='string'&&v.length>0&&v.length<=128;
 const result=(v,isError=false)=>({structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}],isError});
 const tool=(name,description,properties,required,readOnlyHint)=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint,destructiveHint:false,idempotentHint:true,openWorldHint:false}});
 const definitions=[
-  tool('member_projects','List native project identifiers and names in your own authenticated runtime.',{},[],true),
+  tool('member_projects','List native project identifiers and names in your own authenticated runtime. Use member_project_context for applicable instructions before planning project work.',{},[],true),
   tool('member_project_context','Resolve complete governing instruction ancestry for a project in your own native runtime before deciding engineering work. Select a root index for a multi-root project; optional path is relative to that selected root. This is not permission to make changes.',
     {projectId:{type:'string'},rootIndex:{type:'integer',minimum:0,maximum:31},path:{type:'string',minLength:1,maxLength:4096}},['projectId'],true),
-  tool('member_commission','Commission a read-only engineering task in an authorised native project. If the assigned worker is temporarily unavailable before execution, retain the assignment as pending. Retain requestId for status and result retrieval.',
+  tool('member_commission','Commission a read-only engineering task in an authorised native project. Establish its applicable instructions with member_project_context before deciding the brief. If the assigned worker is temporarily unavailable before execution, retain the assignment as pending. Retain requestId for status and result retrieval.',
     {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000},requestId:{type:'string',format:'uuid'},taskgraph:taskGraphSchema},['projectId','brief','requestId'],false),
   tool('member_resume','Resume a pending assignment on its original authorised worker after capacity returns. Never changes its worker or retries an uncertain native submission.',
     {requestId:{type:'string',format:'uuid'}},['requestId'],false),

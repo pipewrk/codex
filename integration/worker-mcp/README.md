@@ -419,3 +419,20 @@ startup rather than choose a winner. Production had no historical bound
 jobs at this upgrade. Dispatched but unresolved claims require the
 original receipt to be reconciled; there is no administrative force-release
 tool. Existing direct and legacy standalone commissioning remains usable.
+
+## Native governing context
+
+The canonical AGENTS.md resolver remains the discovery authority. The
+generated native-context-reader.mjs is the exact shared adapter from
+theGeekist/agents-md-resolver revision 26f4092eff31a96c66201113a67198fe82cb5ca0;
+the root-owned /usr/local/bin/agents-md-resolver is the native executable.
+The member broker adds current Atlas estate context to its own runtime
+status and project discovery. member_project_context uses the authenticated
+member's own native project/read, validates canonical roots and selects
+a root by index for multi-root projects. Optional path is relative. The
+native resolver verifies physical ancestry and instruction source bounds;
+complete source, SHA-256 and Unix identity are returned. The tool does not
+grant any new filesystem, project, assignment or inference authority.
+No native project is commissioned merely to read its instructions. An
+unavailable context is not an empty successful discovery. No context
+is attached to runner calls or unrelated member results.
