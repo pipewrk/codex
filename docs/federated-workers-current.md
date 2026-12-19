@@ -130,3 +130,18 @@ decision, actual workspace changes, native activity and steering on
 the same turn. Continuous event streaming and standalone automatic
 Pulse publication are separate pending work. No real colleague
 authorisation or live cross-member delivery is claimed.
+
+
+20 December — bounded native notification windows and standalone Pulse
+projection. Active-thread rejoin (no config overrides) captures native
+unfinished command replay and visible event notifications, then
+unsubscribes. Delegated snapshots use the same accepted session runner
+and scope. Installed-binary synthetic fixture verified observation of
+an in-progress native command, same-turn steer and actual file effect.
+This is native event capture, not continuous HTTP streaming. Standalone
+member commission can opt its verified Atlas/Codex TaskGraph attempt
+into the existing publication journal, automatically projecting normal
+commission/resume/result observations. Owner-scoped publication keys
+avoid collisions; consent, terminal evidence and private-content
+exclusion are tested. No unattended standalone terminal observation
+or real colleague acceptance is asserted.

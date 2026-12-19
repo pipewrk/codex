@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {mkdtemp,rm,access} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createDirectMemberWork,createMemberReceiptStore} from './member-work.mjs';
+import {createWorkforceRequests} from './workforce-requests.mjs';
+import {composeIngressTools} from './ingress-tools.mjs';
+import {exportPulsePage} from './taskgraph-pulse-export.mjs';
+import {projectWork,publishPage,publishWork} from './taskgraph-pulse-import.mjs';
+const installed=await access('/opt/taskgraph/current/dist/src/empirical-work/public.js').then(()=>true,()=>false);
+const issuer='fixture',a={issuer,subject:'member-a'},b={issuer,subject:'member-b'},policy={issuer,members:[a,b].map(x=>({subject:x.subject,username:x.subject}))};
+const binding={projectId:'codex',taskId:'codex/fixture',taskRevision:'a'.repeat(64),repositoryRevision:'b'.repeat(40)};
+test('standalone publication is explicit, broker-observed, owner-keyed, private-content-free and preserves terminal evidence',{skip:!installed},async t=>{
+ const root=await mkdtemp(join(tmpdir(),'standalone-pulse-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const databasePath=join(root,'workforce.sqlite');
+ let at=10000;
+ const local=createWorkforceRequests({databasePath,policy,isCurrent:()=>true,now:()=>++at});
+ t.after(()=>local.close());
+ const members=await Promise.all([a,b].map(async c=>{
+  const {mkdir}=await import('node:fs/promises');const dir=join(root,c.subject);await mkdir(dir);
+  let turns='inProgress',dispatches=0;
+  const threadId=randomUUID(),turnId=randomUUID(),worker={
+   async execute({persist}){dispatches++;await persist('accepted',{threadId,turnId,taskgraphVerifiedAt:1000,workerEvidence:{ownerFingerprint:'c'.repeat(64),nativeProjectId:'p',projectFingerprint:'d'.repeat(64)}})},
+   async result(){return {turnId,turnStatus:turns,readback:'native_history_verified',output:'PRIVATE NATIVE OUTPUT'}}
+  };
+  const own=createDirectMemberWork({...c,memberName:c.subject,store:createMemberReceiptStore(dir),isCurrent:()=>true,worker});
+  const ingress=composeIngressTools(local,own);
+  const call=(name,args)=>ingress.callTool(c,{name,arguments:args});
+  return {call,turns:v=>turns=v,dispatches:()=>dispatches,threadId,turnId};
+ }));
+ const [first,second]=members,requestId=randomUUID();
+ const args={requestId,projectId:'p',brief:'PRIVATE BRIEF',taskgraph:binding};
+ const submitted=(await first.call('member_commission',{...args,shareTaskGraphEvidence:true})).structuredContent;
+ assert.equal(submitted.status,'accepted');assert.equal(submitted.pulsePublication.status,'recorded');
+ const start=await exportPulsePage({databasePath});
+ assert.equal(start.records.length,1);const row=start.records[0];
+ assert.equal(row.state,'in_progress');assert.equal(row.binding.projectId,'codex');assert.equal(row.runReference.attempt.attemptId,requestId);
+ assert.match(row.publicationKey,/^standalone:[a-f0-9]{64}$/);
+ assert.ok(JSON.stringify(row.ledger).includes('atlas-codex-standalone'));
+ assert.ok(!JSON.stringify(start).includes('PRIVATE'));assert.ok(!JSON.stringify(start).includes('member-a'));
+ assert.equal((await first.call('member_commission',{...args,shareTaskGraphEvidence:true})).structuredContent.pulsePublication.reused,true);
+ assert.equal(first.dispatches(),1);
+ assert.equal((await first.call('member_commission',args)).structuredContent.status,'request_conflict');
+ assert.equal((await second.call('member_result',{requestId})).structuredContent.status,'not_found');
+ const privateRequest=randomUUID();await second.call('member_commission',{...args,requestId:privateRequest});
+ assert.equal((await exportPulsePage({databasePath,cursor:start.nextCursor})).records.length,0);
+ assert.equal((await second.call('member_commission',{...args,requestId:privateRequest,shareTaskGraphEvidence:true})).structuredContent.status,'request_conflict');
+ await second.call('member_commission',{...args,shareTaskGraphEvidence:true});
+ const collision=await exportPulsePage({databasePath,cursor:start.nextCursor});
+ assert.equal(collision.records.length,1);
+ assert.notEqual(collision.records[0].publicationKey,row.publicationKey);
+ assert.notEqual(projectWork(collision.records[0],null).id,projectWork(row,null).id);
+ let stored=null,writes=0;
+ const publish=r=>publishWork(r,{get:async()=>stored,put:async(_url,opts)=>{
+  const body=JSON.parse(opts.body);assert.equal(body.expectedRevision,stored?.revision);stored={revision:String(++writes),work:body.work};return {workId:body.work.id,revision:stored.revision};
+ }});
+ await publishPage(start,{cursor:0,publish});
+ first.turns('completed');
+ const final=(await first.call('member_result',{requestId})).structuredContent;
+ assert.equal(final.deliveryStatus,'needs_review');assert.equal(final.pulsePublication.status,'recorded');
+ const ended=await exportPulsePage({databasePath,cursor:collision.nextCursor});
+ assert.equal(ended.records.length,1);assert.equal(ended.records[0].state,'needs_review');
+ await publishPage(ended,{cursor:collision.nextCursor,publish});
+ assert.equal(stored.work.state,'needs_review');assert.equal(stored.work.artifacts.length,1);
+ assert.ok(!JSON.stringify(stored).includes('PRIVATE'));assert.ok(!JSON.stringify(stored).includes('acceptance.recorded'));
+ first.turns('unknown');
+ assert.equal((await first.call('member_result',{requestId})).structuredContent.pulsePublication.reused,true);
+ assert.equal((await exportPulsePage({databasePath,cursor:ended.nextCursor})).records.length,0);
+ const unsupported=await first.call('member_commission',{...args,requestId:randomUUID(),taskgraph:{...binding,projectId:'other',taskId:'other/fixture'},shareTaskGraphEvidence:true});
+ assert.equal(unsupported.structuredContent.status,'invalid_request');
+});

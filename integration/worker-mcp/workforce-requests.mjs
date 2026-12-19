@@ -5,6 +5,7 @@ import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {createSessionTick} from './session-runner-tick.mjs';
 import {validTaskGraph,canonicalTaskGraph,sameTaskGraph,taskGraphSchema,taskGraphEvidence} from './taskgraph-binding.mjs';
 import {validExecutionMode,executionModeSchema} from './native-worker.mjs';
+import {createStandalonePublication} from './standalone-publication.mjs';
 import {createWorkforceCollaboration,collaborationNotice} from './workforce-collaboration.mjs';
 import {recoveryFor} from './session-recovery.mjs';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -152,6 +153,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
   db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');db.close();throw e}
  const collaboration=createWorkforceCollaboration({db,now});
+ const standalonePublication=createStandalonePublication({db,now});
  const bySubject=s=>policy.members.find(m=>m.subject===s);
  const byName=n=>policy.members.find(m=>m.username===n);
  const allowed=c=>c?.issuer===policy.issuer&&Boolean(bySubject(c.subject))&&isCurrent();
@@ -447,6 +449,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  const names=new Set(definitions.map(t=>t.name));
  return {
   names,close:()=>db.close(),recordGrantFailure,
+  recordStandalone(c,params,out){return allowed(c)?standalonePublication(c,params,out):null},
   pendingNotifications(){
     if(!isCurrent())return [];
     const recovery=db.prepare("SELECT f.session_id AS requestId,f.subject,'reauthorise' AS stage,f.activation_id AS incident FROM work_session_grant_failures f JOIN work_session_activation a ON a.session_id=f.session_id AND a.activation_id=f.activation_id JOIN work_requests r ON r.request_id=f.session_id WHERE f.acknowledged=0 AND r.status='accepted' ORDER BY f.observed_at").all().filter(e=>bySubject(e.subject)).slice(0,16);

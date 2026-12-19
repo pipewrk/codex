@@ -95,13 +95,14 @@ const app=spawn(binary,['app-server','--listen','stdio://'],{cwd,env:{
 let diagnostic='';
 app.stderr.on('data',b=>{diagnostic=(diagnostic+b).slice(-3000)});
 let seq=0;
-const pending=new Map(),events=[];
+const pending=new Map(),events=[],listeners=new Set();
+const notifications={listen:fn=>{listeners.add(fn);return ()=>listeners.delete(fn)},closed:()=>app.exitCode!==null||app.signalCode!==null};
 createInterface({input:app.stdout}).on('line',line=>{
     let m;try{m=JSON.parse(line)}catch{return}
     if(m.method&&m.id!==undefined){violations.push('unexpected server approval request');return}
     const p=pending.get(m.id);
     if(p){pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}
-    else if(m.method)events.push(m);
+    else if(m.method){events.push(m);for(const listener of listeners)listener(m);}
 });
 app.on('exit',()=>{for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error('native server exited'))}pending.clear()});
 const rpc=(method,params={})=>new Promise((resolve,reject)=>{
@@ -195,7 +196,7 @@ try{
     const sponsor={issuer:caller.issuer,subject:'fixture-sponsor'};
     const runner={...caller,runner:true},sessionId=randomUUID(),jobId=randomUUID();
     const policy={issuer:caller.issuer,members:[sponsor,caller].map(c=>({subject:c.subject,username:c.subject}))};
-    const native=createMemberSessionRunner({...caller,memberName:caller.subject,directory:receipts,isCurrent:()=>true,workerFactory:opts=>createNativeWorker({...opts,withRpc:fn=>fn(rpc)}),activityFactory:opts=>createMemberActivity({...opts,withRpc:fn=>fn(rpc)})});
+    const native=createMemberSessionRunner({...caller,memberName:caller.subject,directory:receipts,isCurrent:()=>true,workerFactory:opts=>createNativeWorker({...opts,withRpc:fn=>fn(rpc)}),activityFactory:opts=>createMemberActivity({...opts,withRpc:fn=>fn(rpc,notifications)})});
     const workforce=createWorkforceRequests({databasePath:join(root,'workforce.sqlite'),policy,isCurrent:()=>true});
     const invoke=(actor,name,args)=>workforce.callTool(actor,{name,arguments:args},actor.runner?native:null);
     const tick=()=>invoke(runner,'workforce_runner_tick',{sessionId});
@@ -213,13 +214,27 @@ try{
       assert.equal((await tick()).structuredContent.status,'activity_observed');
       const activity=(await invoke(sponsor,'workforce_activity',{requestId:jobId})).structuredContent.activity;
       assert.equal(activity.turnId,nativeTurn);assert.equal(activity.executor.member,caller.subject);assert.equal(activity.executor.accountRef,'codex-'+fingerprint.slice(0,12));
-      assert.ok(activity.items.some(i=>i.type==='commandExecution'));assert.ok(!activity.items.some(i=>i.command!==undefined||i.output!==undefined||i.type==='userMessage'||i.type==='reasoning'));
+      assert.ok(activity.items.some(i=>i.type==='commandExecution'));
+      console.log('Native event window:',JSON.stringify({status:activity.eventWindow?.status,events:activity.nativeEvents?.map(e=>({type:e.type,itemType:e.item?.type,status:e.item?.status}))}));
+      assert.ok(activity.nativeEvents?.some(e=>e.type==='item_started'&&e.item?.type==='commandExecution'));
+      assert.ok(!activity.nativeEvents.some(e=>e.item?.command!==undefined||e.item?.output!==undefined||e.type==='command_output_delta'));assert.ok(!activity.items.some(i=>i.command!==undefined||i.output!==undefined||i.type==='userMessage'||i.type==='reasoning'));
       const messageId=randomUUID(),steer={requestId:jobId,expectedTurnId:nativeTurn,messageId,message:'Coordinator fixture context: preserve the marker.'};
       assert.equal((await invoke(sponsor,'workforce_steer',steer)).structuredContent.status,'queued');
       assert.equal((await tick()).structuredContent.status,'intervention_accepted');
       assert.equal((await invoke(sponsor,'workforce_steer',steer)).structuredContent.status,'accepted');
-      const completed=await wait(m=>m.method==='turn/completed'&&m.params.threadId===nativeThread&&m.params.turn.id===nativeTurn);
-      assert.equal(completed.params.turn.status,'completed');
+      // The isolated stdio fixture uses one RPC connection. The observer
+      // unsubscribes that connection at the end of its window, so use
+      // native history (not a notification on that closed subscription)
+      // to establish terminal status independently.
+      let completed;
+      const completeDeadline=Date.now()+20000;
+      do{
+        completed=(await rpc('thread/turns/list',{threadId:nativeThread,limit:1,itemsView:'summary'})).data[0];
+        if(completed?.status==='completed')break;
+        await new Promise(r=>setTimeout(r,150));
+      }while(Date.now()<completeDeadline);
+      assert.equal(completed?.id,nativeTurn);
+      assert.equal(completed?.status,'completed');
       assert.equal(await readFile(join(cwd,'collaboration.txt'),'utf8'),'collaboration-verified');
       const actual=await rpc('thread/turns/list',{threadId:nativeThread,limit:10,itemsView:'full'});
       assert.equal(actual.data.length,1);

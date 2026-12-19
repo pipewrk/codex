@@ -667,3 +667,42 @@ provider: a completed command is observed, a sponsor message is steered
 into the original active turn, the file change is independently
 verified, and native history confirms message delivery without a new
 turn. This is not acceptance of real Chris/Ashwin onboarding.
+
+
+### Native notification windows and standalone Pulse evidence
+
+`member_activity` accepts `eventWaitMs` (0–8000) instead of the
+history change-follow wait. On the exact active thread/turn it joins
+the native App Server using thread/resume with no configuration
+overrides. It projects unfinished-item replay, visible message deltas,
+command/file-change lifecycle and terminal notifications into a bounded
+event batch. Owner command-output deltas require includeCommandOutput.
+Delegated activity uses a short native window through the existing
+session runner; no raw commands/output, prompts, reasoning or other
+turns are projected. The native subscription is removed and the private
+connection closes after each window. A completed/idle thread uses
+history; an approval-waiting thread is not rejoined. The window is
+best-effort and can miss events between calls; the retained native
+history remains authoritative. Events are bounded to 80 and 96 KB,
+and the result reports eventWindow status/truncation. No persistent
+listener per worker or continuous HTTP/SSE stream is claimed.
+
+For standalone `member_commission`, `shareTaskGraphEvidence: true`
+explicitly opts that request into the existing private Pulse metadata
+publisher. It requires a verified TaskGraph binding in the configured
+Atlas remote projects (atlas-estate or codex). It does not require a
+delegated session and is off by default. Request replay cannot change
+the choice. A continuation opts in independently. Ordinary commission,
+resume and result calls automatically record the broker's verified
+receipt metadata in the existing publication journal. Separate
+owner-scoped publication keys prevent cross-member request-ID collision.
+Native turn and task revision identifiers, observation times and
+TaskGraph ledger evidence are exported; no subject, account, prompt,
+output, path or transcript is included. The importer advances its
+existing cursor only after CAS acknowledgement. Terminal observations
+are retained across later unavailable reads. The tool's recorded status
+means journalled, not that the importer has already published it.
+There is no independent unattended terminal watcher for standalone jobs:
+a native result must be observed before its terminal state is published.
+Old requests are not retroactively opted in. Existing delegated
+publication consent remains unchanged and covers both configured projects.

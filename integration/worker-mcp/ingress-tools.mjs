@@ -29,7 +29,14 @@ export function composeIngressTools(local,own){
    async callTool(caller,params){
      if(local.names.has(params.name))return local.callTool(caller,params,own);
      if(caller.runner)return {structuredContent:{status:'not_authorised'},content:[{type:'text',text:'Session runner scope does not grant direct native tools.'}],isError:true};
-     try{return await own.callTool(caller,params)}
+     try{
+       const out=await own.callTool(caller,params);
+       // Publish only the broker's explicitly opted-in, bounded metadata.
+       // Projection failure must not falsify an accepted native execution.
+       let publication;
+       try{publication=local.recordStandalone?.(caller,params,out)}catch{publication={status:'unavailable'}}
+       return publication?{...out,structuredContent:{...out.structuredContent,pulsePublication:publication},content:[...(out.content??[]),{type:'text',text:JSON.stringify({pulsePublication:publication})}]}:out;
+     }
      catch{return {structuredContent:{status:'runtime_unavailable'},content:[{type:'text',text:'Own member broker unavailable.'}],isError:true}}
    }
  };

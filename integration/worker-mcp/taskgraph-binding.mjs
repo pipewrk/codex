@@ -41,19 +41,19 @@ export async function inspectTaskGraph(root,b){
 }
 // Produce TaskGraph's native evidence representation from existing receipts.
 // No second persisted ledger, fabricated execution event, or lifecycle mutation.
-export async function taskGraphEvidence(binding,receipt,requestId,{load=()=>import('/opt/taskgraph/current/dist/src/empirical-work/public.js')}={}){
+export async function taskGraphEvidence(binding,receipt,requestId,{load=()=>import('/opt/taskgraph/current/dist/src/empirical-work/public.js'),sourceId='atlas-codex-workforce'}={}){
  if(!validTaskGraph(binding))return {status:'unbound'};
  if(!sameTaskGraph(binding,receipt?.taskgraph)||!Number.isSafeInteger(receipt?.taskgraphVerifiedAt))return {status:'unverified',taskgraph:binding};
  const {createWorkLedger,appendWorkEvents,createTaskGraphRunReference}=await load();
  const repository={projectId:binding.projectId,revision:binding.repositoryRevision};
  const attempt={repository,taskId:binding.taskId,taskRevision:binding.taskRevision,attemptId:requestId};
- const ref={kind:'protected-reference',value:'protected:codex-workforce-'+requestId};
- const event=(kind,id,at,data)=>({schemaVersion:1,id,occurredAt:new Date(at).toISOString(),recordedAt:new Date(at).toISOString(),source:{provenance:'observed',sourceId:'atlas-codex-workforce',evidence:[ref]},kind,data});
+ const ref={kind:'protected-reference',value:'protected:'+(sourceId==='atlas-codex-standalone'?'codex-standalone-':'codex-workforce-')+requestId};
+ const event=(kind,id,at,data)=>({schemaVersion:1,id,occurredAt:new Date(at).toISOString(),recordedAt:new Date(at).toISOString(),source:{provenance:'observed',sourceId,evidence:[ref]},kind,data});
  const events=[event('attempt.recorded',requestId+':attempt',receipt.taskgraphVerifiedAt,{attempt})];
  let runId=null;
  if(receipt.threadId&&receipt.turnId&&Number.isSafeInteger(receipt.firstTurnObservedAt)){
   runId=receipt.threadId+'/'+receipt.turnId;
-  events.push(event('run.annotated',requestId+':run-observed',receipt.firstTurnObservedAt,{runId,operatorId:null,role:'unknown',phase:null,assignedBy:null,annotationSource:{provenance:'observed',sourceId:'atlas-codex-workforce',evidence:[ref]}}));
+  events.push(event('run.annotated',requestId+':run-observed',receipt.firstTurnObservedAt,{runId,operatorId:null,role:'unknown',phase:null,assignedBy:null,annotationSource:{provenance:'observed',sourceId,evidence:[ref]}}));
   events.push(event('run.bound',requestId+':run',receipt.firstTurnObservedAt,{attempt,runId}));
  }
  const ledger=await appendWorkEvents(await createWorkLedger(repository),events);

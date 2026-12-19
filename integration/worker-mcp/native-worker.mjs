@@ -24,13 +24,15 @@ export function openOwnRpc({respondToApprovals=true}={}) {
   return async function withRpc(fn){
     const ws=new WS('ws://localhost/rpc',{createConnection:()=>createConnection(socket),maxPayload:4*1024*1024,handshakeTimeout:operations.nativeReadTimeoutMs});
     let seq=0,pending=new Map(),ended=false;
-    const stop=()=>{ended=true;for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error('native connection closed'))}pending.clear();ws.terminate()};
+    const listeners=new Set();
+    const notifications={listen:fn=>{listeners.add(fn);return ()=>listeners.delete(fn)},closed:()=>ended};
+    const stop=()=>{ended=true;listeners.clear();for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error('native connection closed'))}pending.clear();ws.terminate()};
     const deadline=Date.now()+operations.runtimeStatusTimeoutMs;
     const timer=setTimeout(stop,operations.runtimeStatusTimeoutMs);
     ws.on('close',()=>{if(!ended)stop()});ws.on('error',()=>{if(!ended)stop()});
     ws.on('message',raw=>{
       try{const m=JSON.parse(raw);
-        if(m.method){if(m.id!==undefined){if(respondToApprovals)ws.send(JSON.stringify({id:m.id,error:{code:-32000,message:'No additional approval granted by autonomous worker'}}));stop()}return}
+        if(m.method){if(m.id!==undefined){if(respondToApprovals)ws.send(JSON.stringify({id:m.id,error:{code:-32000,message:'No additional approval granted by autonomous worker'}}));stop()}else for(const listener of listeners)listener(m);return}
         const p=pending.get(m.id);if(!p)return;
         pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error('native request rejected')):p.resolve(m.result);
       }catch{stop()}
@@ -45,7 +47,7 @@ export function openOwnRpc({respondToApprovals=true}={}) {
       const initial=await rpc('initialize',{clientInfo:{name:'estate-member-work',version:'1.0.0'},capabilities:{experimentalApi:true}});
       if(initial.codexHome!==home)throw Error('native home mismatch');
       ws.send(JSON.stringify({method:'initialized'}));
-      return await fn(rpc);
+      return await fn(rpc,notifications);
     }finally{clearTimeout(timer);stop()}
   };
 }

@@ -7,6 +7,7 @@ import {homedir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {realpathSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {pulseBinding} from './pulse-projects.mjs';
 const exec=promisify(execFile);
 const origin='http://127.0.0.1:18770';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -14,13 +15,14 @@ const integer=n=>Number.isSafeInteger(n)&&n>=0;
 const hex=/^[a-f0-9]{64}$/;
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const source='atlas-codex-taskgraph';
+const workId=r=>r.publicationKey?'atlas-codex-'+r.publicationKey:source+':'+r.requestId;
 function validate(r){
  const b=r?.binding;
- if(!integer(r?.sequence)||!uuid.test(r.requestId)||b?.projectId!=='atlas-estate'||!/^atlas-estate\/[a-zA-Z0-9_.-]+$/.test(b.taskId)||!hex.test(b.taskRevision)||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(b.repositoryRevision)||!['blocked','in_progress','needs_review'].includes(r.state)||!/^sha256:[a-f0-9]{64}$/.test(r.ledger?.revision??'')||!['pending','accepted','reconciliation_required','taskgraph_revision_changed','account_mismatch','effective_scope_mismatch','ordinary_blocked','spend_control_blocked','usage_unknown','unknown','unavailable','no_authorised_binding'].includes(r.nativeStatus)||!(r.turnStatus===null||['completed','failed','interrupted','cancelled','inProgress','in_progress','unknown','account_mismatch'].includes(r.turnStatus))||!Number.isFinite(Date.parse(r.verifiedAt))||!Number.isFinite(Date.parse(r.observedAt))||!Array.isArray(r.ledger.events)||r.ledger.events.length>3)throw Error('Invalid Atlas work projection');
+ if(!integer(r?.sequence)||!uuid.test(r.requestId)||!pulseBinding(b)||!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(b.taskId)||r.publicationKey!==undefined&&!/^standalone:[a-f0-9]{64}$/.test(r.publicationKey)||!hex.test(b.taskRevision)||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(b.repositoryRevision)||!['blocked','in_progress','needs_review'].includes(r.state)||!/^sha256:[a-f0-9]{64}$/.test(r.ledger?.revision??'')||!['pending','accepted','reconciliation_required','taskgraph_revision_changed','account_mismatch','effective_scope_mismatch','ordinary_blocked','spend_control_blocked','usage_unknown','unknown','unavailable','no_authorised_binding'].includes(r.nativeStatus)||!(r.turnStatus===null||['completed','failed','interrupted','cancelled','inProgress','in_progress','unknown','account_mismatch'].includes(r.turnStatus))||!Number.isFinite(Date.parse(r.verifiedAt))||!Number.isFinite(Date.parse(r.observedAt))||!Array.isArray(r.ledger.events)||r.ledger.events.length>3)throw Error('Invalid Atlas work projection');
 }
 export function projectWork(r,current){
  validate(r);
- const id=source+':'+r.requestId,b=r.binding;
+ const id=workId(r),b=r.binding;
  const old=current?.work;
  if(old&&(old.id!==id||old.capture?.provenance!==source||old.taskReference?.taskId!==b.taskId||old.taskReference?.revision!==b.taskRevision))throw Error('Existing work identity conflict');
  if(old&&old.capture.sourceSequence>=r.sequence)return null;
@@ -54,7 +56,7 @@ export async function publishPage(page,{cursor,publish}){
  return page.nextCursor;
 }
 export async function publishWork(r,{base=origin,get=fetchJson,put=fetchJson}={}){
- const id=source+':'+r.requestId;
+ const id=workId(r);
  const current=await get(base+'/api/work?id='+encodeURIComponent(id));
  const work=projectWork(r,current);if(!work)return {replayed:true};
  const response=await put(base+'/api/work',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({work,...(current?{expectedRevision:current.revision}:{})})});

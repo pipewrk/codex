@@ -44,7 +44,7 @@ export function createMemberSessionRunner({issuer,subject,memberName,directory,i
       const current=read.get(a.sessionId);
       return allowed(c)&&current?.project_id===row.project_id&&current?.owner_fp===row.owner_fp&&current?.project_fp===row.project_fp;
     }});
-    return activity.callTool(c,{name:observe?'member_activity':'member_steer',arguments:observe?{requestId:a.requestId,limit:20}:{requestId:a.requestId,expectedTurnId:a.expectedTurnId,messageId:a.messageId,message:a.message}});
+    return activity.callTool(c,{name:observe?'member_activity':'member_steer',arguments:observe?{requestId:a.requestId,limit:20,eventWaitMs:500}:{requestId:a.requestId,expectedTurnId:a.expectedTurnId,messageId:a.messageId,message:a.message}});
    }
    const commission=name==='member_runner_commission';
    if(!(commission?['sessionId','requestId','projectId','brief'].every(k=>Object.hasOwn(a,k))&&!Object.keys(a).some(k=>!['sessionId','requestId','projectId','brief','taskgraph','executionMode','continueFrom'].includes(k))&&(!Object.hasOwn(a,'taskgraph')||validTaskGraph(a.taskgraph))&&(!Object.hasOwn(a,'executionMode')||validExecutionMode(a.executionMode))&&(!Object.hasOwn(a,'continueFrom')||uuid.test(a.continueFrom)):exact(a,['sessionId','requestId']))||!uuid.test(a.requestId??''))return denied();

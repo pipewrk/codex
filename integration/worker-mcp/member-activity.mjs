@@ -2,6 +2,7 @@
 // Never expose another member's transcript, raw reasoning or arbitrary RPC.
 import {createHash} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
+import {captureNativeWindow} from './native-events.mjs';
 import {openOwnRpc,resolveNativeProject} from './native-worker.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const str=(s,n)=>typeof s==='string'&&s.length>0&&s.length<=n;
@@ -12,7 +13,7 @@ const fail=status=>result({status},true);
 const selector={requestId:{type:'string',format:'uuid'},projectId:{type:'string',maxLength:128},threadId:{type:'string',format:'uuid'}};
 const tool=(name,description,properties,required,readOnlyHint)=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint,destructiveHint:false,idempotentHint:readOnlyHint,openWorldHint:false}});
 const definitions=[
- tool('member_activity','Read a bounded native worker transcript page under your own authenticated member identity. Use a retained requestId, or projectId and threadId for an active native worker. Default is latest items first; use nextCursor for earlier items, refresh newest page to see live changes. Use knownSnapshot and waitMs for bounded change-following reads. Includes visible messages, command status and file-change paths; no private reasoning or raw tool results. Optional command output is owner-only. This is paged readback, not continuous streaming.',{...selector,turnId:{type:'string',format:'uuid'},cursor:{type:'string',maxLength:4096},limit:{type:'integer',minimum:1,maximum:30},includeCommandOutput:{type:'boolean'},knownSnapshot:{type:'string',pattern:'^[a-f0-9]{64}$'},waitMs:{type:'integer',minimum:0,maximum:8000}},[],true),
+ tool('member_activity','Read a bounded native worker transcript page under your own authenticated member identity. Use a retained requestId, or projectId and threadId for an active native worker. Default is latest items first; use nextCursor for earlier items, refresh newest page to see live changes. Use knownSnapshot and waitMs for bounded change-following reads. Includes visible messages, command status and file-change paths; no private reasoning or raw tool results. Optional command output is owner-only. Set eventWaitMs for a bounded native notification window on the exact active turn, including unfinished-item replay. This is not continuous HTTP streaming.',{...selector,turnId:{type:'string',format:'uuid'},cursor:{type:'string',maxLength:4096},limit:{type:'integer',minimum:1,maximum:30},includeCommandOutput:{type:'boolean'},knownSnapshot:{type:'string',pattern:'^[a-f0-9]{64}$'},waitMs:{type:'integer',minimum:0,maximum:8000},eventWaitMs:{type:'integer',minimum:0,maximum:8000}},[],true),
  tool('member_steer','Send a coordinator message to the exact active native worker turn under your own account. Use retained requestId, or projectId and threadId for an active native worker. Obtain expectedTurnId from member_activity. No new thread, approval, execution-mode change or account switch. Inspect transcript after any ambiguous response; do not blindly retry.',{...selector,expectedTurnId:{type:'string',format:'uuid'},message:{type:'string',minLength:1,maxLength:8000},messageId:{type:'string',format:'uuid'}},['expectedTurnId','message','messageId'],false)
 ];
 export const memberActivityNames=new Set(definitions.map(d=>d.name));
@@ -63,11 +64,11 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
   async callTool(c,{name,arguments:a={}}={}){
    if(!allowed(c)||!memberActivityNames.has(name)||!a||typeof a!=='object'||Array.isArray(a))return fail('not_authorised');
    const observe=name==='member_activity';
-   const keys=observe?['requestId','projectId','threadId','turnId','cursor','limit','includeCommandOutput','knownSnapshot','waitMs']:['requestId','projectId','threadId','expectedTurnId','message','messageId'];
+   const keys=observe?['requestId','projectId','threadId','turnId','cursor','limit','includeCommandOutput','knownSnapshot','waitMs','eventWaitMs']:['requestId','projectId','threadId','expectedTurnId','message','messageId'];
    if(session&&(!uuid.test(a.requestId??'')||a.projectId!==undefined||a.threadId!==undefined||a.includeCommandOutput===true)||Object.keys(a).some(k=>!keys.includes(k))||!(uuid.test(a.requestId??'')&&!a.threadId&&!a.projectId||!a.requestId&&uuid.test(a.threadId??'')&&str(a.projectId,128)))return fail('invalid_request');
-   if(observe&&(a.turnId!==undefined&&!uuid.test(a.turnId)||a.cursor!==undefined&&!str(a.cursor,4096)||a.limit!==undefined&&(!Number.isInteger(a.limit)||a.limit<1||a.limit>30)||a.includeCommandOutput!==undefined&&typeof a.includeCommandOutput!=='boolean'||a.knownSnapshot!==undefined&&!/^[a-f0-9]{64}$/.test(a.knownSnapshot)||a.waitMs!==undefined&&(!Number.isInteger(a.waitMs)||a.waitMs<0||a.waitMs>8000||!a.knownSnapshot||a.cursor!==undefined))||!observe&&(!uuid.test(a.expectedTurnId??'')||!uuid.test(a.messageId??'')||!str(a.message,8000)||!a.message.trim()))return fail('invalid_request');
+   if(observe&&(a.turnId!==undefined&&!uuid.test(a.turnId)||a.cursor!==undefined&&!str(a.cursor,4096)||a.limit!==undefined&&(!Number.isInteger(a.limit)||a.limit<1||a.limit>30)||a.includeCommandOutput!==undefined&&typeof a.includeCommandOutput!=='boolean'||a.knownSnapshot!==undefined&&!/^[a-f0-9]{64}$/.test(a.knownSnapshot)||a.waitMs!==undefined&&(!Number.isInteger(a.waitMs)||a.waitMs<0||a.waitMs>8000||!a.knownSnapshot||a.cursor!==undefined)||a.eventWaitMs!==undefined&&(!Number.isInteger(a.eventWaitMs)||a.eventWaitMs<0||a.eventWaitMs>8000||a.cursor!==undefined||a.waitMs!==undefined))||!observe&&(!uuid.test(a.expectedTurnId??'')||!uuid.test(a.messageId??'')||!str(a.message,8000)||!a.message.trim()))return fail('invalid_request');
    let submitted=false;
-   try{return await withRpc(async rpc=>{
+   try{return await withRpc(async (rpc,notifications)=>{
     const t=await target(c,rpc,a),base={threadId:t.threadId,nativeProjectId:t.projectId,executor:{member:memberName,accountRef:'codex-'+t.current.slice(0,12)},threadStatus:t.thread.status,latestTurnId:t.latest?.id??null,latestTurnStatus:t.latest?.status??null};
     if(observe){
      const turnId=a.turnId??t.retainedTurn??t.latest?.id;
@@ -83,6 +84,15 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
       const data={...base,threadStatus:thread.status,latestTurnId:sharedLatest?.id??null,latestTurnStatus:sharedLatest?.status??null,turnId,items:p.data.map(e=>visible(e,a.includeCommandOutput===true,Boolean(session))).filter(Boolean),nextCursor:p.nextCursor??null,order:'newest_first',observation:'native_page'};
       return {...data,snapshot:createHash('sha256').update(JSON.stringify(data)).digest('hex')};
      };
+     let capture;
+     if(a.eventWaitMs!==undefined){
+      const checkAuthority=async()=>{
+       if(!allowed(c)||await identity(rpc)!==t.current)throw Error('owner changed');
+       const current=(await rpc('thread/read',{threadId:t.threadId,includeTurns:false})).thread;
+       if(current?.id!==t.threadId||current.projectId!==t.projectId||current.status?.type==='active'&&await identity(rpc,t.threadId)!==t.current)throw Error('thread binding changed');
+      };
+      capture=await captureNativeWindow({rpc,notifications,threadId:t.threadId,turnId,projectId:t.projectId,waitMs:a.eventWaitMs,includeOutput:a.includeCommandOutput===true,delegated:Boolean(session),visible,checkAuthority});
+     }
      let page=await readPage();
      const deadline=Date.now()+(a.waitMs??0);
      while(a.knownSnapshot===page.snapshot&&page.threadStatus?.type==='active'&&Date.now()+500<deadline){
@@ -91,7 +101,7 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
       page=await readPage();
      }
      if(!allowed(c)||await identity(rpc)!==t.current||page.threadStatus?.type==='active'&&await identity(rpc,t.threadId)!==t.current)return fail('not_authorised');
-     return result({...page,changed:a.knownSnapshot!==page.snapshot,observedAt:new Date().toISOString()});
+     return result({...page,...(capture?{nativeEvents:capture.events,eventWindow:{status:capture.status,truncated:capture.truncated,requestedMs:a.eventWaitMs}}:{}),changed:a.knownSnapshot!==page.snapshot,observedAt:new Date().toISOString()});
     }
     if(t.thread.status?.type!=='active'||t.thread.status.activeFlags?.includes('waitingOnApproval')||t.latest?.id!==a.expectedTurnId||t.latest?.status!=='inProgress'||t.receipt&&t.retainedTurn!==a.expectedTurnId)return fail('turn_not_steerable');
     if(!allowed(c)||await identity(rpc,t.threadId)!==t.current)return fail('not_authorised');

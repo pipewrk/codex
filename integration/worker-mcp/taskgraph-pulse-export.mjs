@@ -1,8 +1,9 @@
 // Read-only export for the existing private Project Pulse publisher.
-// Only an expressly opted-in, independently accepted Atlas task is eligible.
+// Only explicitly opted-in, verified Atlas/Codex task receipts are eligible.
 import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
 import {realpathSync} from 'node:fs';
+import {pulseBinding} from './pulse-projects.mjs';
 import {validTaskGraph,taskGraphEvidence} from './taskgraph-binding.mjs';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const integer=n=>Number.isSafeInteger(n)&&n>=0;
@@ -25,18 +26,21 @@ export async function exportPulsePage({databasePath,cursor=0,limit=100}){
    JOIN work_request_decisions d ON d.request_id=root.request_id AND d.decision='accept' AND d.recipient=root.recipient AND d.issuer=root.issuer AND d.brief_digest=root.brief_digest
    JOIN work_request_execution e ON e.request_id=b.request_id
    WHERE b.request_id=?`);
+  const standalone=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_standalone_publication'").get()?db.prepare('SELECT * FROM work_standalone_publication WHERE publication_key=?'):null;
   for(const e of events){
-   const r=lookup.get(e.request_id);if(!r)continue;
+   const solo=/^standalone:[a-f0-9]{64}$/.test(e.request_id)?standalone?.get(e.request_id):null;
+   const r=solo?{...solo,status:'accepted',session_status:'accepted'}:lookup.get(e.request_id);if(!r)continue;
    const b=JSON.parse(r.binding),receipt=JSON.parse(r.receipt);
-   if(!validTaskGraph(b)||b.projectId!=='atlas-estate'||!uuid.test(e.request_id)||receipt.requestId!==e.request_id)continue;
+   const requestId=solo?solo.request_id:e.request_id;
+   if(!validTaskGraph(b)||!pulseBinding(b)||!uuid.test(requestId)||receipt.requestId!==requestId)continue;
    if(!statuses.has(r.status)||!nativeStates.has(receipt.status)||!integer(receipt.taskgraphVerifiedAt))continue;
-   const evidence=await taskGraphEvidence(b,receipt,e.request_id);
+   const evidence=await taskGraphEvidence(b,receipt,requestId,solo?{sourceId:'atlas-codex-standalone'}:{});
    if(!['verified','bound'].includes(evidence.status))continue;
    const turnStatus=turnStates.has(receipt.turnStatus)?receipt.turnStatus:null;
    const state=turnStatus==='completed'?'needs_review':r.status==='failed'||r.status==='cancelled'||r.session_status==='cancelled'||['failed','interrupted','cancelled','account_mismatch'].includes(turnStatus)||receipt.status!=='accepted'?'blocked':'in_progress';
    // Do not include a brief, report, prompt, subject, account, token,
    // workspace path, model output or private transcript.
-   records.push({sequence:e.sequence,requestId:e.request_id,binding:b,state,nativeStatus:receipt.status,turnStatus,
+   records.push({sequence:e.sequence,requestId,...(solo?{publicationKey:e.request_id}:{}),binding:b,state,nativeStatus:receipt.status,turnStatus,
     verifiedAt:new Date(receipt.taskgraphVerifiedAt).toISOString(),observedAt:new Date(integer(receipt.observedAt)?receipt.observedAt:receipt.taskgraphVerifiedAt).toISOString(),ledger:evidence.ledger,...(evidence.runReference?{runReference:evidence.runReference}:{})});
   }
   db.exec('COMMIT');

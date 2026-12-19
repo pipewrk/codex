@@ -68,7 +68,14 @@ export function createWorkforceCollaboration({db,now=Date.now}){
     const n=response?.structuredContent;
     if(!live())return {status:'session_closed'};
     if(!validReceipt(receipt,n)||!Array.isArray(n.items))return {status:'activity_unavailable'};
-    const projected={threadId:receipt.threadId,turnId:receipt.turnId,executor:receipt.executor,latestTurnStatus:clip(n.latestTurnStatus,64),items:n.items.slice(0,20).map(i=>filterItem(i,receipt.turnId)).filter(Boolean),more:Boolean(n.nextCursor),source:'recipient_native_readback'};
+    const events=Array.isArray(n.nativeEvents)?n.nativeEvents.slice(0,80).flatMap(e=>{
+     if(e?.turnId!==receipt.turnId)return [];
+     if(e.type==='message_delta'&&typeof e.itemId==='string'&&typeof e.delta==='string')return [{type:e.type,turnId:e.turnId,itemId:clip(e.itemId,160),delta:clip(e.delta,1000)}];
+     if(['item_started','item_completed'].includes(e.type)){const item=filterItem(e.item,receipt.turnId);return item?[{type:e.type,turnId:e.turnId,item}]:[]}
+     if(e.type==='turn_completed')return [{type:e.type,turnId:e.turnId,status:clip(e.status,64)}];
+     return [];
+    }):[];
+    const projected={threadId:receipt.threadId,turnId:receipt.turnId,executor:receipt.executor,latestTurnStatus:clip(n.latestTurnStatus,64),items:n.items.slice(0,20).map(i=>filterItem(i,receipt.turnId)).filter(Boolean),more:Boolean(n.nextCursor),source:'recipient_native_readback',...(n.eventWindow?{nativeEvents:events,eventWindow:{status:clip(n.eventWindow.status,64),truncated:n.eventWindow.truncated===true}}:{})};
     db.prepare('INSERT INTO work_job_activity VALUES(?,?,?) ON CONFLICT(request_id) DO UPDATE SET snapshot=excluded.snapshot,observed_at=excluded.observed_at').run(requestId,JSON.stringify(projected),now());
     return {status:'activity_observed'};
    }catch{return {status:'activity_unavailable'};}
