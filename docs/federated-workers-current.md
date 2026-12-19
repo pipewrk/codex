@@ -87,3 +87,33 @@ and importer remain at 5b8d0e0d. The fixture does not enable production hooks,
 perform real colleague inference, publish a synthetic attempt to Pulse or
 supply an unattended production receiver. The joint convergence task owns
 the shared receiving port rather than a second Codex-specific service.
+
+
+## Member-local hooks — deployed 20 December
+
+The adapter is now [721b6000](https://github.com/pipewrk/codex/commit/721b6000f1787d5c3a7c0c8d6990112f16b16db6).
+The existing Atlas member broker owns event-driven receipt reconciliation.
+The owner's native Stop and Interrupt declarations are installed, enabled and
+trusted against the immutable release. Only direct commissioned threads are
+tracked, and only the enrolled Atlas owner has been configured; no other
+member's native hook configuration has changed. No additional daemon, native
+App Server restart, Pulse importer cutover or shared runtime integration.
+
+88/88 integration tests pass. Installed native synthetic-provider smoke
+proves automatic terminal observation before the result call, durable
+restart replay and fail-open capture. Production verification used an actual
+authenticated, bounded read-only commission under the owner's existing native
+account: request b6e15b92-01e1-4ee9-a738-5a92d3a3165b. The actual Stop hook
+and independent native-history verification recorded the original completed
+turn before the authenticated result request. Capture to verified readback
+was 893 ms; one successful command, zero file changes, needs_review. This
+is a real owner-native journey, not independent colleague acceptance.
+Interrupt trust and projection are qualified; a real interrupted turn has
+not been tested. All six checked services were active; anonymous MCP 401,
+malformed recovery 400, and the existing exporter remained readable.
+
+The member-local observer retries a bounded window and replays durable
+unresolved hints on restart/new wakeup; it does not promise complete
+unattended recovery for every failure. Shared Pulse evidence forwarding,
+cross-member hook enrolment, upstream integration and continuous streaming
+remain distinct work. The Fedora importer remains on 5b8d0e0d.

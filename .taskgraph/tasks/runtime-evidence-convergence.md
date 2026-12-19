@@ -100,3 +100,17 @@ tests pass. The first production scope is explicitly enrolled direct
 member work; delegated member enrolment, unattended Pulse publication and
 upstream consumer integration remain separate. Do not infer human
 acceptance or completion of the whole task from this slice.
+
+
+## Production readback — 20 December
+
+721b6000 deployed to the existing Atlas MCP and member brokers. The actual
+owner's native Stop and Interrupt hooks are trusted and enabled; native App
+Servers were not restarted. Live authenticated read-only commission
+b6e15b92-01e1-4ee9-a738-5a92d3a3165b produced a Stop hint and automatic
+exact-turn native-history completion observation before member_result.
+Verified readback followed capture by 893 ms. One successful command, no
+file changes, needs_review. The authenticated result returned the same hook
+observation. This closes the first production owner-local Stop path; do not
+claim live Interrupt, independent colleague acceptance or automatic Pulse
+publication. Shared runtime/Pulse integration intentionally remains later.
