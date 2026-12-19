@@ -13,6 +13,8 @@ import {usageState} from './usage-state.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const accountFingerprint=(account,usage)=>account?.account?.type==='chatgpt'&&typeof account.userId==='string'&&account.userId&&typeof usage?.accountId==='string'&&usage.accountId?hash(JSON.stringify([account.userId,usage.accountId])):null;
+export const validExecutionMode=v=>v==='review'||v==='implement';
+export const executionModeSchema={type:'string',enum:['review','implement'],description:'Review is read-only; implement uses the selected native project workspace-write profile without additional elevation. Defaults to review for existing consumers.'};
 const projectId=v=>typeof v==='string'&&v.length>0&&v.length<=128;
 function openOwnRpc() {
   const user=userInfo(),home=join(user.homedir,'.codex');
@@ -27,7 +29,7 @@ function openOwnRpc() {
     ws.on('close',()=>{if(!ended)stop()});ws.on('error',()=>{if(!ended)stop()});
     ws.on('message',raw=>{
       try{const m=JSON.parse(raw);
-        if(m.method){if(m.id!==undefined){ws.send(JSON.stringify({id:m.id,error:{code:-32000,message:'No approval granted by read-only adapter'}}));stop()}return}
+        if(m.method){if(m.id!==undefined){ws.send(JSON.stringify({id:m.id,error:{code:-32000,message:'No additional approval granted by autonomous worker'}}));stop()}return}
         const p=pending.get(m.id);if(!p)return;
         pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error('native request rejected')):p.resolve(m.result);
       }catch{stop()}
@@ -101,7 +103,9 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         const roots=await resolveRoots(project);
         const projectFingerprint=hash(JSON.stringify({projectId:project.id,roots}));
         if((expectedProject!==null&&expectedProject!==projectFingerprint)||(r.workerEvidence?.projectFingerprint&&r.workerEvidence.projectFingerprint!==projectFingerprint)){await persist('effective_scope_mismatch');return}
-        const workerEvidence={ownerFingerprint:first.identity,projectFingerprint};
+        const mode=r.executionMode??'review';
+        const permission=mode==='implement'?':workspace':':read-only';
+        const workerEvidence={ownerFingerprint:first.identity,projectFingerprint,provider:'chatgpt',accountObservedAt:now()};
         const graphCheck=()=>r.taskgraph?readTaskGraph(roots[0],r.taskgraph):Promise.resolve('ready');
         await checkAuthority();
         const graph=await graphCheck();
@@ -113,12 +117,13 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         if(first.status==='ordinary_blocked'){await persist('pending',{pendingReason:first.status,workerEvidence,...graphEvidence});return}
         await persist('creating',{workerEvidence,...graphEvidence});
         await checkAuthority();
-        const t=await rpc('thread/start',{projectId:project.id,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:':read-only',approvalPolicy:'never',ephemeral:false});
+        const t=await rpc('thread/start',{projectId:project.id,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,approvalPolicy:'never',ephemeral:false});
         if(!uuid.test(t?.thread?.id??''))throw Error('native thread unavailable');
         const threadId=t.thread.id;
         await persist('thread_created',{threadId});
         if(t.thread.projectId!==project.id||t.cwd!==roots[0]||t.modelProvider!=='openai'||
-          t.activePermissionProfile?.id!==':read-only'||t.approvalPolicy!=='never'||t.sandbox?.type!=='readOnly'||t.sandbox?.networkAccess!==false||
+          t.activePermissionProfile?.id!==permission||t.approvalPolicy!=='never'||t.sandbox?.type!==(mode==='implement'?'workspaceWrite':'readOnly')||t.sandbox?.networkAccess!==false||
+          (mode==='implement'&&(!Array.isArray(t.sandbox.writableRoots)||t.sandbox.writableRoots.some(root=>typeof root!=='string'||!roots.some(projectRoot=>root===projectRoot||root.startsWith(projectRoot+'/')))))||
           JSON.stringify(t.runtimeWorkspaceRoots)!==JSON.stringify(roots)){
           await persist('effective_scope_mismatch');return;
         }
@@ -131,24 +136,49 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         if(await graphCheck()!=='ready'){await persist('reconciliation_required');return}
         await persist('submitting');
         await checkAuthority();
-        const turn=await rpc('turn/start',{threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:'Read-only task in the selected native project. Work only with relevant project material; do not modify files or request elevation.\n\n'+(r.taskgraph?'TaskGraph task: '+r.taskgraph.taskId+'; task revision: '+r.taskgraph.taskRevision+'; repository revision: '+r.taskgraph.repositoryRevision+'. Read the native task and its governing context before working. Do not mutate task lifecycle.\n\n':'')+brief}]});
+        const turn=await rpc('turn/start',{threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:(mode==='implement'?'Own the assigned engineering outcome in the selected native workspace. Investigate, implement, test, repair and report actual evidence. Do not stop at recommendations when implementation is feasible. Use existing workspace authority; do not seek additional elevation. Distinguish delivered work, blocked work and checks not run.':'Read-only investigation in the selected native project. Do not modify files or request elevation.')+'\n\n'+(r.taskgraph?'TaskGraph task: '+r.taskgraph.taskId+'; task revision: '+r.taskgraph.taskRevision+'; repository revision: '+r.taskgraph.repositoryRevision+'. Read the native task and its governing context before working. Do not mutate task lifecycle.\n\n':'')+brief}]});
         if(typeof turn?.turn?.id!=='string'||!turn.turn.id)throw Error('native turn unavailable');
         await persist('accepted',{turnId:turn.turn.id});
       });
     },
     async result({receipt:r,checkAuthority}){
       return withRpc(async rpc=>{
-        const identity=async()=>{const a=await rpc('account/read',{refreshToken:false});const u=await rpc('account/rateLimits/read',{threadId:r.threadId,excludeResetCreditDetails:true});return accountFingerprint(a,u)};
+        // Cold/unloaded native threads retain durable history but cannot
+        // answer thread-scoped rate-limit RPCs. This is a read, not admission.
+        // Compare the current native login with the owner attested at dispatch.
+        const identity=async()=>{const a=await rpc('account/read',{refreshToken:false});const u=await rpc('account/rateLimits/read',{excludeResetCreditDetails:true});return accountFingerprint(a,u)};
         const mismatch={turnStatus:'account_mismatch',output:''};
         const retainedOwner=r.workerEvidence?.ownerFingerprint??r.accountFingerprint;
         if(!retainedOwner||(expectedOwner!==null&&expectedOwner!==retainedOwner)||await identity()!==retainedOwner)return mismatch;
-        const list=await rpc('thread/turns/list',{threadId:r.threadId,limit:20,itemsView:'full'});
-        const turn=list.data.find(t=>t.id===r.turnId);
+        const {thread}=await rpc('thread/read',{threadId:r.threadId,includeTurns:false});
+        if(thread?.id!==r.threadId||thread.projectId!==r.projectId)return {turnStatus:'unknown',output:'',readback:'thread_binding_unavailable'};
+        // Preserve owner verification on active threads. Never require a
+        // loaded thread or provider capacity just to read historical results.
+        if(thread.status?.type==='active'){
+          const a=await rpc('account/read',{refreshToken:false});const u=await rpc('account/rateLimits/read',{threadId:r.threadId,excludeResetCreditDetails:true});
+          if(accountFingerprint(a,u)!==retainedOwner)return mismatch;
+        }
+        let cursor,turn=null,complete=false;const cursors=new Set();
+        for(let page=0;page<100;page++){
+          const list=await rpc('thread/turns/list',{threadId:r.threadId,limit:10,itemsView:'full',...(cursor?{cursor}:{})});
+          if(!Array.isArray(list?.data))return {turnStatus:'unknown',output:'',readback:'history_unavailable'};
+          for(const item of list.data){
+            if(r.turnId?item.id===r.turnId:item.clientTurnId===r.requestId){
+              if(turn&&!r.turnId)return {turnStatus:'unknown',output:'',readback:'ambiguous_client_turn'};
+              turn=item;
+            }
+          }
+          if(r.turnId&&turn){complete=true;break}
+          if(!list.nextCursor){complete=true;break}
+          if(typeof list.nextCursor!=='string'||cursors.has(list.nextCursor))break;
+          cursors.add(list.nextCursor);cursor=list.nextCursor;
+        }
         await checkAuthority();
         if(await identity()!==retainedOwner)return mismatch;
-        const code=turn?.error?.codexErrorInfo;
+        if(!complete||!turn?.id)return {turnStatus:'unknown',output:'',readback:complete?'turn_not_observed':'history_incomplete'};
+        const code=turn.error?.codexErrorInfo;
         const failureCode=typeof code==='string'&&['usageLimitExceeded','sessionBudgetExceeded','apiKeySpendLimitExceeded','projectSpendLimitExceeded','organizationSpendLimitExceeded','gatewaySpendLimitExceeded','rateLimitExceeded'].includes(code)?code:null;
-        return {turnStatus:turn?.status??'unknown',...(failureCode?{failureCode}:{}),output:turn?.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
+        return {turnId:turn.id,turnStatus:turn.status??'unknown',readback:'native_history_verified',...(failureCode?{failureCode}:{}),output:turn.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
       });
     }
   });

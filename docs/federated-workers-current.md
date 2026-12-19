@@ -63,3 +63,19 @@ finding-level evidence index. Do not mechanically mark items done from
 related passing tests. The project graph tracks the current deliverables;
 the estate graph owns the broader cross-service acceptance. They are
 not duplicate execution ledgers or security gates.
+
+
+## 19 December dogfood remediation
+
+The first real dogfood used the commissioner's own native account. It did not
+prove federation with Chris. Review mode and an investigation-only brief
+produced a report, not implementation. The adapter now distinguishes review
+from explicit native workspace implementation, and binds that mode to the
+recipient's existing session decision. Result receipts identify the executing
+member and observed redacted provider account reference. Native turn completion
+requires delivery review. The cold thread readback defect and retained-turn
+reconciliation are covered by the updated tests and native smoke fixture.
+The cross-member project UUID/reference mapping must be proven against the
+recipient's own authorised project catalogue rather than assuming the
+commissioner's native UUID exists in both runtimes. No account switching,
+pooled personal subscription entitlements or new permission registry.

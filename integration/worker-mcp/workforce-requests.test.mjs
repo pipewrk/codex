@@ -318,3 +318,20 @@ test('accepted jobs queue without a separate admission gate, cache probes and pr
   assert.equal((await call(a,'workforce_session_job',{...job,requestId:randomUUID()})).structuredContent.admission.status,'stale');
  }finally{w.close();}
 });
+
+test('implementation consent is session-bound and forwards native mode and original recipient identity',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'workforce-implement-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const w=createWorkforceRequests({databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true});
+ try{
+  const sessionId=randomUUID(),requestId=randomUUID(),offer={requestId:sessionId,recipient:'b',projectRef:'native-project',brief:'Implement a project fix',executionMode:'implement'};
+  const opened=(await invoke(w,a,'workforce_request',offer)).structuredContent;
+  assert.equal(opened.executionMode,'implement');assert.match(opened.brief,/Execution mode: implement/);
+  assert.equal((await invoke(w,a,'workforce_request',{...offer,executionMode:'review'})).isError,true);
+  await invoke(w,b,'workforce_accept',{requestId:sessionId,decision:'accept'});
+  const job=(await invoke(w,a,'workforce_session_job',{sessionId,requestId,brief:'Repair the function'})).structuredContent;
+  assert.equal(job.executionMode,'implement');
+  const own={callTool:async(c,req)=>{assert.equal(c.subject,b.subject);assert.equal(req.arguments.executionMode,'implement');return {structuredContent:{requestId,projectId:'native-project',status:'accepted',executionMode:'implement',executor:{member:'b',provider:'chatgpt',accountRef:'codex-123456789abc'},threadId:'thread',turnId:'turn'}}}};
+  const accepted=(await w.callTool(b,{name:'workforce_execute',arguments:{requestId}},own)).structuredContent;
+  assert.equal(accepted.executor.member,'b');assert.equal(accepted.executor.accountRef,'codex-123456789abc');
+ }finally{w.close()}
+});

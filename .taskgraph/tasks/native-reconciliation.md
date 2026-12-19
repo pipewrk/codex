@@ -48,3 +48,14 @@ Persistent claims prevent duplicate effects but the supported operator resolutio
 ## Handoff
 
 Continue from the native brief and original evidence. Do not infer human acceptance from deployment or test passes.
+
+
+19 December — actual standalone dogfood under Jason's own native provider
+account produced a completed investigative turn, not an implemented task.
+MCP readback returned unavailable because the native thread had unloaded and
+thread-scoped rate limits returned thread not found. Candidate remediation:
+owner-verified cold history, paginated exact clientTurnId reconciliation,
+retained receipt and explicit unresolved outcomes; no native replay. Tests
+cover missing, duplicate and unavailable history. A lost thread creation
+response with no retained native thread ID remains unresolved. Separate
+real delivery and independent member acceptance remain outstanding.

@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {open,readFile,rename,unlink} from 'node:fs/promises';
 import {validTaskGraph,canonicalTaskGraph,sameTaskGraph,taskGraphSchema} from './taskgraph-binding.mjs';
-import {createNativeWorker} from './native-worker.mjs';
+import {createNativeWorker,validExecutionMode,executionModeSchema} from './native-worker.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
@@ -16,8 +16,8 @@ const definitions=[
   tool('member_projects','List native project identifiers and names in your own authenticated runtime. Use member_project_context for applicable instructions before planning project work.',{},[],true),
   tool('member_project_context','Resolve complete governing instruction ancestry for a project in your own native runtime before deciding engineering work. Select a root index for a multi-root project; optional path is relative to that selected root. This is not permission to make changes.',
     {projectId:{type:'string'},rootIndex:{type:'integer',minimum:0,maximum:31},path:{type:'string',minLength:1,maxLength:4096}},['projectId'],true),
-  tool('member_commission','Commission a read-only engineering task in an authorised native project. Establish its applicable instructions with member_project_context before deciding the brief. If the assigned worker is temporarily unavailable before execution, retain the assignment as pending. Retain requestId for status and result retrieval.',
-    {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000},requestId:{type:'string',format:'uuid'},taskgraph:taskGraphSchema},['projectId','brief','requestId'],false),
+  tool('member_commission','Commission an engineering task in an authorised native project. Select implement for actual workspace delivery or review for read-only investigation. Establish its applicable instructions with member_project_context before deciding the brief. If the assigned worker is temporarily unavailable before execution, retain the assignment as pending. Retain requestId for status and result retrieval.',
+    {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000},requestId:{type:'string',format:'uuid'},taskgraph:taskGraphSchema,executionMode:executionModeSchema},['projectId','brief','requestId'],false),
   tool('member_resume','Resume a pending assignment on its original authorised worker after capacity returns. Never changes its worker or retries an uncertain native submission.',
     {requestId:{type:'string',format:'uuid'}},['requestId'],false),
   tool('member_result','Retrieve the status and assistant output of your own commissioned request.',
@@ -41,18 +41,20 @@ export function createMemberReceiptStore(directory){
     }
   };
 }
-const safeReceipt=r=>({requestId:r.requestId,projectId:r.projectId,threadId:r.threadId??null,turnId:r.turnId??null,status:r.status,...(r.taskgraph?{taskgraph:r.taskgraph,...(Number.isSafeInteger(r.taskgraphVerifiedAt)?{taskgraphVerifiedAt:r.taskgraphVerifiedAt}:{})}:{}),...(r.status==='pending'?{reason:r.pendingReason,resumable:true}: {})});
-const receiptResult=r=>result(safeReceipt(r),!['accepted','pending'].includes(r.status));
+const receiptOwner=r=>r.workerEvidence?.ownerFingerprint??r.accountFingerprint;
+const safeReceipt=(r,memberName)=>({executionMode:r.executionMode??'review',executor:{member:memberName??'unlabelled',...(typeof receiptOwner(r)==='string'&&/^[a-f0-9]{64}$/.test(receiptOwner(r))?{provider:'chatgpt',accountRef:'codex-'+receiptOwner(r).slice(0,12),accountEvidence:r.turnId?'retained_native_dispatch':'native_owner_observed'}:{accountEvidence:'not_observed'})},requestId:r.requestId,projectId:r.projectId,threadId:r.threadId??null,turnId:r.turnId??null,status:r.status,...(r.taskgraph?{taskgraph:r.taskgraph,...(Number.isSafeInteger(r.taskgraphVerifiedAt)?{taskgraphVerifiedAt:r.taskgraphVerifiedAt}:{})}:{}),...(r.status==='pending'?{reason:r.pendingReason,resumable:true}: {})});
+
 const validWorker=w=>w&&typeof w.execute==='function'&&typeof w.result==='function';
 const validBinding=b=>b&&typeof b.id==='string'&&b.id.length>0&&b.id.length<=128&&typeof b.revision==='string'&&b.revision.length>0&&validWorker(b.worker)&&(b.ownerRef===null||typeof b.ownerRef==='string'&&b.ownerRef.length>0&&b.ownerRef.length<=256);
 const bindingRecord=b=>({id:b.id,revision:b.revision,ownerRef:b.ownerRef});
 const normaliseBinding=b=>b?{id:b.id,revision:b.revision,ownerRef:Object.hasOwn(b,'ownerRef')?b.ownerRef:b.accountFingerprint??null}:null;
 const sameBinding=(a,b)=>validBinding(b)&&a?.id===b.id&&a.revision===b.revision&&a.ownerRef===b.ownerRef;
-export function createDirectMemberWork({issuer,subject,store,withRpc,isCurrent=()=>false,resolveRoots,worker=createNativeWorker({withRpc,resolveRoots})}){
+export function createDirectMemberWork({issuer,subject,memberName,store,withRpc,isCurrent=()=>false,resolveRoots,worker=createNativeWorker({withRpc,resolveRoots})}){
   const binding={id:'member-own',revision:'1',ownerRef:null,worker};
-  return createMemberWork({issuer,subject,store,isCurrent,worker,legacyBinding:binding,resolveBinding:async(_caller,request)=>!request.binding||sameBinding(request.binding,binding)?binding:null});
+  return createMemberWork({issuer,subject,memberName,store,isCurrent,worker,legacyBinding:binding,resolveBinding:async(_caller,request)=>!request.binding||sameBinding(request.binding,binding)?binding:null});
 }
-export function createMemberWork({issuer,subject,store,isCurrent=()=>false,resolveBinding,worker,legacyBinding=null}){
+export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>false,resolveBinding,worker,legacyBinding=null}){
+  const receiptResult=r=>result(safeReceipt(r,memberName),!['accepted','pending'].includes(r.status));
   if(typeof resolveBinding!=='function')throw Error('explicit worker authority required');
   const allowed=c=>c?.issuer===issuer&&c.subject===subject&&isCurrent();
   const bindingFor=async(caller,request)=>{
@@ -90,7 +92,7 @@ export function createMemberWork({issuer,subject,store,isCurrent=()=>false,resol
     }catch{
       // A pending receipt has not attempted native creation. Keep it intact
       // on a transient failure; after any effect intent, require reconciliation.
-      if(r.status==='pending')return result({...safeReceipt(r),error:'resume_unavailable'},true);
+      if(r.status==='pending')return result({...safeReceipt(r,memberName),error:'resume_unavailable'},true);
       try{await persist(['checking','bound'].includes(r.status)?'unavailable':'reconciliation_required')}catch{}
     }
     return receiptResult(r);
@@ -113,14 +115,27 @@ export function createMemberWork({issuer,subject,store,isCurrent=()=>false,resol
         if(name==='member_result'&&exact(args,['requestId'])&&uuid.test(args.requestId)){
           const r=await store.read(args.requestId);
           if(!r||r.subject!==subject||r.issuer!==issuer)return result({status:'not_found'},true);
-          if(!r.threadId||!r.turnId)return receiptResult(r);
+          if(!r.threadId||(!r.turnId&&!['submitting','reconciliation_required'].includes(r.status)))return receiptResult(r);
           // Old receipts predate the placement seam and belong only to the
           // existing member's own runtime; never allocate them to another.
           const retained={...r,binding:normaliseBinding(r.binding)??(legacyBinding?bindingRecord(legacyBinding):null)};
           const route=await checkBinding(caller,retained,'result');
-          const output=await route.worker.result({receipt:r,checkAuthority:()=>checkBinding(caller,retained,'result')});
+          let output;
+          try{output=await route.worker.result({receipt:r,checkAuthority:()=>checkBinding(caller,retained,'result')});}
+          catch{return result({...safeReceipt(r,memberName),readback:'native_observation_unavailable',turnStatus:'unknown'},true);}
           await checkBinding(caller,retained,'result');
-          return result({...safeReceipt(r),turnStatus:output.turnStatus,...(output.failureCode?{failureCode:output.failureCode}:{}),output:output.output});
+          let observed=r;
+          if(!r.turnId&&output.turnId&&output.readback==='native_history_verified'){
+            const release=await store.acquireResume(r.requestId);
+            if(!release)return result({...safeReceipt(r,memberName),readback:'reconciliation_in_progress'},true);
+            try{
+              const latest=await store.read(r.requestId);
+              if(latest?.threadId!==r.threadId||latest.turnId&&latest.turnId!==output.turnId)return result({...safeReceipt(r,memberName),readback:'receipt_conflict'},true);
+              observed={...latest,status:'accepted',turnId:output.turnId};await store.save(observed);
+            }finally{await release();}
+          }
+          const deliveryStatus=output.turnStatus==='completed'?'needs_review':['failed','interrupted','cancelled'].includes(output.turnStatus)?'failed':'not_verified';
+          return result({...safeReceipt(observed,memberName),turnStatus:output.turnStatus,deliveryStatus,...(output.readback?{readback:output.readback}:{}),...(output.failureCode?{failureCode:output.failureCode}:{}),output:output.output});
         }
         if(name==='member_resume'&&exact(args,['requestId'])&&uuid.test(args.requestId)){
           const release=await store.acquireResume(args.requestId);
@@ -133,12 +148,12 @@ export function createMemberWork({issuer,subject,store,isCurrent=()=>false,resol
             return await execute(caller,{...r,binding:normaliseBinding(r.binding)},r.pendingBrief,{resume:true});
           }finally{await release();}
         }
-        if(name!=='member_commission'||!(exact(args,['projectId','brief','requestId'])||exact(args,['projectId','brief','requestId','taskgraph'])&&validTaskGraph(args.taskgraph))||!uuid.test(args.requestId)||!projectId(args.projectId)||typeof args.brief!=='string'||!args.brief.trim()||args.brief.length>16000)
+        if(name!=='member_commission'||(!['projectId','brief','requestId'].every(k=>Object.hasOwn(args,k))||Object.keys(args).some(k=>!['projectId','brief','requestId','taskgraph','executionMode'].includes(k))||Object.hasOwn(args,'taskgraph')&&!validTaskGraph(args.taskgraph)||Object.hasOwn(args,'executionMode')&&!validExecutionMode(args.executionMode))||!uuid.test(args.requestId)||!projectId(args.projectId)||typeof args.brief!=='string'||!args.brief.trim()||args.brief.length>16000)
           return result({status:'invalid_request'},true);
         const briefDigest=hash(args.brief);
-        const r={issuer,subject,requestId:args.requestId,projectId:args.projectId,briefDigest,...(args.taskgraph?{taskgraph:canonicalTaskGraph(args.taskgraph)}:{}),status:'checking',threadId:null,turnId:null};
+        const r={issuer,subject,requestId:args.requestId,projectId:args.projectId,briefDigest,executionMode:args.executionMode??'review',...(args.taskgraph?{taskgraph:canonicalTaskGraph(args.taskgraph)}:{}),status:'checking',threadId:null,turnId:null};
         const previous=await store.read(args.requestId);
-        const replay=p=>p&&p.issuer===issuer&&p.subject===subject&&p.projectId===args.projectId&&p.briefDigest===briefDigest&&sameTaskGraph(p.taskgraph,args.taskgraph)
+        const replay=p=>p&&p.issuer===issuer&&p.subject===subject&&p.projectId===args.projectId&&p.briefDigest===briefDigest&&(p.executionMode??'review')===(args.executionMode??'review')&&sameTaskGraph(p.taskgraph,args.taskgraph)
           ?receiptResult(p):result({status:'request_conflict'},true);
         if(previous)return replay(previous);
         if(!await store.claim(r))return replay(await store.read(args.requestId));

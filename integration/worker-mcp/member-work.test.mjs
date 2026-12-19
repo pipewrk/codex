@@ -8,21 +8,28 @@ import {createNativeWorker} from './native-worker.mjs';
 import {createWorkforceBindingResolver} from './workforce-binding.mjs';
 import {createMemberWork,createDirectMemberWork,createMemberReceiptStore} from './member-work.mjs';
 const caller={issuer:'issuer',subject:'subject'};
-async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placement=false}={}){
+async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placement=false,lostReply=false,historyMode='match'}={}){
  const dir=await mkdtemp(join(tmpdir(),'member-work-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const store=createMemberReceiptStore(dir),threadId=randomUUID(),turnId=randomUUID(),calls=[];
- let identity='account-a',userId='user-a',entitled=allowed;
+ let identity='account-a',userId='user-a',entitled=allowed,submitted=null,profile=null,prompt=null;
  const roots=['/fixture/project'];
  const rpc=async(method,params)=>{
   calls.push(method);
   switch(method){
    case 'account/read':return {account:{type:'chatgpt'},userId};
-   case 'account/rateLimits/read':return {accountId:identity,ordinaryUsageAllowed:entitled,rateLimits:{spendControlReached:false}};
+   case 'account/rateLimits/read':if(params.threadId&&submitted)throw Error('thread not found: cold thread');return {accountId:identity,ordinaryUsageAllowed:entitled,rateLimits:{spendControlReached:false}};
    case 'project/list':return {data:[{id:'p',name:'Project',roots:[{path:roots[0]}]}]};
    case 'project/read':return {project:{id:'p',roots:[{path:roots[0]}]}};
-   case 'thread/start':if(change)identity='account-b';return {thread:{id:threadId,projectId:'p'},cwd:roots[0],modelProvider:'openai',activePermissionProfile:{id:scopeMismatch?':workspace-write':':read-only'},approvalPolicy:'never',sandbox:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:roots};
-   case 'turn/start':return {turn:{id:turnId}};
-   case 'thread/turns/list':return {data:[{id:turnId,status:'completed',items:[{type:'agentMessage',text:'audit result'}]}]};
+   case 'thread/start':profile=params.permissions;if(change)identity='account-b';return {thread:{id:threadId,projectId:'p'},cwd:roots[0],modelProvider:'openai',activePermissionProfile:{id:scopeMismatch?':workspace':profile},approvalPolicy:'never',sandbox:profile===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:roots};
+   case 'turn/start':submitted=params.clientUserMessageId;prompt=params.input[0].text;if(lostReply)throw Error('lost submission response');return {turn:{id:turnId}};
+   case 'thread/read':return {thread:{id:threadId,projectId:'p',status:{type:'notLoaded'}}};
+   case 'thread/turns/list':{
+    const turn={id:turnId,clientTurnId:submitted,status:'completed',items:[{type:'agentMessage',text:'audit result'}]};
+    if(historyMode==='none')return {data:[],nextCursor:null};
+    if(historyMode==='duplicate')return {data:[turn,{...turn,id:randomUUID()}],nextCursor:null};
+    if(historyMode==='unavailable')throw Error('native history unavailable');
+    return params.cursor?{data:[turn],nextCursor:null}:{data:[{id:randomUUID(),clientTurnId:'unrelated'}],nextCursor:'next'};
+   }
    default:throw Error('unexpected RPC '+method);
   }
  };
@@ -32,11 +39,11 @@ async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placemen
  const resolver=createWorkforceBindingResolver({now:()=>1000,claimAssignment:async(c,r)=>{
    placements++;const g={...c,projectId:r.projectId,requestId:r.requestId,briefDigest:r.briefDigest,workerId:selected,revision:'grant-1',ownerRef:'fixture-worker-owner',expiresAt:2000};bound.set(r.requestId,g);return g;
  },readAssignment:async(c,r)=>revoked?null:bound.get(r.requestId),resolveWorker:async(g)=>({workerId:g.workerId,ownerRef:g.ownerRef,assignmentScoped:true,worker:createNativeWorker({expectedOwner:fingerprint,resolveRoots:async()=>roots,withRpc:fn=>{routes.push(g.workerId);return fn(rpc)}})})});
- const work=placement?createMemberWork({...caller,store,isCurrent:()=>true,resolveBinding:resolver}):createDirectMemberWork({...caller,store,withRpc:fn=>fn(rpc),isCurrent:()=>true,resolveRoots:async()=>roots});
+ const work=placement?createMemberWork({...caller,store,isCurrent:()=>true,resolveBinding:resolver}):createDirectMemberWork({...caller,memberName:'fixture-member',store,withRpc:fn=>fn(rpc),isCurrent:()=>true,resolveRoots:async()=>roots});
  const args={projectId:'p',brief:'Audit the project',requestId:randomUUID()};
  const commission=()=>work.callTool(caller,{name:'member_commission',arguments:args});
  const result=()=>work.callTool(caller,{name:'member_result',arguments:{requestId:args.requestId}});
- return {work,store,calls,args,commission,result,changeIdentity:()=>{userId='user-b'},expireAllowance:()=>{entitled=false},restoreAllowance:()=>{entitled=true},changeRoots:()=>{roots[0]='/fixture/replacement'},resume:()=>work.callTool(caller,{name:'member_resume',arguments:{requestId:args.requestId}}),routes,placementCount:()=>placements,changeSelection:()=>{selected='worker-c'},revoke:()=>{revoked=true}};
+ return {work,store,calls,args,commission,result,profile:()=>profile,prompt:()=>prompt,changeIdentity:()=>{userId='user-b'},expireAllowance:()=>{entitled=false},restoreAllowance:()=>{entitled=true},changeRoots:()=>{roots[0]='/fixture/replacement'},resume:()=>work.callTool(caller,{name:'member_resume',arguments:{requestId:args.requestId}}),routes,placementCount:()=>placements,changeSelection:()=>{selected='worker-c'},revoke:()=>{revoked=true}};
 }
 test('direct commission retains native result; duplicate request does not resubmit',async t=>{
  const f=await fixture(t); const r=await f.commission();assert.equal(r.structuredContent.status,'accepted');
@@ -141,4 +148,32 @@ test('workforce authority binds the exact accepted brief and rechecks the grant 
  assert.equal((await resolver(caller,accepted)).id,grant.workerId);
  current={...grant,briefDigest:createHash('sha256').update('Modified brief').digest('hex')};
  assert.equal(await resolver(caller,accepted),null);
+});
+
+test('implementation mode is explicit, native workspace scoped, attributable and never inferred from a completed turn',async t=>{
+ const f=await fixture(t);f.args.executionMode='implement';
+ const accepted=(await f.commission()).structuredContent;
+ assert.equal(accepted.status,'accepted');assert.equal(accepted.executionMode,'implement');assert.equal(accepted.executor.member,'fixture-member');
+ assert.match(accepted.executor.accountRef,/^codex-[0-9a-f]{12}$/);assert.equal(accepted.executor.accountEvidence,'retained_native_dispatch');
+ assert.equal(f.profile(),':workspace');assert.match(f.prompt(),/implement, test, repair/);
+ const observed=(await f.result()).structuredContent;
+ assert.equal(observed.turnStatus,'completed');assert.equal(observed.deliveryStatus,'needs_review');assert.equal(observed.output,'audit result');
+ assert.deepEqual(observed.executor,accepted.executor);
+ assert.equal((await f.work.callTool(caller,{name:'member_commission',arguments:{...f.args,executionMode:'review'}})).structuredContent.status,'request_conflict');
+});
+test('lost turn/start response recovers exact client turn from paginated cold history, without replay',async t=>{
+ const f=await fixture(t,{lostReply:true});assert.equal((await f.commission()).structuredContent.status,'reconciliation_required');
+ const observed=(await f.result()).structuredContent;assert.equal(observed.status,'accepted');assert.equal(observed.readback,'native_history_verified');assert.equal(observed.turnStatus,'completed');
+ assert.equal((await f.store.read(f.args.requestId)).turnId,observed.turnId);
+ assert.equal((await f.commission()).structuredContent.turnId,observed.turnId);
+ assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
+});
+test('missing, duplicate or unavailable history is unresolved and never triggers another native start',async t=>{
+ for(const historyMode of ['none','duplicate','unavailable']){
+  const f=await fixture(t,{lostReply:true,historyMode});assert.equal((await f.commission()).structuredContent.status,'reconciliation_required');
+  const observed=(await f.result()).structuredContent;
+  assert.equal(observed.status,'reconciliation_required');assert.equal(observed.turnId,null);
+  assert.equal((await f.store.read(f.args.requestId)).turnId,null);
+  await f.commission();assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
+ }
 });

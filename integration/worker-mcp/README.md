@@ -436,3 +436,51 @@ grant any new filesystem, project, assignment or inference authority.
 No native project is commissioned merely to read its instructions. An
 unavailable context is not an empty successful discovery. No context
 is attached to runner calls or unrelated member results.
+
+
+### Commissioning an engineering outcome and identifying its worker
+
+The authenticated member's own runtime is the executor for
+`member_commission`. It is not federated execution against an independently
+authorised colleague. For the latter, use `workforce_request` with the intended
+recipient and their native project reference; the recipient independently
+accepts once. Do not infer an inference account from a task ID, commissioner
+identity or worker name alone.
+
+Select `executionMode: "implement"` to commission actual workspace engineering
+or `"review"` for read-only investigation. The latter remains the default for
+existing consumers and retained receipts. Native `:workspace` and
+`:read-only` profiles enforce the selected project's existing scope. Native
+OS and managed policies remain authoritative; no new elevation is requested.
+A delegated implementation mode is part of the original accepted session brief,
+not a per-job permission gate. It cannot be changed by replaying the same offer.
+The worker owns implementation, verification and repair within the assignment;
+a recommendation is not delivery.
+
+Commission and result receipts include executor member and a redacted provider
+account reference derived from the native retained owner fingerprint when
+observed, never credentials or raw account IDs. Distinguish observed owner,
+native dispatch, native turn state and delivery review. A completed turn
+reports `deliveryStatus: "needs_review"`, not accepted engineering work. A
+native owner label is not a claim that a different colleague has executed work.
+No provider account references are published by the existing Pulse exporter.
+
+Result retrieval for cold threads no longer requires a thread-scoped usage
+observation: compare the original dispatch owner with the current native
+login, validate the retained native thread/project, and read paginated native
+history. Live active threads additionally verify thread-scoped attribution.
+If a turn submission reply was lost, a unique native clientTurnId matching
+the request ID recovers the original turn receipt. Missing or ambiguous
+history, a missing thread ID, or an identity mismatch does not prove that
+the effect did not occur. Retain the attempt and do not replay. The
+delegated runner can reconcile retained dispatch intent through the original
+member broker; it does not switch accounts.
+
+On 19 December the real standalone dogfood turn was completed under Jason's
+own ChatGPT account, not Chris's. Its read-only brief was investigation only.
+Cold result retrieval failed on native thread-scoped rate limits. The current
+repair addresses that concrete failure, adds attributable receipts, and
+qualifies both native execution profiles against the installed 0.178.0
+binary with an isolated synthetic provider. A real independently consented
+two-member run, cross-member native project reference resolution, and
+end-to-end implementation evidence remain separate acceptance work.

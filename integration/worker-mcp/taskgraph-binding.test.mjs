@@ -26,6 +26,7 @@ test('session jobs preserve task revision, block duplicate live attempts, use re
    case 'project/read':return {project:{id:'native-project',roots:roots.map(path=>({path}))}};
    case 'thread/start':starts++;if(driftOnStart)graphState='taskgraph_revision_changed';return {thread:{id:threadId,projectId:'native-project'},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:':read-only'},approvalPolicy:'never',sandbox:{type:'readOnly',networkAccess:false}};
    case 'turn/start':turns++;assert.match(p.input[0].text,/TaskGraph task: fixture\/task/);return {turn:{id:turnId}};
+   case 'thread/read':return {thread:{id:threadId,projectId:'native-project',status:{type:'notLoaded'}}};
    case 'thread/turns/list':return {data:[{id:turnId,status:'completed',items:[{type:'agentMessage',text:'Verified result'}]}]};
    default:throw Error(method);
   }

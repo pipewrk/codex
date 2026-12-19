@@ -126,12 +126,13 @@ try{
         placements.set(r.requestId,grant);return grant;
       },
       readAssignment:async(c,r)=>placements.get(r.requestId),
-      resolveWorker:async g=>({workerId:g.workerId,ownerRef:g.ownerRef,assignmentScoped:true,worker:createNativeWorker({expectedOwner:fingerprint,withRpc:fn=>fn(rpc)})})
+      resolveWorker:async g=>({workerId:g.workerId,ownerRef:g.ownerRef,assignmentScoped:true,worker:createNativeWorker({expectedOwner:fingerprint,withRpc:fn=>fn(async(m,p)=>{try{const r=await rpc(m,p);if(m==='thread/start')console.log('implementation effective',JSON.stringify({projectId:r.thread.projectId,permission:r.activePermissionProfile,sandbox:r.sandbox,roots:r.runtimeWorkspaceRoots}));return r}catch(e){console.log('native smoke RPC error',m,e.message);throw e}})})})
     });
     const shared=createMemberWork({...caller,resolveBinding:bindingResolver,store:createMemberReceiptStore(receipts),isCurrent:()=>true});
-    const sharedArgs={...args,requestId:randomUUID()};
+    const sharedArgs={...args,requestId:randomUUID(),executionMode:'implement'};
     const sharedReceipt=(await shared.callTool(caller,{name:'member_commission',arguments:sharedArgs})).structuredContent;
     assert.equal(sharedReceipt.status,'accepted');
+    assert.equal(sharedReceipt.executionMode,'implement');
     const sharedEnd=await wait(m=>m.method==='turn/completed'&&m.params.threadId===sharedReceipt.threadId&&m.params.turn.id===sharedReceipt.turnId);
     assert.equal(sharedEnd.params.turn.status,'completed');
     assert.equal((await shared.callTool(caller,{name:'member_result',arguments:{requestId:sharedArgs.requestId}})).structuredContent.output,'OK');

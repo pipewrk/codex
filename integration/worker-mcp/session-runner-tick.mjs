@@ -34,7 +34,15 @@ export function createSessionTick({now=Date.now,refreshMs=240000,blockedMs=30000
    return {status:'preflight_failed',nextDelayMs:1000};
   }
   const uncertain=jobs.find(j=>j.executionReceipt&&(uncertainStates.has(j.executionReceipt.status)||!['accepted','pending'].includes(j.executionReceipt.status)||j.executionReceipt.status==='accepted'&&!j.executionReceipt.turnId));
-  if(uncertain){markBlocked('native_reconciliation_required');return {status:'reconciliation_required',nextDelayMs:60000};}
+  const unresolved=uncertain??jobs.find(j=>j.dispatchIntent&&!j.executionReceipt);
+  if(unresolved){
+   const observed=await observe(unresolved),v=observed?.structuredContent;
+   if(v?.turnId&&v.status==='accepted'){
+    if(terminal.has(v.turnStatus))finishJob(unresolved,v.turnStatus==='completed'?'completed':'failed',typeof v.output==='string'&&v.output.trim()?v.output.slice(0,16000):'Native turn '+v.turnStatus);
+    return {status:'native_receipt_recovered',nextDelayMs:1000};
+   }
+   markBlocked('native_reconciliation_required');return {status:'reconciliation_required',nextDelayMs:60000};
+  }
   if(!jobs.length&&session.closing){finishSession();return {status:'closed',nextDelayMs:null};}
   const a=session.admission,age=a?.observedAt?now()-Date.parse(a.observedAt):Infinity;
   if(a?.status!=='available'||age>=refreshMs){

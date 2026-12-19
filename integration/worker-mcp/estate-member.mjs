@@ -22,8 +22,8 @@ if(process.argv[2]==='--probe') {
   const verify=createPocketIdAuthenticator({policy,isCurrent:()=>currentIdentityPolicy(policy)});
   const authenticate=async(token,context)=>{const c=await verify(token,context);return c?.subject===subject?c:null};
   const runtime=createRuntimeTools({subject,readInventory:readRuntimeInventory,mayReadInventory:caller=>currentIdentityPolicy(policy)&&policy.inventoryReaders.includes(caller.subject)});
-  const work=process.env.STATE_DIRECTORY?createDirectMemberWork({issuer,subject,isCurrent:()=>currentIdentityPolicy(policy),store:createMemberReceiptStore(process.env.STATE_DIRECTORY)}):null;
-  const runner=process.env.STATE_DIRECTORY?createMemberSessionRunner({issuer,subject,directory:process.env.STATE_DIRECTORY,isCurrent:()=>currentIdentityPolicy(policy)}):null;
+  const work=process.env.STATE_DIRECTORY?createDirectMemberWork({issuer,subject,memberName:member.username,isCurrent:()=>currentIdentityPolicy(policy),store:createMemberReceiptStore(process.env.STATE_DIRECTORY)}):null;
+  const runner=process.env.STATE_DIRECTORY?createMemberSessionRunner({issuer,subject,memberName:member.username,directory:process.env.STATE_DIRECTORY,isCurrent:()=>currentIdentityPolicy(policy)}):null;
   const tools={
     async listTools(caller){if(caller.runner)return {tools:[]};return {tools:[...(await runtime.listTools(caller)).tools,...(work?(await work.listTools(caller)).tools:[])]}},
     async callTool(caller,request){
