@@ -1,0 +1,46 @@
+// Capture-only native hook fixture / receiving adapter seam.
+// A hint is a reason to reconcile the exact native receipt, never a result,
+// permission, task transition or provider-neutral ledger event.
+import {createHash,randomUUID} from 'node:crypto';
+import {open,link,unlink,lstat,realpath,readdir} from 'node:fs/promises';
+import {join,isAbsolute,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const types=new Set(['Stop','Interrupt']);
+export function nativeHookHint(payload,now=Date.now){
+ if(!types.has(payload?.hook_event_name)||typeof payload.session_id!=='string'||!uuid.test(payload.session_id)||typeof payload.turn_id!=='string'||!uuid.test(payload.turn_id))return null;
+ const threadId=payload.session_id.toLowerCase(),turnId=payload.turn_id.toLowerCase(),boundary=payload.hook_event_name;
+ const id=createHash('sha256').update(JSON.stringify(['codex-app-server-hook-hint-v1',threadId,turnId,boundary])).digest('hex');
+ return {schemaVersion:1,id,source:'codex-native-hook',boundary,threadId,turnId,observedAt:now()};
+}
+export async function appendNativeHookHint(directory,payload,{maxEntries=4096,now=Date.now}={}){
+ const hint=nativeHookHint(payload,now);
+ if(!hint)return {status:'ignored'};
+ // The enrolment must pre-create a private directory under its own identity.
+ // No payload-supplied file paths or raw native content are ever persisted.
+ if(!isAbsolute(directory)||await realpath(directory)!==directory)throw Error('invalid capture directory');
+ const stat=await lstat(directory);
+ if(!stat.isDirectory()||stat.uid!==process.getuid()||(stat.mode&0o077)!==0)throw Error('private capture directory required');
+ const target=join(directory,hint.id+'.json');
+ try{await lstat(target);return {status:'duplicate',id:hint.id}}catch(e){if(e.code!=='ENOENT')throw e}
+ if((await readdir(directory)).length>=maxEntries)return {status:'capture_full'};
+ const temp=join(directory,'.next-'+randomUUID());
+ let handle;
+ try{
+  handle=await open(temp,'wx',0o600);
+  await handle.writeFile(JSON.stringify(hint));await handle.sync();await handle.close();handle=null;
+  try{await link(temp,target)}catch(e){if(e.code==='EEXIST')return {status:'duplicate',id:hint.id};throw e}
+  const dir=await open(directory,'r');try{await dir.sync()}finally{await dir.close()}
+  return {status:'recorded',id:hint.id};
+ }finally{await handle?.close();await unlink(temp).catch(e=>{if(e.code!=='ENOENT')throw e})}
+}
+async function main(){
+ const chunks=[];let bytes=0;
+ for await(const chunk of process.stdin){bytes+=chunk.length;if(bytes>1024*1024)throw Error('capture input too large');chunks.push(chunk)}
+ const result=await appendNativeHookHint(process.argv[2]??'',JSON.parse(Buffer.concat(chunks).toString('utf8')));
+ if(result.status==='capture_full')console.error('codex native hook capture full');
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+ // Fail open, with no hook decision or payload in stdout/stderr.
+ try{await main()}catch{console.error('codex native hook capture unavailable')}
+}

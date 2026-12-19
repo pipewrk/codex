@@ -108,3 +108,17 @@ and [pulse-mcp-convergence](../.taskgraph/tasks/pulse-mcp-convergence.md)
 tasks hold the Codex-side work. Other coordinators own their native briefs.
 Keep unrelated changes and existing releases intact. Do not treat this
 document as a dependency gate for existing standalone work.
+
+
+## Receiving fixture checkpoint — 20 December
+
+The Codex side now supplies `native-hook-hint.mjs` and an installed-binary
+native smoke path proving the actual trusted Stop hook, a durable exact-turn
+hint and independent native result observation. The native fixture also
+verifies a disposable TaskGraph/Git binding through the current publication
+journal, exporter and CAS projection to needs_review, without publishing
+synthetic records to the production workbench. A sink refusal does not
+interrupt native execution. This provides a concrete regression fixture for
+the joint runtime port; do not interpret it as deployment of a new watcher.
+Preserve fail-open, identity and provenance behaviour when replacing the
+fixture seam with qualified shared runtime capture and host composition.

@@ -60,3 +60,28 @@ No unbounded listener per worker, hook-based entitlement, automatic lifecycle
 completion, or new generic evidence database. Use the existing native store,
 journal and receiving port. Cross-examination is a coordination step, not a
 new causal prerequisite for current standalone work.
+
+
+## 20 December — qualified receiving example
+
+The installed 0.178.0 native App Server now exercises its real Stop hook in
+an isolated native home using only a synthetic provider. Native hooks/list
+discovers the precise declaration, the fixture grants trust through native
+config/batchWrite and validates trusted state, then the actual turn writes a
+private durable hint. The hook retains only boundary, thread, turn,
+deterministic hint identity and capture time; Stop is a wake hint, not
+completion. Concurrent identical hints deduplicate; invalid capture location
+fails open for the native turn. The native fixture waits for the original
+turn completion event and reads the exact owner-bound receipt. A disposable
+Git/TaskGraph project verifies the real task revision and source revision;
+the existing publication journal, exporter and importer produce needs_review
+using a disposable CAS receiver. No invented acceptance, production records
+or additional execution.
+
+This closes the native hook feasibility and receiving-fixture portion, not
+production integration. Interrupt mapping is unit-tested only. The shared
+consumer still needs upstream versions and route receipts, full harness
+annotations, production trust/enrolment, durable wake/replay and capture
+health, idle measurements and an independent member journey. The standalone
+production publisher still observes terminal results on ordinary result calls.
+Keep the current deployed release until the shared receiving route qualifies.

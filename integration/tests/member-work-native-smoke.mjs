@@ -1,10 +1,12 @@
 // Exercise the installed native admission mode with a disposable loopback
 // backend and synthetic credentials only. No real provider or account switch.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {createServer} from 'node:http';
 import {createInterface} from 'node:readline';
-import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
+import {watch} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {mkdtemp,mkdir,writeFile,readFile,rm,access,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {once} from 'node:events';
@@ -16,13 +18,22 @@ import {createMemberWork,createDirectMemberWork,createMemberReceiptStore} from '
 import {createMemberSessionRunner} from '../worker-mcp/member-session-runner.mjs';
 import {createMemberActivity} from '../worker-mcp/member-activity.mjs';
 import {createWorkforceRequests} from '../worker-mcp/workforce-requests.mjs';
+import {nativeHookHint} from '../worker-mcp/native-hook-hint.mjs';
+import {composeIngressTools} from '../worker-mcp/ingress-tools.mjs';
+import {exportPulsePage} from '../worker-mcp/taskgraph-pulse-export.mjs';
+import {publishPage,publishWork} from '../worker-mcp/taskgraph-pulse-import.mjs';
 
 assert.ok(process.argv[2], 'Usage: node member-work-native-smoke.mjs /path/to/bin/codex');
 const binary=resolve(process.argv[2]);
 const root=await mkdtemp(join(tmpdir(),'codex-member-worker-'));
 const home=join(root,'home'),cwd=join(root,'workspace'),receipts=join(root,'receipts');
 await mkdir(receipts,{mode:0o700});
-await mkdir(home,{mode:0o700});await mkdir(cwd,{mode:0o700});
+const hints=join(root,'hook-hints');await mkdir(hints,{mode:0o700});
+const hookCommand=process.execPath+' '+fileURLToPath(new URL('../worker-mcp/native-hook-hint.mjs',import.meta.url))+' '+hints;
+await mkdir(home,{mode:0o700});
+await writeFile(join(home,'hooks.json'),JSON.stringify({hooks:{Stop:[{hooks:[{type:'command',command:hookCommand,timeout:3,onFailure:'continue'}]}]}}),{mode:0o600});
+
+await mkdir(cwd,{mode:0o700});
 await mkdir(join(cwd,'.taskgraph'));await writeFile(join(cwd,'.taskgraph/project.json'),JSON.stringify({project:{id:'native-fixture'}}));
 const account='fixture-worker-workspace',user='fixture-worker-user';
 const jwt=(claims)=>[Buffer.from(JSON.stringify({alg:'none',typ:'JWT'})).toString('base64url'),Buffer.from(JSON.stringify(claims)).toString('base64url'),'c2lnbmF0dXJl'].join('.');
@@ -82,7 +93,7 @@ await writeFile(join(home,'config.toml'),[
     // Distinct loopback origins exercise the native independent destination
     // check after successful workspace discovery, without real backend traffic.
     'chatgpt_base_url = "'+url+'"','openai_base_url = "'+url.replace('127.0.0.1','localhost')+'/backend-api/codex"',
-    '[features]','runtime_agent_instances = false',''
+    '[features]','runtime_agent_instances = false','hooks = true',''
 ].join('\n'),{mode:0o600});
 const app=spawn(binary,['app-server','--listen','stdio://'],{cwd,env:{
     PATH:'/usr/local/bin:/usr/bin:/bin',HOME:home,CODEX_HOME:home,LANG:'C.UTF-8',
@@ -115,9 +126,29 @@ const wait=async pred=>{
     while(Date.now()<deadline){const m=events.find(pred);if(m)return m;await new Promise(r=>setTimeout(r,50))}
     throw Error('Native notification timeout');
 };
+const waitHookHint=async(threadId,turnId)=>{
+ const expectedHint=nativeHookHint({hook_event_name:'Stop',session_id:threadId,turn_id:turnId});
+    const hintPath=join(hints,expectedHint.id+'.json');
+ return new Promise((resolve,reject)=>{
+      let settled=false;
+      const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);watcher.close();error?reject(error):resolve(value)};
+      const read=()=>readFile(hintPath,'utf8').then(v=>finish(null,JSON.parse(v))).catch(e=>{if(e.code!=='ENOENT')finish(e)});
+      const watcher=watch(hints,(_event,name)=>{if(name===expectedHint.id+'.json')read()});
+      const timer=setTimeout(()=>finish(Error('native hook hint timeout')),15000);
+      read();
+    });
+};
 try{
     await rpc('initialize',{clientInfo:{name:'ordinary-worker-native-fixture',version:'1.0'},capabilities:{experimentalApi:true}});
     app.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'initialized'})+'\n');
+    // Trust only the exact fixture declaration through the native config API.
+    const listed=await rpc('hooks/list',{cwds:[cwd]});
+    const hook=listed.data.flatMap(d=>d.hooks).find(h=>h.command===hookCommand);
+    assert.ok(hook?.key&&hook?.currentHash,'fixture hook discovery');
+    assert.equal(hook.sourcePath,join(home,'hooks.json'));
+    await rpc('config/batchWrite',{edits:[{keyPath:'hooks.state',value:{[hook.key]:{trusted_hash:hook.currentHash}},mergeStrategy:'upsert'}],reloadUserConfig:true});
+    const trusted=(await rpc('hooks/list',{cwds:[cwd]})).data.flatMap(d=>d.hooks).find(h=>h.key===hook.key);
+    assert.equal(trusted?.trustStatus,'trusted');
     const {project}=await rpc('project/create',{name:'Native commissioning fixture',roots:[{path:cwd}],idempotencyKey:randomUUID()});
     const caller={issuer:'fixture',subject:'fixture-member'};
     const work=createDirectMemberWork({...caller,withRpc:fn=>fn(async(m,p)=>{const r=await rpc(m,p);if(m==='thread/start')console.log('effective',JSON.stringify({projectId:r.thread.projectId,cwd:r.cwd,provider:r.modelProvider,permission:r.activePermissionProfile,approval:r.approvalPolicy,sandbox:r.sandbox,roots:r.runtimeWorkspaceRoots}));return r}),store:createMemberReceiptStore(receipts),isCurrent:()=>true});
@@ -127,11 +158,17 @@ try{
     console.log('Commission receipt:',JSON.stringify(submitted.structuredContent));
     assert.equal(submitted.structuredContent.status,'accepted');
     const {threadId,turnId}=submitted.structuredContent;
+    // A filesystem notification or already durable hint wakes this exact
+    // readback. The stop hook itself does not establish native completion.
+    const hint=await waitHookHint(threadId,turnId);
+    assert.equal(hint.threadId,threadId);assert.equal(hint.turnId,turnId);
+    assert.deepEqual(Object.keys(hint).sort(),['schemaVersion','id','source','boundary','threadId','turnId','observedAt'].sort());
     const end=await wait(m=>m.method==='turn/completed'&&m.params.threadId===threadId&&m.params.turn.id===turnId);
     assert.equal(end.params.turn.status,'completed',JSON.stringify(end.params.turn.error));
     const output=await work.callTool(caller,{name:'member_result',arguments:{requestId}});
     assert.equal(output.structuredContent.output,'OK');
     assert.equal(output.structuredContent.turnStatus,'completed');
+    console.log('PASS actual trusted native Stop hook, durable exact-turn hint and verified original result');
     assert.equal((await work.callTool(caller,{name:'member_commission',arguments:args})).structuredContent.turnId,turnId);
     assert.equal(modelRequests,1);
     const fingerprint=createHash('sha256').update(JSON.stringify([user,account])).digest('hex');
@@ -245,6 +282,70 @@ try{
       assert.deepEqual(violations,[]);
       console.log('PASS native recipient session activity and exact-turn sponsor intervention, actual workspace effect, no replacement turn');
     }finally{workforce.close();native.close()}
+
+    // Actual native hook -> original receipt -> existing TaskGraph and Pulse
+    // projection. Use a disposable graph and an in-memory CAS receiver, never
+    // publish a synthetic attempt to the production dashboard.
+    const tgInstalled=await Promise.all(['/usr/local/bin/tg','/opt/taskgraph/current/dist/src/empirical-work/public.js'].map(p=>access(p).then(()=>true,()=>false))).then(v=>v.every(Boolean));
+    if(tgInstalled){
+      const pulseRoot=join(root,'pulse-workspace');
+      await mkdir(join(pulseRoot,'.taskgraph/tasks'),{recursive:true});
+      await mkdir(join(pulseRoot,'.taskgraph/decisions'));
+      await writeFile(join(pulseRoot,'.taskgraph/project.json'),JSON.stringify({schemaVersion:1,taskSchemaVersion:2,outputContractVersion:2,project:{id:'codex',label:'Disposable fixture'},planning:{root:'.taskgraph',tracking:'tracked'},localState:{root:'.taskgraph/local',tracking:'ignored'},graphs:[{id:'codex',label:'Fixture',tasksRoot:'tasks',decisionsRoot:'decisions',governingReading:[]}],commands:[],externalReadingSources:[]}));
+      const task='---\nid: fixture\ntitle: Fixture native evidence\nstage: engineering\nstatus: proposed\npriority: normal\ndepends_on: []\ndecision_dependencies: []\nconflicts_with: []\nupdated_at: "2026-12-20"\n---\n\n# Fixture native evidence\n\nObserve the existing native result.\n';
+      await writeFile(join(pulseRoot,'.taskgraph/tasks/fixture.md'),task);
+      const git=(...args)=>execFileSync('/usr/bin/git',args,{cwd:pulseRoot,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+      git('init','-q');git('add','.taskgraph');git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false','commit','-qm','Fixture');
+      const binding={projectId:'codex',taskId:'codex/fixture',taskRevision:createHash('sha256').update(task).digest('hex'),repositoryRevision:git('rev-parse','HEAD')};
+      const {project:boundProject}=await rpc('project/create',{name:'Pulse evidence fixture',roots:[{path:pulseRoot}],idempotencyKey:randomUUID()});
+      const databasePath=join(root,'hook-publication.sqlite');
+      const local=createWorkforceRequests({databasePath,policy,isCurrent:()=>true});
+      try{
+        const ingress=composeIngressTools(local,work),id=randomUUID();
+        const call=(name,args)=>ingress.callTool(caller,{name,arguments:args});
+        const accepted=(await call('member_commission',{projectId:boundProject.id,requestId:id,brief:'Reply with exactly OK for hook publication.',taskgraph:binding,shareTaskGraphEvidence:true})).structuredContent;
+        assert.equal(accepted.status,'accepted',JSON.stringify({status:accepted.status,reason:accepted.reason}));
+        assert.equal(accepted.pulsePublication.status,'recorded');
+        const before=await exportPulsePage({databasePath});
+        assert.equal(before.records.length,1);assert.equal(before.records[0].state,'in_progress');
+        const wake=await waitHookHint(accepted.threadId,accepted.turnId);
+        assert.equal(wake.boundary,'Stop');
+        // A Stop hook may precede the actual completed notification; the
+        // native notification is independent evidence, not an inferred result.
+        await wait(m=>m.method==='turn/completed'&&m.params.threadId===wake.threadId&&m.params.turn.id===wake.turnId);
+        const observed=(await call('member_result',{requestId:id})).structuredContent;
+        assert.equal(observed.turnId,wake.turnId);assert.equal(observed.turnStatus,'completed');assert.equal(observed.pulsePublication.status,'recorded');
+        const after=await exportPulsePage({databasePath,cursor:before.nextCursor});
+        assert.equal(after.records.length,1);assert.equal(after.records[0].state,'needs_review');
+        assert.equal(after.records[0].runReference.runId,wake.threadId+'/'+wake.turnId);
+        let saved=null,revision=0;
+        const publish=r=>publishWork(r,{get:async()=>saved,put:async(_url,opts)=>{
+          const body=JSON.parse(opts.body);assert.equal(body.expectedRevision,saved?.revision);
+          saved={work:body.work,revision:String(++revision)};return {workId:saved.work.id,revision:saved.revision};
+        }});
+        await publishPage(before,{cursor:0,publish});await publishPage(after,{cursor:before.nextCursor,publish});
+        assert.equal(saved.work.state,'needs_review');assert.equal(saved.work.taskReference.taskId,binding.taskId);
+        assert.ok(!JSON.stringify(saved).includes('Reply with exactly OK'));
+        assert.ok(!JSON.stringify(saved).includes('acceptance.recorded'));
+        console.log('PASS actual native hook and verified TaskGraph binding -> original result -> existing Pulse CAS projection (disposable receiver)');
+      }finally{local.close()}
+    }else console.log('SKIP native hook Pulse projection: installed TaskGraph contract unavailable');
+
+    // Deliberately invalidate ONLY the disposable capture directory.
+    // Native execution must succeed even when the capture sink refuses.
+    await chmod(hints,0o755);
+    const failedCaptureRequest=randomUUID();
+    const failure=(await work.callTool(caller,{name:'member_commission',arguments:{...args,requestId:failedCaptureRequest}})).structuredContent;
+    assert.equal(failure.status,'accepted');
+    await wait(m=>m.method==='turn/completed'&&m.params.threadId===failure.threadId&&m.params.turn.id===failure.turnId);
+    const outcome=(await work.callTool(caller,{name:'member_result',arguments:{requestId:failedCaptureRequest}})).structuredContent;
+    assert.equal(outcome.turnStatus,'completed');
+    const missing=nativeHookHint({hook_event_name:'Stop',session_id:failure.threadId,turn_id:failure.turnId});
+    await assert.rejects(access(join(hints,missing.id+'.json')),{code:'ENOENT'});
+    await chmod(hints,0o700);
+    assert.deepEqual(violations,[]);
+    console.log('PASS native execution completes when the capture sink is unavailable');
+
 
 }catch(error){
     console.error(JSON.stringify({usageReads,modelRequests,seen,violations,diagnostic}));

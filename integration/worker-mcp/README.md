@@ -697,3 +697,36 @@ There is no independent unattended terminal watcher for standalone jobs:
 a native result must be observed before its terminal state is published.
 Old requests are not retroactively opted in. Existing delegated
 publication consent remains unchanged and covers both configured projects.
+
+
+### Qualified hook receiving seam
+
+`native-hook-hint.mjs` is a capture-only fixture for the proposed shared
+runtime evidence consumer, not an enrolled production service. It projects
+only Stop/Interrupt, exact native thread and turn IDs, a deterministic
+boundary hint ID and capture time into a pre-created private owner directory.
+No raw payload, transcript path, prompt or assistant output is retained.
+The file is written and synced before its stable name is published; duplicate
+hints coalesce. The bounded input and advisory directory cap protect the
+fixture (concurrent independent writes may cross the cap). Failures report
+a generic diagnostic and do not issue a blocking hook decision. The receiving
+consumer owns expiry, replay and capture-health accounting.
+
+The installed-binary smoke exercises native hooks/list, declaration-specific
+trust through config/batchWrite, actual Stop delivery, filesystem wakeup,
+exact native turn notification and owner-verified receipt readback. With the
+installed TaskGraph package, a disposable Git repository supplies the real
+task/repository revisions; the existing publication journal, exporter and CAS
+projector produce needs_review at a disposable receiver. It also proves
+native execution continues when the hook capture directory is invalid.
+Interrupt has projection coverage, not an installed-binary interruption test.
+The native hook can run before the turn is terminal; the hint is not
+completion evidence. The fixture subscribes to the native completion event
+rather than infer a terminal state from Stop.
+
+No production hook enrolment, unattended production consumer, streaming
+transport, or synthetic production publication is introduced here. The next
+consumer belongs to the joint PulseGraph/llm-core/AIFSD work, with exact
+upstream package and route qualification. See the repository convergence
+ADR and runtime-evidence-convergence brief. Preserve the working deployed
+adapter while qualifying the receiving path.

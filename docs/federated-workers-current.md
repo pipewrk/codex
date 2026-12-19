@@ -70,3 +70,20 @@ reason to preselect a second permanent worker MCP or runtime.
 See [cross-examination](federated-workers-convergence.md) for the exact
 ownership, candidate code seams and joint evidence. No new runtime or
 deployment was introduced by the documentation reconciliation.
+
+
+## Native hook qualification — 20 December
+
+A repository-side qualification slice now proves actual native Stop hook
+delivery on the installed 0.178.0 binary using a disposable native home and
+synthetic provider. Native hook trust is obtained through its normal config
+API. The durable, metadata-only hint wakes original-turn reconciliation; a
+separate real TaskGraph/Git binding is qualified through the existing
+standalone journal, exporter and Pulse CAS projector using a disposable
+receiver. Native execution also completes with an invalid capture sink.
+The updated integration suite has 86 passing tests. This is source and
+native fixture evidence, not a new production release. The deployed adapter
+and importer remain at 5b8d0e0d. The fixture does not enable production hooks,
+perform real colleague inference, publish a synthetic attempt to Pulse or
+supply an unattended production receiver. The joint convergence task owns
+the shared receiving port rather than a second Codex-specific service.
