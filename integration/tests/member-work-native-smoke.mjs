@@ -24,7 +24,7 @@ await mkdir(join(cwd,'.taskgraph'));await writeFile(join(cwd,'.taskgraph/project
 const account='fixture-worker-workspace',user='fixture-worker-user';
 const jwt=(claims)=>[Buffer.from(JSON.stringify({alg:'none',typ:'JWT'})).toString('base64url'),Buffer.from(JSON.stringify(claims)).toString('base64url'),'c2lnbmF0dXJl'].join('.');
 const token=jwt({'https://api.openai.com/auth':{chatgpt_user_id:user,chatgpt_account_id:account,chatgpt_plan_type:'team'}});
-let allowed=true,usageReads=0,modelRequests=0,writeIssued=false;
+let allowed=true,usageReads=0,modelRequests=0,writeIssued=false,followIssued=false;
 const seen=[],violations=[];
 const server=createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
@@ -50,11 +50,13 @@ const server=createServer(async(req,res)=>{
         else if(req.headers['content-encoding']==='gzip')body=gunzipSync(body);
         const data=JSON.parse(body.toString('utf8'));
         const shouldWrite=!writeIssued&&JSON.stringify(data.input).includes('Deliver the fixture marker');
+        const shouldFollow=!followIssued&&JSON.stringify(data.input).includes('Complete the existing fixture delivery');
+        if(shouldFollow)followIssued=true;
         if(shouldWrite)writeIssued=true;
         const id='fixture-response-'+modelRequests;
         const events=[
             {type:'response.created',response:{id}},
-            {type:'response.output_item.done',item:shouldWrite?{type:'function_call',name:'exec_command',call_id:'fixture-write',arguments:JSON.stringify({cmd:'printf delivery-verified > delivered.txt',workdir:cwd,login:false})}:{type:'message',role:'assistant',id:'msg-'+id,content:[{type:'output_text',text:'OK'}]}},
+            {type:'response.output_item.done',item:shouldWrite||shouldFollow?{type:'function_call',name:'exec_command',call_id:shouldFollow?'fixture-follow':'fixture-write',arguments:JSON.stringify({cmd:shouldFollow?'printf -- -continued >> delivered.txt':'printf delivery-verified > delivered.txt',workdir:cwd,login:false})}:{type:'message',role:'assistant',id:'msg-'+id,content:[{type:'output_text',text:'OK'}]}},
             {type:'response.completed',response:{id,usage:{input_tokens:0,input_tokens_details:null,output_tokens:0,output_tokens_details:null,total_tokens:0}}}
         ];
         res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
@@ -149,11 +151,26 @@ try{
     assert.equal(await readFile(join(cwd,'delivered.txt'),'utf8'),'delivery-verified');
     assert.ok(events.some(e=>e.method==='item/completed'&&e.params.threadId===sharedReceipt.threadId&&e.params.item?.type==='commandExecution'&&e.params.item.exitCode===0));
     console.log('PASS canonical project resolution and actual native workspace file write');
+    const follow={...sharedArgs,requestId:randomUUID(),continueFrom:sharedArgs.requestId,brief:'Complete the existing fixture delivery.'};
+    const continued=(await shared.callTool(caller,{name:'member_commission',arguments:follow})).structuredContent;
+    console.log('Continuation receipt:',JSON.stringify(continued));
+    assert.equal(continued.status,'accepted');assert.equal(continued.threadId,sharedReceipt.threadId);assert.notEqual(continued.turnId,sharedReceipt.turnId);
+    assert.deepEqual(continued.executor,sharedReceipt.executor);
+    const followEnd=await wait(m=>m.method==='turn/completed'&&m.params.threadId===continued.threadId&&m.params.turn.id===continued.turnId);
+    assert.equal(followEnd.params.turn.status,'completed');
+    assert.equal(await readFile(join(cwd,'delivered.txt'),'utf8'),'delivery-verified-continued');
+    const followResult=(await shared.callTool(caller,{name:'member_result',arguments:{requestId:follow.requestId}})).structuredContent;
+    assert.equal(followResult.deliveryStatus,'needs_review');assert.equal(followResult.executionEvidence.successfulCommands,1);
+    assert.equal((await shared.callTool(caller,{name:'member_commission',arguments:follow})).structuredContent.turnId,continued.turnId);
+    assert.equal((await shared.callTool(caller,{name:'member_result',arguments:{requestId:sharedArgs.requestId}})).structuredContent.turnId,sharedReceipt.turnId);
+    assert.equal(placementCalls,2);assert.equal(modelRequests,5);
+    console.log('PASS same native thread continuation, original owner, two verified file effects and no replay');
+
     allowed=false;
     const denied=await work.callTool(caller,{name:'member_commission',arguments:{...args,requestId:randomUUID()}});
     assert.equal(denied.structuredContent.status,'pending');
     assert.equal(denied.structuredContent.reason,'ordinary_blocked');
-    assert.equal(modelRequests,3);
+    assert.equal(modelRequests,5);
     const pendingId=denied.structuredContent.requestId;
     assert.equal((await work.callTool(caller,{name:'member_result',arguments:{requestId:pendingId}})).structuredContent.status,'pending');
     allowed=true;
@@ -163,7 +180,7 @@ try{
     assert.equal(resumedEnd.params.turn.status,'completed');
     assert.equal((await work.callTool(caller,{name:'member_result',arguments:{requestId:pendingId}})).structuredContent.output,'OK');
     assert.equal((await work.callTool(caller,{name:'member_resume',arguments:{requestId:pendingId}})).structuredContent.turnId,resumed.turnId);
-    assert.equal(modelRequests,4);assert.deepEqual(violations,[]);
+    assert.equal(modelRequests,6);assert.deepEqual(violations,[]);
     console.log('PASS native direct and bound commission, pending/resume, persisted results, replay and entitlement denial (synthetic provider and explicit assignment grant)');
 }catch(error){
     console.error(JSON.stringify({usageReads,modelRequests,seen,violations,diagnostic}));

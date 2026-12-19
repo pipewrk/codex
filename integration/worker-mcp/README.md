@@ -511,3 +511,37 @@ engineering or independent Chris acceptance. A completed implementation
 turn remains needs_review. Explicit follow-up work can already be recorded
 under the accepted session; native same-thread continuation and automated
 delivery evidence are separate remaining work.
+
+
+### Continue an unfinished engineering outcome
+
+An accepted native turn is not evidence that the engineering objective
+was achieved. Use the existing commission operation with a fresh request
+UUID, a remaining-work brief, and `continueFrom` equal to the preceding
+request UUID. In an accepted delegated session use the same field on
+`workforce_session_job`. No additional human consent is required.
+The native broker retains the predecessor's account, project binding,
+execution mode and thread. For a TaskGraph-bound predecessor include the
+current revision of the same canonical task/project, not a different task.
+Native history must establish that the predecessor is the latest terminal
+turn before resuming it; never fork or select a replacement account.
+If capacity or the original login is unavailable, retain the follow-up.
+Each subsequent native turn has its own immutable request/turn receipt
+and predecessor link. Repeating a request does not create a second turn.
+An existing successor is returned rather than duplicating its work.
+A verified pre-submission revision/scope denial can be corrected without
+deleting the original receipt. A lost submission response still requires
+native history reconciliation. No turn is replayed on ambiguous evidence.
+
+Receipts expose `continueFrom`, `nextRequestId` when known, and bounded
+native `executionEvidence` counts (commands, successful and failed command
+exits, file-change items). A successful command count is not proof of a
+particular requested side effect or of engineering acceptance. Delivery
+remains needs_review; compare actual changes and tests to the objective.
+The caller explicitly specifies remaining work, rather than an unbounded
+automatic continuation loop. The installed native smoke fixture proves
+two turns on one thread and independently reads the created and amended
+file. It uses a synthetic provider, not a real colleague's login. The
+session runner regression qualifies one consent for both turns with
+recipient attribution and no additional approval. Live independent
+delivery and client discovery remain separate evidence.

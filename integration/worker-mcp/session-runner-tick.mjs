@@ -1,7 +1,7 @@
 // One member's explicitly delegated, accepted project session. No worker
 // selection, cross-account capacity discovery or account substitution.
 import {graphReasons} from './taskgraph-binding.mjs';
-const waitingProject=new Set([...graphReasons,'native_project_unavailable']);
+const waitingProject=new Set([...graphReasons,'native_project_unavailable','native_thread_busy','native_thread_unavailable','native_thread_advanced','native_thread_binding_mismatch']);
 const terminal=new Set(['completed','failed','interrupted','cancelled']);
 const uncertainStates=new Set(['checking','bound','creating','thread_created','submitting','reconciliation_required']);
 const safeFailureStates=new Set(['taskgraph_revision_changed','account_mismatch','effective_scope_mismatch','ordinary_blocked','spend_control_blocked','usage_unknown','unknown','unavailable','no_authorised_binding']);

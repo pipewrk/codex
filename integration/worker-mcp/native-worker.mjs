@@ -134,7 +134,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         const first=await observe();
         const retained=r.workerEvidence?.ownerFingerprint??r.accountFingerprint??null;
         if(!first.identity){await persist('usage_unknown');return}
-        if((expectedOwner!==null&&expectedOwner!==first.identity)||(retained!==null&&retained!==first.identity)){await persist('account_mismatch');return}
+        if((expectedOwner!==null&&expectedOwner!==first.identity)||(retained!==null&&retained!==first.identity)){if(r.continuation)await persist('pending',{pendingReason:'account_mismatch'});else await persist('account_mismatch');return}
         if(!['ordinary_allowed','ordinary_blocked'].includes(first.status)){await persist(first.status);return}
         let project,roots;
         try{({project,roots}=await resolveProject(rpc,r.projectId));}
@@ -160,12 +160,36 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         // Pending is possible only before native creation and with a known,
         // pinned owner and project. Resumption checks the same binding again.
         if(first.status==='ordinary_blocked'){await persist('pending',{pendingReason:first.status,workerEvidence,...graphEvidence});return}
-        await persist('creating',{workerEvidence,...graphEvidence});
-        await checkAuthority();
-        const t=await rpc('thread/start',{projectId:project.id,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,approvalPolicy:'never',ephemeral:false});
-        if(!uuid.test(t?.thread?.id??''))throw Error('native thread unavailable');
-        const threadId=t.thread.id;
-        await persist('thread_created',{threadId});
+        let t,threadId;
+        const previousTurn=async()=>{
+          const {thread}=await rpc('thread/read',{threadId:r.continuation.threadId,includeTurns:false});
+          if(thread?.id!==r.continuation.threadId||thread.projectId!==project.id)return 'native_thread_binding_mismatch';
+          if(thread.status?.type==='active')return 'native_thread_busy';
+          const page=await rpc('thread/turns/list',{threadId:thread.id,limit:1,sortDirection:'desc'});
+          const latest=page?.data?.[0];
+          if(latest?.id!==r.continuation.turnId)return 'native_thread_advanced';
+          return ['completed','failed','interrupted','cancelled'].includes(latest.status)?'ready':'native_thread_busy';
+        };
+        if(r.continuation){
+          // Loading an existing thread is not a new inference submission.
+          // Keep the child pending until its predecessor is terminal and
+          // still the latest native turn. No fork, new thread or owner switch.
+          let state;
+          try{state=await previousTurn()}catch{state='native_thread_unavailable'}
+          if(state!=='ready'){await persist('pending',{pendingReason:state,workerEvidence,...graphEvidence});return;}
+          await checkAuthority();
+          try{t=await rpc('thread/resume',{threadId:r.continuation.threadId,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,approvalPolicy:'never',excludeTurns:true});}
+          catch{await persist('pending',{pendingReason:'native_thread_unavailable',workerEvidence,...graphEvidence});return;}
+          threadId=t?.thread?.id;
+          if(threadId!==r.continuation.threadId){await persist('effective_scope_mismatch');return;}
+        }else{
+          await persist('creating',{workerEvidence,...graphEvidence});
+          await checkAuthority();
+          t=await rpc('thread/start',{projectId:project.id,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,approvalPolicy:'never',ephemeral:false});
+          if(!uuid.test(t?.thread?.id??''))throw Error('native thread unavailable');
+          threadId=t.thread.id;
+          await persist('thread_created',{threadId});
+        }
         if(t.thread.projectId!==project.id||t.cwd!==roots[0]||t.modelProvider!=='openai'||
           t.activePermissionProfile?.id!==permission||t.approvalPolicy!=='never'||t.sandbox?.type!==(mode==='implement'?'workspaceWrite':'readOnly')||t.sandbox?.networkAccess!==false||
           (mode==='implement'&&(!Array.isArray(t.sandbox.writableRoots)||t.sandbox.writableRoots.some(root=>typeof root!=='string'||!roots.some(projectRoot=>root===projectRoot||root.startsWith(projectRoot+'/')))))||
@@ -173,15 +197,19 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           await persist('effective_scope_mismatch');return;
         }
         const current=await observe(threadId);
-        if(current.identity!==first.identity){await persist('account_mismatch');return}
-        if(current.status!=='ordinary_allowed'){await persist(current.status);return}
+        if(current.identity!==first.identity){if(r.continuation)await persist('pending',{pendingReason:'account_mismatch',workerEvidence,...graphEvidence});else await persist('account_mismatch');return}
+        if(current.status!=='ordinary_allowed'){if(r.continuation&&current.status==='ordinary_blocked')await persist('pending',{pendingReason:current.status,workerEvidence,...graphEvidence});else await persist(current.status);return}
         await checkAuthority();
         // Re-read after native thread creation. A changed task is not a
         // licence to submit the old brief; retain the original thread receipt.
-        if(await graphCheck()!=='ready'){await persist('reconciliation_required');return}
-        await persist('submitting');
+        if(await graphCheck()!=='ready'){if(r.continuation)await persist('taskgraph_revision_changed',{workerEvidence,...graphEvidence});else await persist('reconciliation_required');return}
+        if(r.continuation){
+          const state=await previousTurn().catch(()=> 'native_thread_unavailable');
+          if(state!=='ready'){await persist('pending',{pendingReason:state,workerEvidence,...graphEvidence});return;}
+        }
+        await persist('submitting',r.continuation?{threadId}:{});
         await checkAuthority();
-        const turn=await rpc('turn/start',{threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:(mode==='implement'?'Own the assigned engineering outcome in the selected native workspace. Investigate, implement, test, repair and report actual evidence. Do not stop at recommendations when implementation is feasible. Use existing workspace authority; do not seek additional elevation. Distinguish delivered work, blocked work and checks not run.':'Read-only investigation in the selected native project. Do not modify files or request elevation.')+'\n\n'+(r.taskgraph?'TaskGraph task: '+r.taskgraph.taskId+'; task revision: '+r.taskgraph.taskRevision+'; repository revision: '+r.taskgraph.repositoryRevision+'. Read the native task and its governing context before working. Do not mutate task lifecycle.\n\n':'')+brief}]});
+        const turn=await rpc('turn/start',{threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:(mode==='implement'?'Own the assigned engineering outcome in the selected native workspace. Investigate, implement, test, repair and report actual evidence. Do not stop at recommendations when implementation is feasible. Use existing workspace authority; do not seek additional elevation. Distinguish delivered work, blocked work and checks not run.':'Read-only investigation in the selected native project. Do not modify files or request elevation.')+'\n\n'+(r.continuation?'Continue the same assignment using the existing thread context. Address the remaining work and verify the outcome; preserve earlier evidence.\n\n':'')+(r.taskgraph?'TaskGraph task: '+r.taskgraph.taskId+'; task revision: '+r.taskgraph.taskRevision+'; repository revision: '+r.taskgraph.repositoryRevision+'. Read the native task and its governing context before working. Do not mutate task lifecycle.\n\n':'')+brief}]});
         if(typeof turn?.turn?.id!=='string'||!turn.turn.id)throw Error('native turn unavailable');
         await persist('accepted',{turnId:turn.turn.id});
       });
@@ -223,7 +251,10 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         if(!complete||!turn?.id)return {turnStatus:'unknown',output:'',readback:complete?'turn_not_observed':'history_incomplete'};
         const code=turn.error?.codexErrorInfo;
         const failureCode=typeof code==='string'&&['usageLimitExceeded','sessionBudgetExceeded','apiKeySpendLimitExceeded','projectSpendLimitExceeded','organizationSpendLimitExceeded','gatewaySpendLimitExceeded','rateLimitExceeded'].includes(code)?code:null;
-        return {turnId:turn.id,turnStatus:turn.status??'unknown',readback:'native_history_verified',...(failureCode?{failureCode}:{}),output:turn.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
+        const items=Array.isArray(turn.items)?turn.items:[];
+        const commands=items.filter(i=>i.type==='commandExecution');
+        const executionEvidence={commandCount:commands.length,successfulCommands:commands.filter(i=>i.exitCode===0).length,failedCommands:commands.filter(i=>Number.isInteger(i.exitCode)&&i.exitCode!==0).length,fileChangeCount:items.filter(i=>i.type==='fileChange').length};
+        return {turnId:turn.id,turnStatus:turn.status??'unknown',readback:'native_history_verified',executionEvidence,...(failureCode?{failureCode}:{}),output:turn.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
       });
     }
   });

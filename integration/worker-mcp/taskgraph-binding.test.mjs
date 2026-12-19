@@ -142,3 +142,48 @@ test('cross-session claims survive restart, withdrawn undispatched work releases
   assert.equal((await call(a,'workforce_session_job',{...one,requestId:randomUUID()})).structuredContent.status,'taskgraph_attempt_active');
  }finally{w.close()}
 });
+
+test('accepted recipient session delivers and continues original thread without new consent',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'tg-continuation-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const threadId=randomUUID(),roots=['/fixture/project'],turns=[];
+ let starts=0,resumes=0;
+ const rpc=async(method,p)=>{
+  switch(method){
+   case 'account/read':return {account:{type:'chatgpt'},userId:'recipient-b'};
+   case 'account/rateLimits/read':return {accountId:'recipient-b-account',ordinaryUsageAllowed:true,rateLimits:{spendControlReached:false}};
+   case 'project/read':return {project:{id:'native-project',roots:roots.map(path=>({path}))}};
+   case 'thread/start':starts++;return {thread:{id:threadId,projectId:'native-project'},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:':workspace'},approvalPolicy:'never',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:roots}};
+   case 'thread/resume':resumes++;assert.equal(p.threadId,threadId);return {thread:{id:threadId,projectId:'native-project'},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:':workspace'},approvalPolicy:'never',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:roots}};
+   case 'thread/read':return {thread:{id:threadId,projectId:'native-project',status:{type:'notLoaded'}}};
+   case 'thread/turns/list':return {data:turns.slice(0,p.limit),nextCursor:null};
+   case 'turn/start':{const turn={id:randomUUID(),clientTurnId:p.clientUserMessageId,status:'completed',items:[{type:'commandExecution',exitCode:0},{type:'agentMessage',text:'Verified fixture delivery'}]};turns.unshift(turn);return {turn};}
+   default:throw Error(method);
+  }
+ };
+ const native=createMemberSessionRunner({issuer,subject:b.subject,memberName:'b',directory:dir,isCurrent:()=>true,workerFactory:opts=>createNativeWorker({...opts,withRpc:fn=>fn(rpc),resolveRoots:async()=>roots,readTaskGraph:async()=> 'ready'})});
+ const w=createWorkforceRequests({databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true});
+ const call=(actor,name,args={})=>w.callTool(actor,{name,arguments:args},actor.runner?native:null);
+ try{
+  const sessionId=randomUUID(),first=randomUUID(),next=randomUUID();
+  await call(a,'workforce_request',{requestId:sessionId,recipient:'b',projectRef:'native-project',brief:'Deliver and verify',executionMode:'implement'});
+  await call(b,'workforce_accept',{requestId:sessionId,decision:'accept'});
+  const challenge=w.createRunnerChallenge(b,sessionId).structuredContent.challenge;
+  assert.equal((await call(runner,'workforce_runner_activate',{sessionId,challenge})).structuredContent.activated,true);
+  await call(a,'workforce_session_job',{requestId:first,sessionId,brief:'Implement',taskgraph:binding});
+  await call(runner,'workforce_runner_tick',{sessionId});await call(runner,'workforce_runner_tick',{sessionId});
+  const prior=(await call(a,'workforce_read',{requestId:first})).structuredContent;
+  assert.equal(prior.executionReceipt.deliveryStatus,'needs_review');assert.equal(prior.executionReceipt.executor.member,'b');
+  const follow={requestId:next,sessionId,brief:'Continue and verify',continueFrom:first,taskgraph:binding};
+  assert.equal((await call(a,'workforce_session_job',follow)).structuredContent.status,'accepted');
+  assert.equal((await call(a,'workforce_session_job',{...follow,requestId:randomUUID()})).structuredContent.status,'continuation_exists');
+  assert.equal((await call(a,'workforce_session_job',follow)).structuredContent.status,'accepted');
+  await call(runner,'workforce_runner_tick',{sessionId});await call(runner,'workforce_runner_tick',{sessionId});
+  const done=(await call(a,'workforce_read',{requestId:next})).structuredContent;
+  assert.equal(done.executionReceipt.threadId,prior.executionReceipt.threadId);assert.notEqual(done.executionReceipt.turnId,prior.executionReceipt.turnId);
+  assert.deepEqual(done.executionReceipt.executor,prior.executionReceipt.executor);assert.equal(done.executionReceipt.continueFrom,first);
+  assert.equal(done.executionReceipt.executionEvidence.successfulCommands,1);assert.equal(done.executionReceipt.deliveryStatus,'needs_review');
+  assert.equal((await call(a,'workforce_read',{requestId:first})).structuredContent.nextRequestId,next);
+  assert.equal(starts,1);assert.equal(resumes,1);assert.equal(turns.length,2);
+  assert.equal((await call(c,'workforce_read',{requestId:next})).isError,true);
+ }finally{w.close();native.close()}
+});

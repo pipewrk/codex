@@ -11,24 +11,27 @@ const caller={issuer:'issuer',subject:'subject'};
 async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placement=false,lostReply=false,historyMode='match'}={}){
  const dir=await mkdtemp(join(tmpdir(),'member-work-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const store=createMemberReceiptStore(dir),threadId=randomUUID(),turnId=randomUUID(),calls=[];
- let identity='account-a',userId='user-a',entitled=allowed,submitted=null,profile=null,prompt=null;
+ let identity='account-a',userId='user-a',entitled=allowed,submitted=null,profile=null,prompt=null,resumed=false;
+ const history=[];
  const roots=['/fixture/project'];
  const rpc=async(method,params)=>{
   calls.push(method);
   switch(method){
    case 'account/read':return {account:{type:'chatgpt'},userId};
-   case 'account/rateLimits/read':if(params.threadId&&submitted)throw Error('thread not found: cold thread');return {accountId:identity,ordinaryUsageAllowed:entitled,rateLimits:{spendControlReached:false}};
+   case 'account/rateLimits/read':if(params.threadId&&submitted&&!resumed)throw Error('thread not found: cold thread');return {accountId:identity,ordinaryUsageAllowed:entitled,rateLimits:{spendControlReached:false}};
    case 'project/list':return {data:[{id:'p',name:'Project',roots:[{path:roots[0]}]}]};
    case 'project/read':return {project:{id:'p',roots:[{path:roots[0]}]}};
+   case 'thread/resume':resumed=true;assert.equal(params.threadId,threadId);
    case 'thread/start':profile=params.permissions;if(change)identity='account-b';return {thread:{id:threadId,projectId:'p'},cwd:roots[0],modelProvider:'openai',activePermissionProfile:{id:scopeMismatch?':workspace':profile},approvalPolicy:'never',sandbox:profile===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:roots};
-   case 'turn/start':submitted=params.clientUserMessageId;prompt=params.input[0].text;if(lostReply)throw Error('lost submission response');return {turn:{id:turnId}};
+   case 'turn/start':{submitted=params.clientUserMessageId;prompt=params.input[0].text;const id=history.length?randomUUID():turnId;history.unshift({id,clientTurnId:submitted,status:'completed',items:[{type:'agentMessage',text:'audit result'},{type:'commandExecution',exitCode:0}]});if(lostReply)throw Error('lost submission response');return {turn:{id}};}
    case 'thread/read':return {thread:{id:threadId,projectId:'p',status:{type:'notLoaded'}}};
    case 'thread/turns/list':{
-    const turn={id:turnId,clientTurnId:submitted,status:'completed',items:[{type:'agentMessage',text:'audit result'}]};
+    const turn=history[0];
+    if(params.limit===1)return {data:history.slice(0,1),nextCursor:null};
     if(historyMode==='none')return {data:[],nextCursor:null};
     if(historyMode==='duplicate')return {data:[turn,{...turn,id:randomUUID()}],nextCursor:null};
     if(historyMode==='unavailable')throw Error('native history unavailable');
-    return params.cursor?{data:[turn],nextCursor:null}:{data:[{id:randomUUID(),clientTurnId:'unrelated'}],nextCursor:'next'};
+    return params.cursor?{data:history,nextCursor:null}:{data:[{id:randomUUID(),clientTurnId:'unrelated'}],nextCursor:'next'};
    }
    default:throw Error('unexpected RPC '+method);
   }
@@ -176,4 +179,30 @@ test('missing, duplicate or unavailable history is unresolved and never triggers
   assert.equal((await f.store.read(f.args.requestId)).turnId,null);
   await f.commission();assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
  }
+});
+
+
+test('continue same native thread with inherited account and mode, pending capacity and immutable predecessor',async t=>{
+ const f=await fixture(t);f.args.executionMode='implement';
+ const original=(await f.commission()).structuredContent;
+ const args={projectId:f.args.projectId,requestId:randomUUID(),continueFrom:f.args.requestId,brief:'Finish the actual implementation'};
+ const invoke=(a)=>f.work.callTool(caller,{name:'member_commission',arguments:a});
+ assert.equal((await invoke({...args,executionMode:'review'})).structuredContent.status,'continuation_binding_mismatch');
+ f.expireAllowance();
+ const pending=(await invoke(args)).structuredContent;assert.equal(pending.status,'pending');assert.equal(pending.reason,'ordinary_blocked');assert.equal(pending.continueFrom,f.args.requestId);
+ assert.equal((await invoke({...args,requestId:randomUUID()})).structuredContent.status,'continuation_exists');
+ f.restoreAllowance();
+ const accepted=(await f.work.callTool(caller,{name:'member_resume',arguments:{requestId:args.requestId}})).structuredContent;
+ assert.equal(accepted.status,'accepted');assert.equal(accepted.threadId,original.threadId);assert.notEqual(accepted.turnId,original.turnId);assert.equal(accepted.executionMode,'implement');assert.deepEqual(accepted.executor,original.executor);
+ assert.equal((await invoke(args)).structuredContent.turnId,accepted.turnId);
+ assert.equal(f.calls.filter(c=>c==='thread/start').length,1);assert.equal(f.calls.filter(c=>c==='thread/resume').length,1);assert.equal(f.calls.filter(c=>c==='turn/start').length,2);
+ assert.match(f.prompt(),/Continue the same assignment/);
+ const observed=(await f.work.callTool(caller,{name:'member_result',arguments:{requestId:args.requestId}})).structuredContent;
+ assert.equal(observed.deliveryStatus,'needs_review');assert.equal(observed.executionEvidence.successfulCommands,1);
+ const prior=(await f.result()).structuredContent;assert.equal(prior.turnId,original.turnId);assert.equal(prior.nextRequestId,args.requestId);
+});
+test('continuation does not use a changed owner',async t=>{
+ const f=await fixture(t);const prior=(await f.commission()).structuredContent;
+ f.changeIdentity();const next=await f.work.callTool(caller,{name:'member_commission',arguments:{projectId:f.args.projectId,requestId:randomUUID(),brief:'Continue',continueFrom:prior.requestId}});
+ assert.equal(next.structuredContent.status,'pending');assert.equal(next.structuredContent.reason,'account_mismatch');assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
 });

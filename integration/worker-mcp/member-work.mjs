@@ -16,8 +16,8 @@ const definitions=[
   tool('member_projects','List native project identifiers and names in your own authenticated runtime. Use member_project_context for applicable instructions before planning project work.',{},[],true),
   tool('member_project_context','Resolve complete governing instruction ancestry for a project in your own native runtime before deciding engineering work. Select a root index for a multi-root project; optional path is relative to that selected root. This is not permission to make changes.',
     {projectId:{type:'string'},rootIndex:{type:'integer',minimum:0,maximum:31},path:{type:'string',minLength:1,maxLength:4096}},['projectId'],true),
-  tool('member_commission','Commission an engineering task in an authorised native project. Use a native project ID or taskgraph:<canonical project ID> resolved in your own catalogue. Select implement for actual workspace delivery or review for read-only investigation. Establish its applicable instructions with member_project_context before deciding the brief. If the assigned worker is temporarily unavailable before execution, retain the assignment as pending. Retain requestId for status and result retrieval.',
-    {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000},requestId:{type:'string',format:'uuid'},taskgraph:taskGraphSchema,executionMode:executionModeSchema},['projectId','brief','requestId'],false),
+  tool('member_commission','Commission an engineering task in an authorised native project. Use a native project ID or taskgraph:<canonical project ID> resolved in your own catalogue. Select implement for actual workspace delivery or review for read-only investigation. Establish its applicable instructions with member_project_context before deciding the brief. If the assigned worker is temporarily unavailable before execution, retain the assignment as pending. Retain requestId for status and result retrieval. To continue an existing completed turn, use a new requestId and continueFrom set to its original requestId; inherit its project, executor and mode.',
+    {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000},requestId:{type:'string',format:'uuid'},taskgraph:taskGraphSchema,executionMode:executionModeSchema,continueFrom:{type:'string',format:'uuid'}},['projectId','brief','requestId'],false),
   tool('member_resume','Resume a pending assignment on its original authorised worker after capacity returns. Never changes its worker or retries an uncertain native submission.',
     {requestId:{type:'string',format:'uuid'}},['requestId'],false),
   tool('member_result','Retrieve the status and assistant output of your own commissioned request.',
@@ -42,7 +42,7 @@ export function createMemberReceiptStore(directory){
   };
 }
 const receiptOwner=r=>r.workerEvidence?.ownerFingerprint??r.accountFingerprint;
-const safeReceipt=(r,memberName)=>({executionMode:r.executionMode??'review',executor:{member:memberName??'unlabelled',...(typeof receiptOwner(r)==='string'&&/^[a-f0-9]{64}$/.test(receiptOwner(r))?{provider:'chatgpt',accountRef:'codex-'+receiptOwner(r).slice(0,12),accountEvidence:r.turnId?'retained_native_dispatch':'native_owner_observed'}:{accountEvidence:'not_observed'})},requestId:r.requestId,projectId:r.projectId,...(r.workerEvidence?.nativeProjectId?{nativeProjectId:r.workerEvidence.nativeProjectId}:{}),threadId:r.threadId??null,turnId:r.turnId??null,status:r.status,...(r.taskgraph?{taskgraph:r.taskgraph,...(Number.isSafeInteger(r.taskgraphVerifiedAt)?{taskgraphVerifiedAt:r.taskgraphVerifiedAt}:{})}:{}),...(r.status==='pending'?{reason:r.pendingReason,resumable:true}: {})});
+const safeReceipt=(r,memberName)=>({executionMode:r.executionMode??'review',executor:{member:memberName??'unlabelled',...(typeof receiptOwner(r)==='string'&&/^[a-f0-9]{64}$/.test(receiptOwner(r))?{provider:'chatgpt',accountRef:'codex-'+receiptOwner(r).slice(0,12),accountEvidence:r.turnId?'retained_native_dispatch':'native_owner_observed'}:{accountEvidence:'not_observed'})},requestId:r.requestId,...(r.continuation?{continueFrom:r.continuation.requestId}:{}),...(r.nextRequestId?{nextRequestId:r.nextRequestId}:{}),projectId:r.projectId,...(r.workerEvidence?.nativeProjectId?{nativeProjectId:r.workerEvidence.nativeProjectId}:{}),threadId:r.threadId??null,turnId:r.turnId??null,status:r.status,...(r.taskgraph?{taskgraph:r.taskgraph,...(Number.isSafeInteger(r.taskgraphVerifiedAt)?{taskgraphVerifiedAt:r.taskgraphVerifiedAt}:{})}:{}),...(r.status==='pending'?{reason:r.pendingReason,resumable:true}: {})});
 
 const validWorker=w=>w&&typeof w.execute==='function'&&typeof w.result==='function';
 const validBinding=b=>b&&typeof b.id==='string'&&b.id.length>0&&b.id.length<=128&&typeof b.revision==='string'&&b.revision.length>0&&validWorker(b.worker)&&(b.ownerRef===null||typeof b.ownerRef==='string'&&b.ownerRef.length>0&&b.ownerRef.length<=256);
@@ -84,6 +84,7 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
       else{
         route=await bindingFor(caller,{operation:'place',projectId:r.projectId,requestId:r.requestId,briefDigest:r.briefDigest,binding:null});
         if(!validBinding(route)||!allowed(caller)){await persist('no_authorised_binding');return receiptResult(r)}
+        if(r.continuation&&!sameBinding(r.binding,route)){await persist('account_mismatch');return receiptResult(r)}
         r={...r,binding:bindingRecord(route)};
         await persist('bound');
       }
@@ -135,7 +136,7 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
             }finally{await release();}
           }
           const deliveryStatus=output.turnStatus==='completed'?'needs_review':['failed','interrupted','cancelled'].includes(output.turnStatus)?'failed':'not_verified';
-          return result({...safeReceipt(observed,memberName),turnStatus:output.turnStatus,deliveryStatus,...(output.readback?{readback:output.readback}:{}),...(output.failureCode?{failureCode:output.failureCode}:{}),output:output.output});
+          return result({...safeReceipt(observed,memberName),turnStatus:output.turnStatus,deliveryStatus,...(output.executionEvidence?{executionEvidence:output.executionEvidence}:{}),...(output.readback?{readback:output.readback}:{}),...(output.failureCode?{failureCode:output.failureCode}:{}),output:output.output});
         }
         if(name==='member_resume'&&exact(args,['requestId'])&&uuid.test(args.requestId)){
           const release=await store.acquireResume(args.requestId);
@@ -148,15 +149,44 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
             return await execute(caller,{...r,binding:normaliseBinding(r.binding)},r.pendingBrief,{resume:true});
           }finally{await release();}
         }
-        if(name!=='member_commission'||(!['projectId','brief','requestId'].every(k=>Object.hasOwn(args,k))||Object.keys(args).some(k=>!['projectId','brief','requestId','taskgraph','executionMode'].includes(k))||Object.hasOwn(args,'taskgraph')&&!validTaskGraph(args.taskgraph)||Object.hasOwn(args,'executionMode')&&!validExecutionMode(args.executionMode))||!uuid.test(args.requestId)||!projectId(args.projectId)||typeof args.brief!=='string'||!args.brief.trim()||args.brief.length>16000)
+        if(name!=='member_commission'||(!['projectId','brief','requestId'].every(k=>Object.hasOwn(args,k))||Object.keys(args).some(k=>!['projectId','brief','requestId','taskgraph','executionMode','continueFrom'].includes(k))||Object.hasOwn(args,'taskgraph')&&!validTaskGraph(args.taskgraph)||Object.hasOwn(args,'executionMode')&&!validExecutionMode(args.executionMode)||Object.hasOwn(args,'continueFrom')&&(!uuid.test(args.continueFrom)||args.continueFrom===args.requestId))||!uuid.test(args.requestId)||!projectId(args.projectId)||typeof args.brief!=='string'||!args.brief.trim()||args.brief.length>16000)
           return result({status:'invalid_request'},true);
         const briefDigest=hash(args.brief);
-        const r={issuer,subject,requestId:args.requestId,projectId:args.projectId,briefDigest,executionMode:args.executionMode??'review',...(args.taskgraph?{taskgraph:canonicalTaskGraph(args.taskgraph)}:{}),status:'checking',threadId:null,turnId:null};
         const previous=await store.read(args.requestId);
-        const replay=p=>p&&p.issuer===issuer&&p.subject===subject&&p.projectId===args.projectId&&p.briefDigest===briefDigest&&(p.executionMode??'review')===(args.executionMode??'review')&&sameTaskGraph(p.taskgraph,args.taskgraph)
+        const parent=args.continueFrom?await store.read(args.continueFrom):null;
+        const mode=args.executionMode??parent?.executionMode??'review';
+        const replay=p=>p&&p.issuer===issuer&&p.subject===subject&&p.projectId===args.projectId&&p.briefDigest===briefDigest&&(p.executionMode??'review')===mode&&sameTaskGraph(p.taskgraph,args.taskgraph)&&(p.continuation?.requestId??null)===(args.continueFrom??null)
           ?receiptResult(p):result({status:'request_conflict'},true);
         if(previous)return replay(previous);
-        if(!await store.claim(r))return replay(await store.read(args.requestId));
+        const r={issuer,subject,requestId:args.requestId,projectId:args.projectId,briefDigest,executionMode:mode,...(args.taskgraph?{taskgraph:canonicalTaskGraph(args.taskgraph)}:{}),status:'checking',threadId:null,turnId:null};
+        if(args.continueFrom){
+          if(!parent||parent.issuer!==issuer||parent.subject!==subject||parent.projectId!==r.projectId||parent.status!=='accepted'||!parent.threadId||!parent.turnId||!receiptOwner(parent)||!parent.workerEvidence?.projectFingerprint||
+            mode!==(parent.executionMode??'review')||Boolean(parent.taskgraph)!==Boolean(r.taskgraph)||parent.taskgraph&&(parent.taskgraph.projectId!==r.taskgraph.projectId||parent.taskgraph.taskId!==r.taskgraph.taskId))
+            return result({status:'continuation_binding_mismatch'},true);
+          // Existing participant/native binding remains authoritative.
+          const prior={...parent,binding:normaliseBinding(parent.binding)??(legacyBinding?bindingRecord(legacyBinding):null)};
+          await checkBinding(caller,prior,'result');
+          // Record the successor before submitting native work. A repeated
+          // request is idempotent; concurrent distinct successors may not
+          // advance the same predecessor independently.
+          const release=await store.acquireResume(parent.requestId);
+          if(!release)return result({status:'continuation_in_progress'},true);
+          try{
+            const latest=await store.read(parent.requestId);
+            if(latest.nextRequestId&&latest.nextRequestId!==r.requestId){
+              const priorChild=await store.read(latest.nextRequestId);
+              // A revision or project denial before submission has no native
+              // effect. Allow a corrected follow-up; preserve the old receipt.
+              if(!priorChild||priorChild.threadId||priorChild.turnId||!['taskgraph_revision_changed','effective_scope_mismatch','no_authorised_binding'].includes(priorChild.status))
+                return result({status:'continuation_exists',requestId:latest.nextRequestId},true);
+            }
+            const raced=await store.read(r.requestId);
+            if(raced)return replay(raced);
+            if(latest.nextRequestId!==r.requestId)await store.save({...latest,nextRequestId:r.requestId});
+            Object.assign(r,{binding:prior.binding,workerEvidence:structuredClone(parent.workerEvidence),continuation:{requestId:parent.requestId,threadId:parent.threadId,turnId:parent.turnId}});
+            if(!await store.claim(r))return replay(await store.read(args.requestId));
+          }finally{await release();}
+        }else if(!await store.claim(r))return replay(await store.read(args.requestId));
         return await execute(caller,r,args.brief);
       }catch{return result({status:'unavailable'},true)}
     }

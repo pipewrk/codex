@@ -90,3 +90,17 @@ installed binary qualification now includes an actual disposable workspace
 file write and command receipt under implementation mode using the synthetic
 provider. No other member account was accessed. The installed ChatGPT
 connector schema refresh and real independent delivery remain unverified.
+
+
+Same-thread follow-up is implemented through continueFrom on native
+commissioning and accepted-session jobs. Retain the original recipient,
+provider owner, project, mode and thread; verify the preceding native turn
+and current task revision; retain distinct idempotent turn receipts.
+Native execution evidence counts are distinct from engineering acceptance.
+An isolated installed-binary synthetic-provider smoke test independently
+verifies a file creation and subsequent append in two turns on the same
+thread. Session integration tests exercise one recipient decision for
+both turns. The caller supplies the follow-up objective; there is no
+unbounded automatic inference loop. Live independently authorised
+colleague delivery, installed connector discovery and standalone
+automatic Pulse publication remain outstanding.
