@@ -585,3 +585,42 @@ using the recipient's existing authority and sharing scope. Do not route
 another member's private socket or bearer through the sponsor. A connector
 catalogue refresh is necessary before newly deployed tools appear in
 ChatGPT discovery.
+
+
+### Worker resourcefulness and receipt-lock migration
+
+The executing broker now supplies a bounded list of observed tool paths
+(git, node, npm, bun, Python, Rust, tg, flock, and other relevant tools).
+These are host observations, not guarantees of the effective native
+sandbox. Confirm relevant availability in the native shell. When a test
+runner obscures child-process output, inspect the underlying command or
+run the test module directly where appropriate. Distinguish a failing
+assertion, a runner limitation and an unrun check. Continue independent
+implementation work when a secondary check is blocked. The coordinator
+can run independent host verification and steer the same worker with
+that evidence; do not confuse that verification with the worker's own run.
+
+The receipt store uses an advisory Linux kernel lock on the per-request
+stable .json.resume inode. The broker retains the opened descriptor;
+the short-lived util-linux flock command acquires the lock on the
+inherited open file description, and descriptor closure or process
+death releases it. The file itself is not an active-lock indicator.
+Never unlink it while a new-format writer can hold it. Do not mix
+the historical exclusive-create/unlink protocol with kernel-lock writers.
+
+Upgrade or downgrade across this boundary as an adapter release:
+defer while delegated work is active, stop ingress and member/runner
+socket activation and old broker processes, confirm those writers have
+exited, then switch the selected release and restore the existing units.
+Native App Servers and their running inference threads are not stopped.
+A quiescent old ownerless .resume file can become the stable inode in
+the new format; do not infer native nonexecution from it. On downgrade
+to exclusive-create locking, archive any persistent .resume marker
+files in private member-owned storage only after all kernel-lock
+writers are stopped; leave the original receipt JSON and native
+correlation candidates intact. Restore only a release that understands
+the remaining receipt format. No age-based lock expiry, arbitrary
+native replay, or new authority grant. Interrupted candidate writes
+supply possible thread correlation, not accepted turn identity;
+establish the turn from original-owner native history. Lost creation
+with no conclusive thread correlation remains explicitly unresolved.

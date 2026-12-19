@@ -66,10 +66,10 @@ test('different subject, runner token, wrong project or native account cannot ac
  f.setAccount('owner');f.setCurrent(false);assert.equal((await f.tools.listTools(caller)).tools.length,0);
 });
 test('harness defaults describe actual host, workspace and instruction sources without changing mode',async()=>{
- const opts={identity:()=>({host:'atlas',user:'member',platform:'linux'}),context:async()=>({contextOutcome:'resolved',instructions:[{path:'/work/AGENTS.md'}]}),exists:async()=>true};
+ const opts={identity:()=>({host:'atlas',user:'member',platform:'linux'}),context:async()=>({contextOutcome:'resolved',instructions:[{path:'/work/AGENTS.md'}]}),exists:async()=>true,tools:async()=>[{name:'node',path:'/usr/bin/node'},{name:'flock',path:'/usr/bin/flock'}]};
  const brief='Fix the defect',taskgraph={taskId:'p/t',taskRevision:'a',repositoryRevision:'b'};
  const p=await workerContext({mode:'implement',roots:['/work'],taskgraph,brief},opts);
- assert.match(p,/"host":"atlas","user":"member"/);assert.match(p,/native shell executes on the host/);assert.match(p,/implement, test, repair/);assert.match(p,/\/work\/AGENTS.md/);assert.match(p,/worker-skill\/SKILL.md/);assert.ok(p.endsWith(brief));
+ assert.match(p,/"host":"atlas","user":"member"/);assert.match(p,/native shell executes on the host/);assert.match(p,/implement, test, repair/);assert.match(p,/\/work\/AGENTS.md/);assert.match(p,/worker-skill\/SKILL.md/);assert.ok(p.endsWith(brief));assert.match(p,/node \(\/usr\/bin\/node\)/);assert.match(p,/broker visibility is not a guarantee/);assert.match(p,/test assertions from runner\/environment failures/);assert.match(p,/Continue independent deliverable work/);
  const review=await workerContext({mode:'review',roots:['/work'],brief},opts);
  assert.match(review,/do not modify files/);assert.ok(!review.includes('worker-skill/SKILL.md'));
 });
