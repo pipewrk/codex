@@ -73,3 +73,20 @@ test('harness defaults describe actual host, workspace and instruction sources w
  const review=await workerContext({mode:'review',roots:['/work'],brief},opts);
  assert.match(review,/do not modify files/);assert.ok(!review.includes('worker-skill/SKILL.md'));
 });
+
+test('activity accepts matching receipt selectors and follow without a supplied snapshot',async()=>{
+ const f=fixture();
+ const first=(await f.call('member_activity',{requestId,projectId:'p',threadId,limit:1})).structuredContent;
+ assert.equal(first.turnId,turnId);
+ const follow=(await f.call('member_activity',{requestId,waitMs:0})).structuredContent;
+ assert.equal(follow.changed,false);
+ const old=(await f.call('member_activity',{requestId,waitMs:0,knownSnapshot:'0'.repeat(64)})).structuredContent;
+ assert.equal(old.changed,true);
+ const bad=(await f.call('member_activity',{requestId,threadId:randomUUID()})).structuredContent;
+ assert.equal(bad.status,'invalid_request');assert.match(bad.reason,/threadId/);
+ const wrong=(await f.call('member_activity',{requestId,projectId:'other'})).structuredContent;
+ assert.equal(wrong.status,'invalid_request');assert.match(wrong.reason,/projectId/);
+ assert.equal((await f.call('member_activity',{requestId,waitMs:1,cursor:'old'})).structuredContent.status,'invalid_request');
+ assert.match((await f.call('member_activity',{requestId,limit:31})).structuredContent.reason,/limit/);
+ assert.ok(!f.calls.some(x=>['thread/start','turn/start','turn/steer'].includes(x.method)));
+});
