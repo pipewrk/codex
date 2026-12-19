@@ -1,0 +1,9 @@
+[Unit]
+Description=Native Codex steering helper source reference
+[Mount]
+What=/home/jasonnathan/Repos/codex/integration/tools
+Where=/srv/codex/apps/steering
+Type=none
+Options=bind,ro,nosuid,nodev
+[Install]
+WantedBy=local-fs.target
