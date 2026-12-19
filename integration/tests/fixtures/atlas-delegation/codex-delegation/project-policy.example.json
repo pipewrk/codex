@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "projects": [
+    {
+      "project": "example",
+      "resource": "example-checkout",
+      "host": "atlas",
+      "projectId": "native-project-id",
+      "permissions": ":read-only",
+      "operations": ["engineering:read"]
+    }
+  ]
+}
