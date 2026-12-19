@@ -85,3 +85,18 @@ annotations, production trust/enrolment, durable wake/replay and capture
 health, idle measurements and an independent member journey. The standalone
 production publisher still observes terminal results on ordinary result calls.
 Keep the current deployed release until the shared receiving route qualifies.
+
+
+## Member-local implementation
+
+The incumbent member broker now has a private event-driven observer,
+explicit enrolment and tracked-only capture. A direct member commission
+persists its native receipt before tracking; the hook only emits for
+tracked threads. Owner-verified native history determines the terminal
+observation, not the hook. Startup replays durable hints; exact-turn
+mismatch and stale membership refuse readback. The installed binary fixture
+proves automatic terminal readback before member_result. 88 integration
+tests pass. The first production scope is explicitly enrolled direct
+member work; delegated member enrolment, unattended Pulse publication and
+upstream consumer integration remain separate. Do not infer human
+acceptance or completion of the whole task from this slice.

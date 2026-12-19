@@ -114,11 +114,11 @@ const validBinding=b=>b&&typeof b.id==='string'&&b.id.length>0&&b.id.length<=128
 const bindingRecord=b=>({id:b.id,revision:b.revision,ownerRef:b.ownerRef});
 const normaliseBinding=b=>b?{id:b.id,revision:b.revision,ownerRef:Object.hasOwn(b,'ownerRef')?b.ownerRef:b.accountFingerprint??null}:null;
 const sameBinding=(a,b)=>validBinding(b)&&a?.id===b.id&&a.revision===b.revision&&a.ownerRef===b.ownerRef;
-export function createDirectMemberWork({issuer,subject,memberName,store,withRpc,isCurrent=()=>false,resolveRoots,worker=createNativeWorker({withRpc,resolveRoots})}){
+export function createDirectMemberWork({issuer,subject,memberName,store,withRpc,isCurrent=()=>false,resolveRoots,hookObserver=null,worker=createNativeWorker({withRpc,resolveRoots})}){
   const binding={id:'member-own',revision:'1',ownerRef:null,worker};
-  return createMemberWork({issuer,subject,memberName,store,isCurrent,worker,legacyBinding:binding,resolveBinding:async(_caller,request)=>!request.binding||sameBinding(request.binding,binding)?binding:null});
+  return createMemberWork({issuer,subject,memberName,store,isCurrent,worker,hookObserver,legacyBinding:binding,resolveBinding:async(_caller,request)=>!request.binding||sameBinding(request.binding,binding)?binding:null});
 }
-export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>false,resolveBinding,worker,legacyBinding=null}){
+export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>false,resolveBinding,worker,legacyBinding=null,hookObserver=null}){
   const receiptResult=r=>result(safeReceipt(r,memberName),!['accepted','pending'].includes(r.status));
   if(typeof resolveBinding!=='function')throw Error('explicit worker authority required');
   const allowed=c=>c?.issuer===issuer&&c.subject===subject&&isCurrent();
@@ -142,6 +142,7 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
       if(status==='pending'){r.pendingReason=pendingReason;r.pendingBrief=brief;}
       else{delete r.pendingReason;delete r.pendingBrief;}
       await store.save(r);
+      if(status==='submitting'&&hookObserver)try{await hookObserver.track(r)}catch{/* capture must not block execution */}
     };
     try{
       let route;
@@ -201,7 +202,9 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
             }finally{await release();}
           }
           const deliveryStatus=output.turnStatus==='completed'?'needs_review':['failed','interrupted','cancelled'].includes(output.turnStatus)?'failed':'not_verified';
-          return result({...safeReceipt(observed,memberName),turnStatus:output.turnStatus,deliveryStatus,...(output.executionEvidence?{executionEvidence:output.executionEvidence}:{}),...(output.readback?{readback:output.readback}:{}),...(output.failureCode?{failureCode:output.failureCode}:{}),output:output.output});
+          let hookObservation;
+          if(hookObserver)try{const h=await hookObserver.read(r.requestId);if(h?.threadId===observed.threadId&&h.turnId===observed.turnId)hookObservation=h}catch{}
+          return result({...safeReceipt(observed,memberName),...(hookObservation?{hookObservation}:{}),turnStatus:output.turnStatus,deliveryStatus,...(output.executionEvidence?{executionEvidence:output.executionEvidence}:{}),...(output.readback?{readback:output.readback}:{}),...(output.failureCode?{failureCode:output.failureCode}:{}),output:output.output});
         }
         if(name==='member_resume'&&exact(args,['requestId'])&&uuid.test(args.requestId)){
           const release=await store.acquireResume(args.requestId);

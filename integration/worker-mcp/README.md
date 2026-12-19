@@ -730,3 +730,32 @@ consumer belongs to the joint PulseGraph/llm-core/AIFSD work, with exact
 upstream package and route qualification. See the repository convergence
 ADR and runtime-evidence-convergence brief. Preserve the working deployed
 adapter while qualifying the receiving path.
+
+
+### Member-local production hook implementation
+
+The existing member broker can consume durable hook hints automatically.
+Explicit member enrolment creates a private native-hook-hints directory and
+registers immutable-release Stop and Interrupt commands through native
+declaration trust. It refuses to overwrite an existing hooks.json. This first
+slice only tracks direct member commissions at their persisted submission
+boundary, not unrelated interactive threads or another member's sessions.
+The observer watches the private directory, recovers hints on restart,
+validates original owner/project and exact native history, and retries a
+bounded window when Stop precedes completion. It retains only the verified
+terminal metadata, exposed as hookObservation alongside authenticated
+member_result. No hook grants permission, launches inference, publishes to
+Pulse, or mutates TaskGraph. Unresolved hints remain for restart or subsequent
+wake; no idle polling. No native App Server restart is required. The hook
+command pins its installed release; retain that release until the member
+explicitly updates the hook declaration/trust. Other members must enrol
+independently. Production Pulse forwarding and shared upstream integration
+remain separate.
+
+Run enrol-member-hooks.mjs from the installed immutable adapter release,
+as the actual consenting Unix member with an absent hooks.json. Inspect
+native hooks/list and verify the member broker's readiness after restart.
+Do not replace another user's hook configuration. To disable this initial
+enrolment, remove only the exact installed hook declaration from the
+member's own hooks.json, retain private observations and reconcile its
+native trust state. Never remove unrelated hook entries.

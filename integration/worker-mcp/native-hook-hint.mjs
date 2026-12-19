@@ -13,7 +13,7 @@ export function nativeHookHint(payload,now=Date.now){
  const id=createHash('sha256').update(JSON.stringify(['codex-app-server-hook-hint-v1',threadId,turnId,boundary])).digest('hex');
  return {schemaVersion:1,id,source:'codex-native-hook',boundary,threadId,turnId,observedAt:now()};
 }
-export async function appendNativeHookHint(directory,payload,{maxEntries=4096,now=Date.now}={}){
+export async function appendNativeHookHint(directory,payload,{maxEntries=4096,now=Date.now,trackedOnly=false}={}){
  const hint=nativeHookHint(payload,now);
  if(!hint)return {status:'ignored'};
  // The enrolment must pre-create a private directory under its own identity.
@@ -21,6 +21,13 @@ export async function appendNativeHookHint(directory,payload,{maxEntries=4096,no
  if(!isAbsolute(directory)||await realpath(directory)!==directory)throw Error('invalid capture directory');
  const stat=await lstat(directory);
  if(!stat.isDirectory()||stat.uid!==process.getuid()||(stat.mode&0o077)!==0)throw Error('private capture directory required');
+ if(trackedOnly){
+  try{
+   const marker=join(directory,'tracked',hint.threadId);
+   const entry=await lstat(marker);
+   if(!entry.isDirectory()||entry.uid!==process.getuid()||entry.mode&0o077||!(await readdir(marker)).some(name=>uuid.test(name.slice(0,-5))&&name.endsWith('.json')))return {status:'ignored'};
+  }catch(e){if(e.code==='ENOENT')return {status:'ignored'};throw e}
+ }
  const target=join(directory,hint.id+'.json');
  try{await lstat(target);return {status:'duplicate',id:hint.id}}catch(e){if(e.code!=='ENOENT')throw e}
  if((await readdir(directory)).length>=maxEntries)return {status:'capture_full'};
@@ -37,7 +44,7 @@ export async function appendNativeHookHint(directory,payload,{maxEntries=4096,no
 async function main(){
  const chunks=[];let bytes=0;
  for await(const chunk of process.stdin){bytes+=chunk.length;if(bytes>1024*1024)throw Error('capture input too large');chunks.push(chunk)}
- const result=await appendNativeHookHint(process.argv[2]??'',JSON.parse(Buffer.concat(chunks).toString('utf8')));
+ const result=await appendNativeHookHint(process.argv[2]??'',JSON.parse(Buffer.concat(chunks).toString('utf8')),{trackedOnly:process.argv.includes('--tracked-only')});
  if(result.status==='capture_full')console.error('codex native hook capture full');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){

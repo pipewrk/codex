@@ -3,6 +3,9 @@ import {operations} from './operations.mjs';
 // Per-member broker with a separate Unix identity. Inherited listener from
 // systemd socket activation; no shared access to either private native socket.
 import {userInfo} from 'node:os';
+import {join} from 'node:path';
+import {createNativeWorker,openOwnRpc} from './native-worker.mjs';
+import {createMemberHookObserver} from './member-hook-observer.mjs';
 import {createWorkerMcpHttp} from './http.mjs';
 import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
 import {readIdentityPolicy,currentIdentityPolicy,memberForUser} from './identity-policy.mjs';
@@ -23,7 +26,14 @@ if(process.argv[2]==='--probe') {
   const verify=createPocketIdAuthenticator({policy,isCurrent:()=>currentIdentityPolicy(policy)});
   const authenticate=async(token,context)=>{const c=await verify(token,context);return c?.subject===subject?c:null};
   const runtime=createRuntimeTools({subject,readInventory:readRuntimeInventory,mayReadInventory:caller=>currentIdentityPolicy(policy)&&policy.inventoryReaders.includes(caller.subject)});
-  const work=process.env.STATE_DIRECTORY?createDirectMemberWork({issuer,subject,memberName:member.username,isCurrent:()=>currentIdentityPolicy(policy),store:createMemberReceiptStore(process.env.STATE_DIRECTORY)}):null;
+  const store=process.env.STATE_DIRECTORY?createMemberReceiptStore(process.env.STATE_DIRECTORY):null;
+  const isCurrent=()=>currentIdentityPolicy(policy);
+  let hookObserver=null;
+  if(store)try{
+    hookObserver=await createMemberHookObserver({directory:join(process.env.STATE_DIRECTORY,'native-hook-hints'),store,worker:createNativeWorker({withRpc:openOwnRpc({respondToApprovals:false})}),issuer,subject,isCurrent,onError:message=>console.warn(message)});
+    console.log('Native hook observer ready');
+  }catch(e){if(e.code!=='ENOENT')console.warn('Native hook observer unavailable')}
+  const work=store?createDirectMemberWork({issuer,subject,memberName:member.username,isCurrent,store,hookObserver}):null;
   const runner=process.env.STATE_DIRECTORY?createMemberSessionRunner({issuer,subject,memberName:member.username,directory:process.env.STATE_DIRECTORY,isCurrent:()=>currentIdentityPolicy(policy)}):null;
   const activity=process.env.STATE_DIRECTORY?createMemberActivity({issuer,subject,memberName:member.username,store:createMemberReceiptStore(process.env.STATE_DIRECTORY),isCurrent:()=>currentIdentityPolicy(policy)}):null;
   const tools={

@@ -19,6 +19,7 @@ import {createMemberSessionRunner} from '../worker-mcp/member-session-runner.mjs
 import {createMemberActivity} from '../worker-mcp/member-activity.mjs';
 import {createWorkforceRequests} from '../worker-mcp/workforce-requests.mjs';
 import {nativeHookHint} from '../worker-mcp/native-hook-hint.mjs';
+import {createMemberHookObserver} from '../worker-mcp/member-hook-observer.mjs';
 import {composeIngressTools} from '../worker-mcp/ingress-tools.mjs';
 import {exportPulsePage} from '../worker-mcp/taskgraph-pulse-export.mjs';
 import {publishPage,publishWork} from '../worker-mcp/taskgraph-pulse-import.mjs';
@@ -28,10 +29,11 @@ const binary=resolve(process.argv[2]);
 const root=await mkdtemp(join(tmpdir(),'codex-member-worker-'));
 const home=join(root,'home'),cwd=join(root,'workspace'),receipts=join(root,'receipts');
 await mkdir(receipts,{mode:0o700});
-const hints=join(root,'hook-hints');await mkdir(hints,{mode:0o700});
+const hints=join(root,'hook-hints'),trackedHints=join(root,'tracked-hook-hints');await mkdir(hints,{mode:0o700});await mkdir(trackedHints,{mode:0o700});
 const hookCommand=process.execPath+' '+fileURLToPath(new URL('../worker-mcp/native-hook-hint.mjs',import.meta.url))+' '+hints;
+const trackedCommand=process.execPath+' '+fileURLToPath(new URL('../worker-mcp/native-hook-hint.mjs',import.meta.url))+' '+trackedHints+' --tracked-only';
 await mkdir(home,{mode:0o700});
-await writeFile(join(home,'hooks.json'),JSON.stringify({hooks:{Stop:[{hooks:[{type:'command',command:hookCommand,timeout:3,onFailure:'continue'}]}]}}),{mode:0o600});
+await writeFile(join(home,'hooks.json'),JSON.stringify({hooks:{Stop:[{hooks:[{type:'command',command:hookCommand,timeout:3,onFailure:'continue'},{type:'command',command:trackedCommand,timeout:3,onFailure:'continue'}]}]}}),{mode:0o600});
 
 await mkdir(cwd,{mode:0o700});
 await mkdir(join(cwd,'.taskgraph'));await writeFile(join(cwd,'.taskgraph/project.json'),JSON.stringify({project:{id:'native-fixture'}}));
@@ -138,20 +140,24 @@ const waitHookHint=async(threadId,turnId)=>{
       read();
     });
 };
+let hookObserver;
 try{
     await rpc('initialize',{clientInfo:{name:'ordinary-worker-native-fixture',version:'1.0'},capabilities:{experimentalApi:true}});
     app.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'initialized'})+'\n');
     // Trust only the exact fixture declaration through the native config API.
     const listed=await rpc('hooks/list',{cwds:[cwd]});
-    const hook=listed.data.flatMap(d=>d.hooks).find(h=>h.command===hookCommand);
+    const fixtureHooks=listed.data.flatMap(d=>d.hooks).filter(h=>[hookCommand,trackedCommand].includes(h.command));
+    assert.equal(fixtureHooks.length,2);
+    const hook=fixtureHooks.find(h=>h.command===hookCommand);
     assert.ok(hook?.key&&hook?.currentHash,'fixture hook discovery');
     assert.equal(hook.sourcePath,join(home,'hooks.json'));
-    await rpc('config/batchWrite',{edits:[{keyPath:'hooks.state',value:{[hook.key]:{trusted_hash:hook.currentHash}},mergeStrategy:'upsert'}],reloadUserConfig:true});
+    await rpc('config/batchWrite',{edits:[{keyPath:'hooks.state',value:Object.fromEntries(fixtureHooks.map(h=>[h.key,{trusted_hash:h.currentHash}])),mergeStrategy:'upsert'}],reloadUserConfig:true});
     const trusted=(await rpc('hooks/list',{cwds:[cwd]})).data.flatMap(d=>d.hooks).find(h=>h.key===hook.key);
     assert.equal(trusted?.trustStatus,'trusted');
     const {project}=await rpc('project/create',{name:'Native commissioning fixture',roots:[{path:cwd}],idempotencyKey:randomUUID()});
     const caller={issuer:'fixture',subject:'fixture-member'};
-    const work=createDirectMemberWork({...caller,withRpc:fn=>fn(async(m,p)=>{const r=await rpc(m,p);if(m==='thread/start')console.log('effective',JSON.stringify({projectId:r.thread.projectId,cwd:r.cwd,provider:r.modelProvider,permission:r.activePermissionProfile,approval:r.approvalPolicy,sandbox:r.sandbox,roots:r.runtimeWorkspaceRoots}));return r}),store:createMemberReceiptStore(receipts),isCurrent:()=>true});
+    hookObserver=await createMemberHookObserver({directory:trackedHints,store:createMemberReceiptStore(receipts),worker:createNativeWorker({withRpc:fn=>fn(rpc)}),...caller,isCurrent:()=>true});
+    const work=createDirectMemberWork({...caller,hookObserver,withRpc:fn=>fn(async(m,p)=>{const r=await rpc(m,p);if(m==='thread/start')console.log('effective',JSON.stringify({projectId:r.thread.projectId,cwd:r.cwd,provider:r.modelProvider,permission:r.activePermissionProfile,approval:r.approvalPolicy,sandbox:r.sandbox,roots:r.runtimeWorkspaceRoots}));return r}),store:createMemberReceiptStore(receipts),isCurrent:()=>true});
     const requestId=randomUUID();
     const args={requestId,projectId:project.id,brief:'Reply with exactly OK.'};
     const submitted=await work.callTool(caller,{name:'member_commission',arguments:args});
@@ -165,6 +171,18 @@ try{
     assert.deepEqual(Object.keys(hint).sort(),['schemaVersion','id','source','boundary','threadId','turnId','observedAt'].sort());
     const end=await wait(m=>m.method==='turn/completed'&&m.params.threadId===threadId&&m.params.turn.id===turnId);
     assert.equal(end.params.turn.status,'completed',JSON.stringify(end.params.turn.error));
+    const automatic=await new Promise((resolve,reject)=>{
+      const dir=join(trackedHints,'observed'),name=requestId+'.json';
+      let settled=false;
+      const finish=(e,v)=>{if(settled)return;settled=true;clearTimeout(timer);watcher.close();e?reject(e):resolve(v)};
+      const read=()=>hookObserver.read(requestId).then(v=>{if(v)finish(null,v)}).catch(finish);
+      const watcher=watch(dir,(_event,file)=>{if(file===name)read()});
+      const timer=setTimeout(()=>finish(Error('owner hook observer timeout')),15000);
+      read();
+    });
+    assert.equal(automatic.turnId,turnId);assert.equal(automatic.turnStatus,'completed');
+    console.log('PASS owner broker automatically verifies native terminal receipt from tracked hook before result call');
+
     const output=await work.callTool(caller,{name:'member_result',arguments:{requestId}});
     assert.equal(output.structuredContent.output,'OK');
     assert.equal(output.structuredContent.turnStatus,'completed');
@@ -351,6 +369,7 @@ try{
     console.error(JSON.stringify({usageReads,modelRequests,seen,violations,diagnostic}));
     throw error;
 }finally{
+    hookObserver?.close();
     if(app.exitCode===null&&app.signalCode===null){const done=once(app,'exit');app.kill('SIGTERM');const timer=setTimeout(()=>app.kill('SIGKILL'),2000);try{await done}finally{clearTimeout(timer)}}
     server.closeAllConnections();await new Promise(r=>server.close(r));
     await rm(root,{recursive:true,force:true});
