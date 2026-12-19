@@ -79,3 +79,14 @@ The cross-member project UUID/reference mapping must be proven against the
 recipient's own authorised project catalogue rather than assuming the
 commissioner's native UUID exists in both runtimes. No account switching,
 pooled personal subscription entitlements or new permission registry.
+
+
+Recipient-native project resolution is now implemented using the original
+project reference and the recipient's own native project catalogue. Use
+taskgraph:codex for a shared TaskGraph project or the exact recipient-native
+UUID. Record nativeProjectId separately. Isolated fixture tests cover
+different member UUIDs, pagination, ambiguity and absent project. The
+installed binary qualification now includes an actual disposable workspace
+file write and command receipt under implementation mode using the synthetic
+provider. No other member account was accessed. The installed ChatGPT
+connector schema refresh and real independent delivery remain unverified.

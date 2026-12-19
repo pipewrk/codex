@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {createInterface} from 'node:readline';
-import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {once} from 'node:events';
+import {zstdDecompressSync,gunzipSync} from 'node:zlib';
 import {randomUUID,createHash} from 'node:crypto';
 import {createWorkforceBindingResolver} from '../worker-mcp/workforce-binding.mjs';
 import {createNativeWorker} from '../worker-mcp/native-worker.mjs';
@@ -19,10 +20,11 @@ const root=await mkdtemp(join(tmpdir(),'codex-member-worker-'));
 const home=join(root,'home'),cwd=join(root,'workspace'),receipts=join(root,'receipts');
 await mkdir(receipts,{mode:0o700});
 await mkdir(home,{mode:0o700});await mkdir(cwd,{mode:0o700});
+await mkdir(join(cwd,'.taskgraph'));await writeFile(join(cwd,'.taskgraph/project.json'),JSON.stringify({project:{id:'native-fixture'}}));
 const account='fixture-worker-workspace',user='fixture-worker-user';
 const jwt=(claims)=>[Buffer.from(JSON.stringify({alg:'none',typ:'JWT'})).toString('base64url'),Buffer.from(JSON.stringify(claims)).toString('base64url'),'c2lnbmF0dXJl'].join('.');
 const token=jwt({'https://api.openai.com/auth':{chatgpt_user_id:user,chatgpt_account_id:account,chatgpt_plan_type:'team'}});
-let allowed=true,usageReads=0,modelRequests=0;
+let allowed=true,usageReads=0,modelRequests=0,writeIssued=false;
 const seen=[],violations=[];
 const server=createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
@@ -42,11 +44,17 @@ const server=createServer(async(req,res)=>{
         modelRequests++;
         if(!allowed)violations.push('model request after exhaustion');
         if(req.headers.authorization!=='Bearer '+token||req.headers['chatgpt-account-id']!==account)violations.push('model identity mismatch');
-        for await(const _ of req){}
+        const chunks=[];for await(const chunk of req)chunks.push(chunk);
+        let body=Buffer.concat(chunks);
+        if(req.headers['content-encoding']==='zstd')body=zstdDecompressSync(body);
+        else if(req.headers['content-encoding']==='gzip')body=gunzipSync(body);
+        const data=JSON.parse(body.toString('utf8'));
+        const shouldWrite=!writeIssued&&JSON.stringify(data.input).includes('Deliver the fixture marker');
+        if(shouldWrite)writeIssued=true;
         const id='fixture-response-'+modelRequests;
         const events=[
             {type:'response.created',response:{id}},
-            {type:'response.output_item.done',item:{type:'message',role:'assistant',id:'msg-'+id,content:[{type:'output_text',text:'OK'}]}},
+            {type:'response.output_item.done',item:shouldWrite?{type:'function_call',name:'exec_command',call_id:'fixture-write',arguments:JSON.stringify({cmd:'printf delivery-verified > delivered.txt',workdir:cwd,login:false})}:{type:'message',role:'assistant',id:'msg-'+id,content:[{type:'output_text',text:'OK'}]}},
             {type:'response.completed',response:{id,usage:{input_tokens:0,input_tokens_details:null,output_tokens:0,output_tokens_details:null,total_tokens:0}}}
         ];
         res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
@@ -129,20 +137,23 @@ try{
       resolveWorker:async g=>({workerId:g.workerId,ownerRef:g.ownerRef,assignmentScoped:true,worker:createNativeWorker({expectedOwner:fingerprint,withRpc:fn=>fn(async(m,p)=>{try{const r=await rpc(m,p);if(m==='thread/start')console.log('implementation effective',JSON.stringify({projectId:r.thread.projectId,permission:r.activePermissionProfile,sandbox:r.sandbox,roots:r.runtimeWorkspaceRoots}));return r}catch(e){console.log('native smoke RPC error',m,e.message);throw e}})})})
     });
     const shared=createMemberWork({...caller,resolveBinding:bindingResolver,store:createMemberReceiptStore(receipts),isCurrent:()=>true});
-    const sharedArgs={...args,requestId:randomUUID(),executionMode:'implement'};
+    const sharedArgs={...args,projectId:'taskgraph:native-fixture',brief:'Deliver the fixture marker in delivered.txt.',requestId:randomUUID(),executionMode:'implement'};
     const sharedReceipt=(await shared.callTool(caller,{name:'member_commission',arguments:sharedArgs})).structuredContent;
     assert.equal(sharedReceipt.status,'accepted');
-    assert.equal(sharedReceipt.executionMode,'implement');
+    assert.equal(sharedReceipt.executionMode,'implement');assert.equal(sharedReceipt.nativeProjectId,project.id);
     const sharedEnd=await wait(m=>m.method==='turn/completed'&&m.params.threadId===sharedReceipt.threadId&&m.params.turn.id===sharedReceipt.turnId);
     assert.equal(sharedEnd.params.turn.status,'completed');
     assert.equal((await shared.callTool(caller,{name:'member_result',arguments:{requestId:sharedArgs.requestId}})).structuredContent.output,'OK');
     assert.equal((await shared.callTool(caller,{name:'member_commission',arguments:sharedArgs})).structuredContent.turnId,sharedReceipt.turnId);
-    assert.equal(placementCalls,1);assert.equal(modelRequests,2);
+    assert.equal(placementCalls,1);assert.equal(modelRequests,3);
+    assert.equal(await readFile(join(cwd,'delivered.txt'),'utf8'),'delivery-verified');
+    assert.ok(events.some(e=>e.method==='item/completed'&&e.params.threadId===sharedReceipt.threadId&&e.params.item?.type==='commandExecution'&&e.params.item.exitCode===0));
+    console.log('PASS canonical project resolution and actual native workspace file write');
     allowed=false;
     const denied=await work.callTool(caller,{name:'member_commission',arguments:{...args,requestId:randomUUID()}});
     assert.equal(denied.structuredContent.status,'pending');
     assert.equal(denied.structuredContent.reason,'ordinary_blocked');
-    assert.equal(modelRequests,2);
+    assert.equal(modelRequests,3);
     const pendingId=denied.structuredContent.requestId;
     assert.equal((await work.callTool(caller,{name:'member_result',arguments:{requestId:pendingId}})).structuredContent.status,'pending');
     allowed=true;
@@ -152,7 +163,7 @@ try{
     assert.equal(resumedEnd.params.turn.status,'completed');
     assert.equal((await work.callTool(caller,{name:'member_result',arguments:{requestId:pendingId}})).structuredContent.output,'OK');
     assert.equal((await work.callTool(caller,{name:'member_resume',arguments:{requestId:pendingId}})).structuredContent.turnId,resumed.turnId);
-    assert.equal(modelRequests,3);assert.deepEqual(violations,[]);
+    assert.equal(modelRequests,4);assert.deepEqual(violations,[]);
     console.log('PASS native direct and bound commission, pending/resume, persisted results, replay and entitlement denial (synthetic provider and explicit assignment grant)');
 }catch(error){
     console.error(JSON.stringify({usageReads,modelRequests,seen,violations,diagnostic}));

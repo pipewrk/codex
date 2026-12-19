@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {createConnection} from 'node:net';
 import {homedir,userInfo} from 'node:os';
 import {join,isAbsolute} from 'node:path';
-import {realpath,stat} from 'node:fs/promises';
+import {realpath,stat,readFile} from 'node:fs/promises';
 import WS from 'ws';
 import {operations} from './operations.mjs';
 import {inspectTaskGraph} from './taskgraph-binding.mjs';
@@ -55,7 +55,49 @@ const validRoots=async p=>{
   for(const root of roots)if(typeof root!=='string'||!isAbsolute(root)||root==='/'||await realpath(root)!==root||!(await stat(root)).isDirectory())throw Error('noncanonical project root');
   return roots;
 };
-export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null,expectedProject=null,readTaskGraph=inspectTaskGraph,now=Date.now}={}) {
+// Resolve the shared repository identity only inside the accepting member's
+// own registered native catalogue. Never search another member's home.
+export const canonicalProjectRef=ref=>typeof ref==='string'&&/^taskgraph:[A-Za-z0-9][A-Za-z0-9_.-]{0,117}$/.test(ref);
+async function readProjectKey(root){
+  const manifest=join(root,'.taskgraph/project.json');
+  try{
+    if(await realpath(manifest)!==manifest)throw Error('noncanonical manifest');
+    const data=JSON.parse(await readFile(manifest,'utf8'));
+    return data.project?.id??null;
+  }catch(e){if(e.code==='ENOENT')return null;throw e}
+}
+export async function resolveNativeProject(rpc,ref,{resolveRoots=validRoots,readKey=readProjectKey}={}){
+  if(!canonicalProjectRef(ref)){
+    const project=(await rpc('project/read',{projectId:ref})).project;
+    if(project?.id!==ref)throw Error('project mismatch');
+    return {project,roots:await resolveRoots(project)};
+  }
+  const key=ref.slice('taskgraph:'.length),matches=new Set(),cursors=new Set();
+  let cursor,complete=false;
+  for(let i=0;i<100;i++){
+    const page=await rpc('project/list',{limit:100,...(cursor?{cursor}:{})});
+    if(!Array.isArray(page?.data))throw Error('project catalogue unavailable');
+    for(const candidate of page.data){
+      if(!projectId(candidate?.id)||!candidate.roots?.length)continue;
+      // A missing checkout is not a candidate. Unreadable or malformed
+      // manifests make the catalogue ambiguous, not a licence to guess.
+      let roots;
+      try{roots=await resolveRoots(candidate)}catch(e){if(e.code==='ENOENT')continue;throw e}
+      if(await readKey(roots[0])===key)matches.add(candidate.id);
+    }
+    if(!page.nextCursor){complete=true;break}
+    if(typeof page.nextCursor!=='string'||cursors.has(page.nextCursor))break;
+    cursors.add(page.nextCursor);cursor=page.nextCursor;
+  }
+  if(!complete||matches.size!==1)throw Error(matches.size>1?'canonical_project_ambiguous':'canonical_project_unavailable');
+  const id=[...matches][0],project=(await rpc('project/read',{projectId:id})).project;
+  if(project?.id!==id)throw Error('project mismatch');
+  const roots=await resolveRoots(project);
+  if(await readKey(roots[0])!==key)throw Error('canonical project changed');
+  return {project,roots};
+}
+export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null,expectedProject=null,readTaskGraph=inspectTaskGraph,readKey=readProjectKey,now=Date.now}={}) {
+  const resolveProject=(rpc,ref)=>resolveNativeProject(rpc,ref,{resolveRoots,readKey});
   return Object.freeze({
     async listProjects(){return withRpc(async rpc=>{
       const r=await rpc('project/list',{limit:100});
@@ -63,15 +105,13 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
     })},
     async readProjectContext({projectId:project,rootIndex,path}){
       return withRpc(async rpc=>{
-        const selected=(await rpc('project/read',{projectId:project})).project;
-        if(selected?.id!==project)throw Error('project mismatch');
-        const roots=await resolveRoots(selected);
+        const {project:selected,roots}=await resolveProject(rpc,project);
         if(rootIndex===undefined&&roots.length!==1)return {contextOutcome:'context_unavailable',reason:'select_project_root',rootCount:roots.length,instructions:[]};
         const index=rootIndex??0;
         if(!Number.isSafeInteger(index)||index<0||index>=roots.length)throw Error('invalid root selection');
         const root=roots[index];
         const context=await readNativeContext({root,target:path===undefined?root:join(root,path),authority:'atlas-codex-project'});
-        return {...context,projectId:project,rootIndex:index,root};
+        return {...context,projectId:project,nativeProjectId:selected.id,rootIndex:index,root};
       });
     },
     async observeBinding(project){
@@ -80,9 +120,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         const usage=await rpc('account/rateLimits/read',{excludeResetCreditDetails:true});
         const ownerFingerprint=accountFingerprint(account,usage);
         if(!ownerFingerprint)return null;
-        const p=(await rpc('project/read',{projectId:project})).project;
-        if(p?.id!==project)return null;
-        const roots=await resolveRoots(p);
+        const {project:p,roots}=await resolveProject(rpc,project);
         return {ownerFingerprint,projectFingerprint:hash(JSON.stringify({projectId:p.id,roots})),status:usageState(usage).status};
       });
     },
@@ -98,14 +136,21 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         if(!first.identity){await persist('usage_unknown');return}
         if((expectedOwner!==null&&expectedOwner!==first.identity)||(retained!==null&&retained!==first.identity)){await persist('account_mismatch');return}
         if(!['ordinary_allowed','ordinary_blocked'].includes(first.status)){await persist(first.status);return}
-        const project=(await rpc('project/read',{projectId:r.projectId})).project;
-        if(project?.id!==r.projectId)throw Error('project mismatch');
-        const roots=await resolveRoots(project);
+        let project,roots;
+        try{({project,roots}=await resolveProject(rpc,r.projectId));}
+        catch(e){
+          if(!canonicalProjectRef(r.projectId))throw e;
+          // Record the accepted request before native execution is possible.
+          // Preserve an earlier owner/project binding if this is a resume.
+          await persist('pending',{pendingReason:'native_project_unavailable',workerEvidence:r.workerEvidence??{ownerFingerprint:first.identity,provider:'chatgpt',accountObservedAt:now()}});
+          return;
+        }
+        if(canonicalProjectRef(r.projectId)&&r.taskgraph&&r.taskgraph.projectId!==r.projectId.slice('taskgraph:'.length)){await persist('effective_scope_mismatch');return;}
         const projectFingerprint=hash(JSON.stringify({projectId:project.id,roots}));
         if((expectedProject!==null&&expectedProject!==projectFingerprint)||(r.workerEvidence?.projectFingerprint&&r.workerEvidence.projectFingerprint!==projectFingerprint)){await persist('effective_scope_mismatch');return}
         const mode=r.executionMode??'review';
         const permission=mode==='implement'?':workspace':':read-only';
-        const workerEvidence={ownerFingerprint:first.identity,projectFingerprint,provider:'chatgpt',accountObservedAt:now()};
+        const workerEvidence={ownerFingerprint:first.identity,projectFingerprint,nativeProjectId:project.id,provider:'chatgpt',accountObservedAt:now()};
         const graphCheck=()=>r.taskgraph?readTaskGraph(roots[0],r.taskgraph):Promise.resolve('ready');
         await checkAuthority();
         const graph=await graphCheck();
@@ -151,7 +196,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         const retainedOwner=r.workerEvidence?.ownerFingerprint??r.accountFingerprint;
         if(!retainedOwner||(expectedOwner!==null&&expectedOwner!==retainedOwner)||await identity()!==retainedOwner)return mismatch;
         const {thread}=await rpc('thread/read',{threadId:r.threadId,includeTurns:false});
-        if(thread?.id!==r.threadId||thread.projectId!==r.projectId)return {turnStatus:'unknown',output:'',readback:'thread_binding_unavailable'};
+        if(thread?.id!==r.threadId||thread.projectId!==(r.workerEvidence?.nativeProjectId??r.projectId))return {turnStatus:'unknown',output:'',readback:'thread_binding_unavailable'};
         // Preserve owner verification on active threads. Never require a
         // loaded thread or provider capacity just to read historical results.
         if(thread.status?.type==='active'){

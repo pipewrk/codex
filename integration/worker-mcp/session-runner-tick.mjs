@@ -1,6 +1,7 @@
 // One member's explicitly delegated, accepted project session. No worker
 // selection, cross-account capacity discovery or account substitution.
 import {graphReasons} from './taskgraph-binding.mjs';
+const waitingProject=new Set([...graphReasons,'native_project_unavailable']);
 const terminal=new Set(['completed','failed','interrupted','cancelled']);
 const uncertainStates=new Set(['checking','bound','creating','thread_created','submitting','reconciliation_required']);
 const safeFailureStates=new Set(['taskgraph_revision_changed','account_mismatch','effective_scope_mismatch','ordinary_blocked','spend_control_blocked','usage_unknown','unknown','unavailable','no_authorised_binding']);
@@ -54,13 +55,13 @@ export function createSessionTick({now=Date.now,refreshMs=240000,blockedMs=30000
    return {status:'admitted',nextDelayMs:1000};
   }
   // A graph prerequisite blocks its job, not independent jobs in this session.
-  const job=jobs.find(j=>!graphReasons.has(j.executionReceipt?.reason))??jobs[0];
+  const job=jobs.find(j=>!waitingProject.has(j.executionReceipt?.reason))??jobs[0];
   if(!job)return {status:'idle',nextDelayMs:30000};
   const out=job.executionReceipt?.status==='pending'?await resume(job):await execute(job);
   const value=out?.structuredContent;
   if(value?.admission?.status==='blocked')return {status:'blocked',nextDelayMs:blockedMs};
   if(value?.status==='taskgraph_revision_changed'&&!value.threadId&&!value.turnId){finishJob(job,'failed','TaskGraph revision changed before native submission. Review the current task before creating a new attempt.');return {status:value.status,nextDelayMs:1000};}
-  if(value?.status==='pending'&&graphReasons.has(value.reason))return {status:value.reason,nextDelayMs:30000};
+  if(value?.status==='pending'&&waitingProject.has(value.reason))return {status:value.reason,nextDelayMs:30000};
   if(!value||out.isError){markBlocked('native_dispatch_unavailable');return {status:'dispatch_unavailable',nextDelayMs:30000};}
   return {status:value.status,nextDelayMs:30000};
  };

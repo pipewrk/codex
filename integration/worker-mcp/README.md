@@ -484,3 +484,30 @@ qualifies both native execution profiles against the installed 0.178.0
 binary with an isolated synthetic provider. A real independently consented
 two-member run, cross-member native project reference resolution, and
 end-to-end implementation evidence remain separate acceptance work.
+
+
+### Recipient-native project resolution
+
+Use `projectRef: "taskgraph:codex"` for a colleague offer, rather than
+copying the commissioner's native project UUID. The existing recipient
+broker resolves the shared manifest project ID against its own paginated
+native project catalogue. It validates the selected primary root and
+re-reads the exact native project. A unique match supplies the actual native
+UUID; the accepted-session runner pins that UUID and root fingerprint
+through its existing owner/project binding. Exact recipient-native UUIDs
+remain supported for standalone and non-TaskGraph work. No project is
+created, registered or granted on another member's behalf. Missing or
+ambiguous project matches remain waiting before native dispatch.
+Receipt `projectId` is the original request reference; `nativeProjectId`
+is the actual resolved project when observed. TaskGraph binding, when
+present, must refer to that same canonical project. No extra consent.
+
+The isolated installed-binary smoke fixture uses a disposable registered
+project and a synthetic provider. Its implementation turn executes a
+real native command that creates delivered.txt. The fixture verifies the
+command receipt and exact file contents, then removes the fixture.
+This is actual workspace execution evidence, not real model-generated
+engineering or independent Chris acceptance. A completed implementation
+turn remains needs_review. Explicit follow-up work can already be recorded
+under the accepted session; native same-thread continuation and automated
+delivery evidence are separate remaining work.
