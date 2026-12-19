@@ -1,3 +1,4 @@
+import {readNativeContext} from './native-context-reader.mjs';
 // Native Codex worker implementation. The workforce coordinator knows only
 // the worker's opaque binding and lifecycle interface, not its inference login.
 import {createHash} from 'node:crypto';
@@ -58,6 +59,19 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
       const r=await rpc('project/list',{limit:100});
       return {projects:r.data.map(p=>({projectId:p.id,name:p.name,rootCount:p.roots?.length??0})),more:Boolean(r.nextCursor)};
     })},
+    async readProjectContext({projectId:project,rootIndex,path}){
+      return withRpc(async rpc=>{
+        const selected=(await rpc('project/read',{projectId:project})).project;
+        if(selected?.id!==project)throw Error('project mismatch');
+        const roots=await resolveRoots(selected);
+        if(rootIndex===undefined&&roots.length!==1)return {contextOutcome:'context_unavailable',reason:'select_project_root',rootCount:roots.length,instructions:[]};
+        const index=rootIndex??0;
+        if(!Number.isSafeInteger(index)||index<0||index>=roots.length)throw Error('invalid root selection');
+        const root=roots[index];
+        const context=await readNativeContext({root,target:path===undefined?root:join(root,path),authority:'atlas-codex-project'});
+        return {...context,projectId:project,rootIndex:index,root};
+      });
+    },
     async observeBinding(project){
       return withRpc(async rpc=>{
         const account=await rpc('account/read',{refreshToken:false});

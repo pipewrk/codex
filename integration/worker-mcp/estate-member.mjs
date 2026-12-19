@@ -1,3 +1,4 @@
+import {readNativeContext} from './native-context-reader.mjs';
 import {operations} from './operations.mjs';
 // Per-member broker with a separate Unix identity. Inherited listener from
 // systemd socket activation; no shared access to either private native socket.
@@ -27,7 +28,14 @@ if(process.argv[2]==='--probe') {
     async listTools(caller){if(caller.runner)return {tools:[]};return {tools:[...(await runtime.listTools(caller)).tools,...(work?(await work.listTools(caller)).tools:[])]}},
     async callTool(caller,request){
       if(caller.runner||runnerNativeOps.has(request.name))return runner&&caller.runner&&runnerNativeOps.has(request.name)?runner.callTool(caller,request):{structuredContent:{status:'not_authorised'},content:[{type:'text',text:'Not authorised'}],isError:true};
-      return work&&['member_projects','member_commission','member_resume','member_result'].includes(request.name)?work.callTool(caller,request):runtime.callTool(caller,request)}
+      const result=await (work&&['member_projects','member_project_context','member_commission','member_resume','member_result'].includes(request.name)?work.callTool(caller,request):runtime.callTool(caller,request));
+      // Service governance is read under this member's own Unix identity, not
+      // from ingress or another worker. Never append to unauthorised results.
+      if(!result.isError&&['runtime_status','member_projects'].includes(request.name)&&currentIdentityPolicy(policy)){
+        const estateContext=await readNativeContext({root:'/srv/atlas-estate',authority:'atlas-estate'});
+        return {...result,structuredContent:{...result.structuredContent,estateContext},content:[...(result.content??[]),{type:'text',text:JSON.stringify({estateContext})}]};
+      }
+      return result;}
   };
   const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools});
   if(Number(process.env.LISTEN_FDS)!==1||Number(process.env.LISTEN_PID)!==process.pid)throw Error('systemd socket required');

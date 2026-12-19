@@ -14,6 +14,8 @@ const result=(v,isError=false)=>({structuredContent:v,content:[{type:'text',text
 const tool=(name,description,properties,required,readOnlyHint)=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint,destructiveHint:false,idempotentHint:true,openWorldHint:false}});
 const definitions=[
   tool('member_projects','List native project identifiers and names in your own authenticated runtime.',{},[],true),
+  tool('member_project_context','Resolve complete governing instruction ancestry for a project in your own native runtime before deciding engineering work. Select a root index for a multi-root project; optional path is relative to that selected root. This is not permission to make changes.',
+    {projectId:{type:'string'},rootIndex:{type:'integer',minimum:0,maximum:31},path:{type:'string',minLength:1,maxLength:4096}},['projectId'],true),
   tool('member_commission','Commission a read-only engineering task in an authorised native project. If the assigned worker is temporarily unavailable before execution, retain the assignment as pending. Retain requestId for status and result retrieval.',
     {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000},requestId:{type:'string',format:'uuid'},taskgraph:taskGraphSchema},['projectId','brief','requestId'],false),
   tool('member_resume','Resume a pending assignment on its original authorised worker after capacity returns. Never changes its worker or retries an uncertain native submission.',
@@ -99,6 +101,15 @@ export function createMemberWork({issuer,subject,store,isCurrent=()=>false,resol
       if(!allowed(caller))return result({status:'not_authorised'},true);
       try{
         if(name==='member_projects'&&exact(args,[]))return typeof worker?.listProjects==='function'?result(await worker.listProjects()):result({status:'not_authorised'},true);
+        if(name==='member_project_context'){
+          if(!worker?.readProjectContext||!projectId(args.projectId)||Object.keys(args).some(k=>!['projectId','rootIndex','path'].includes(k))||
+             (args.rootIndex!==undefined&&(!Number.isSafeInteger(args.rootIndex)||args.rootIndex<0||args.rootIndex>31))||
+             (args.path!==undefined&&(typeof args.path!=='string'||!args.path||args.path.length>4096||args.path.includes('\\\\')||args.path.includes('\\0')||args.path.split('/').some(x=>!x||x==='.'||x==='..'))))
+            return result({status:'invalid_request'},true);
+          const context=await worker.readProjectContext(args);
+          if(!allowed(caller))return result({status:'not_authorised'},true);
+          return result(context);
+        }
         if(name==='member_result'&&exact(args,['requestId'])&&uuid.test(args.requestId)){
           const r=await store.read(args.requestId);
           if(!r||r.subject!==subject||r.issuer!==issuer)return result({status:'not_found'},true);
