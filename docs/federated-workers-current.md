@@ -116,3 +116,17 @@ native-reconciliation worker. Native steer accepted the coordinator
 message on the existing active turn. New tool discovery, continuous
 event streaming and sponsor-visible session relay remain distinct work;
 do not claim federation or acceptance from the owner-only qualification.
+
+
+Delegated worker collaboration extends the existing recipient runner:
+a collaboration-enabled session decision covers bounded participant
+activity and sponsor steering of its own active job. Native receipt,
+owner and project remain pinned; snapshots omit raw command and tool
+output, user prompts and private reasoning. Durable message receipts
+prevent automatic replay of uncertain steering. Owner-only native
+operations remain separate from sponsor-visible cached activity.
+The installed binary synthetic-provider fixture proves one recipient
+decision, actual workspace changes, native activity and steering on
+the same turn. Continuous event streaming and standalone automatic
+Pulse publication are separate pending work. No real colleague
+authorisation or live cross-member delivery is claimed.

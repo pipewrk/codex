@@ -13,6 +13,9 @@ import {randomUUID,createHash} from 'node:crypto';
 import {createWorkforceBindingResolver} from '../worker-mcp/workforce-binding.mjs';
 import {createNativeWorker} from '../worker-mcp/native-worker.mjs';
 import {createMemberWork,createDirectMemberWork,createMemberReceiptStore} from '../worker-mcp/member-work.mjs';
+import {createMemberSessionRunner} from '../worker-mcp/member-session-runner.mjs';
+import {createMemberActivity} from '../worker-mcp/member-activity.mjs';
+import {createWorkforceRequests} from '../worker-mcp/workforce-requests.mjs';
 
 assert.ok(process.argv[2], 'Usage: node member-work-native-smoke.mjs /path/to/bin/codex');
 const binary=resolve(process.argv[2]);
@@ -24,7 +27,7 @@ await mkdir(join(cwd,'.taskgraph'));await writeFile(join(cwd,'.taskgraph/project
 const account='fixture-worker-workspace',user='fixture-worker-user';
 const jwt=(claims)=>[Buffer.from(JSON.stringify({alg:'none',typ:'JWT'})).toString('base64url'),Buffer.from(JSON.stringify(claims)).toString('base64url'),'c2lnbmF0dXJl'].join('.');
 const token=jwt({'https://api.openai.com/auth':{chatgpt_user_id:user,chatgpt_account_id:account,chatgpt_plan_type:'team'}});
-let allowed=true,usageReads=0,modelRequests=0,writeIssued=false,followIssued=false;
+let allowed=true,usageReads=0,modelRequests=0,writeIssued=false,followIssued=false,collaborationIssued=false,collaborationWaitIssued=false;
 const seen=[],violations=[];
 const server=createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
@@ -51,12 +54,16 @@ const server=createServer(async(req,res)=>{
         const data=JSON.parse(body.toString('utf8'));
         const shouldWrite=!writeIssued&&JSON.stringify(data.input).includes('Deliver the fixture marker');
         const shouldFollow=!followIssued&&JSON.stringify(data.input).includes('Complete the existing fixture delivery');
+        const shouldCollaborate=!collaborationIssued&&JSON.stringify(data.input).includes('Deliver the collaboration marker');
+        const shouldCollaborateWait=collaborationIssued&&!collaborationWaitIssued&&JSON.stringify(data.input).includes('Deliver the collaboration marker');
+        if(shouldCollaborateWait)collaborationWaitIssued=true;
+        if(shouldCollaborate)collaborationIssued=true;
         if(shouldFollow)followIssued=true;
         if(shouldWrite)writeIssued=true;
         const id='fixture-response-'+modelRequests;
         const events=[
             {type:'response.created',response:{id}},
-            {type:'response.output_item.done',item:shouldWrite||shouldFollow?{type:'function_call',name:'exec_command',call_id:shouldFollow?'fixture-follow':'fixture-write',arguments:JSON.stringify({cmd:shouldFollow?'printf -- -continued >> delivered.txt':'printf delivery-verified > delivered.txt',workdir:cwd,login:false})}:{type:'message',role:'assistant',id:'msg-'+id,content:[{type:'output_text',text:'OK'}]}},
+            {type:'response.output_item.done',item:shouldWrite||shouldFollow||shouldCollaborate||shouldCollaborateWait?{type:'function_call',name:'exec_command',call_id:shouldCollaborateWait?'fixture-collaboration-wait':shouldCollaborate?'fixture-collaboration':shouldFollow?'fixture-follow':'fixture-write',arguments:JSON.stringify({cmd:shouldCollaborateWait?'sleep 6; printf -- -verified >> collaboration.txt':shouldCollaborate?'printf collaboration > collaboration.txt':shouldFollow?'printf -- -continued >> delivered.txt':'printf delivery-verified > delivered.txt',workdir:cwd,login:false})}:{type:'message',role:'assistant',id:'msg-'+id,content:[{type:'output_text',text:'OK'}]}},
             {type:'response.completed',response:{id,usage:{input_tokens:0,input_tokens_details:null,output_tokens:0,output_tokens_details:null,total_tokens:0}}}
         ];
         res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
@@ -182,6 +189,48 @@ try{
     assert.equal((await work.callTool(caller,{name:'member_resume',arguments:{requestId:pendingId}})).structuredContent.turnId,resumed.turnId);
     assert.equal(modelRequests,6);assert.deepEqual(violations,[]);
     console.log('PASS native direct and bound commission, pending/resume, persisted results, replay and entitlement denial (synthetic provider and explicit assignment grant)');
+
+    // Independently accepted session: the sponsor has no native RPC
+    // connection. Only the recipient runner can execute, observe or steer.
+    const sponsor={issuer:caller.issuer,subject:'fixture-sponsor'};
+    const runner={...caller,runner:true},sessionId=randomUUID(),jobId=randomUUID();
+    const policy={issuer:caller.issuer,members:[sponsor,caller].map(c=>({subject:c.subject,username:c.subject}))};
+    const native=createMemberSessionRunner({...caller,memberName:caller.subject,directory:receipts,isCurrent:()=>true,workerFactory:opts=>createNativeWorker({...opts,withRpc:fn=>fn(rpc)}),activityFactory:opts=>createMemberActivity({...opts,withRpc:fn=>fn(rpc)})});
+    const workforce=createWorkforceRequests({databasePath:join(root,'workforce.sqlite'),policy,isCurrent:()=>true});
+    const invoke=(actor,name,args)=>workforce.callTool(actor,{name,arguments:args},actor.runner?native:null);
+    const tick=()=>invoke(runner,'workforce_runner_tick',{sessionId});
+    try{
+      const offer=await invoke(sponsor,'workforce_request',{requestId:sessionId,recipient:caller.subject,projectRef:'taskgraph:native-fixture',brief:'Collaborative native delivery',executionMode:'implement',shareWorkerActivity:true});
+      assert.equal(offer.structuredContent.status,'pending');
+      await invoke(caller,'workforce_accept',{requestId:sessionId,decision:'accept'});
+      const challenge=workforce.createRunnerChallenge(caller,sessionId).structuredContent.challenge;
+      assert.equal((await invoke(runner,'workforce_runner_activate',{sessionId,challenge})).structuredContent.activated,true);
+      await invoke(sponsor,'workforce_session_job',{sessionId,requestId:jobId,brief:'Deliver the collaboration marker in collaboration.txt.'});
+      assert.equal((await tick()).structuredContent.status,'accepted');
+      const receipt=(await invoke(sponsor,'workforce_read',{requestId:jobId})).structuredContent.executionReceipt;
+      const nativeThread=receipt.threadId,nativeTurn=receipt.turnId;
+      await wait(m=>m.method==='item/started'&&m.params.threadId===nativeThread&&m.params.item?.type==='commandExecution'&&m.params.item.command?.includes('sleep 6'));
+      assert.equal((await tick()).structuredContent.status,'activity_observed');
+      const activity=(await invoke(sponsor,'workforce_activity',{requestId:jobId})).structuredContent.activity;
+      assert.equal(activity.turnId,nativeTurn);assert.equal(activity.executor.member,caller.subject);assert.equal(activity.executor.accountRef,'codex-'+fingerprint.slice(0,12));
+      assert.ok(activity.items.some(i=>i.type==='commandExecution'));assert.ok(!activity.items.some(i=>i.command!==undefined||i.output!==undefined||i.type==='userMessage'||i.type==='reasoning'));
+      const messageId=randomUUID(),steer={requestId:jobId,expectedTurnId:nativeTurn,messageId,message:'Coordinator fixture context: preserve the marker.'};
+      assert.equal((await invoke(sponsor,'workforce_steer',steer)).structuredContent.status,'queued');
+      assert.equal((await tick()).structuredContent.status,'intervention_accepted');
+      assert.equal((await invoke(sponsor,'workforce_steer',steer)).structuredContent.status,'accepted');
+      const completed=await wait(m=>m.method==='turn/completed'&&m.params.threadId===nativeThread&&m.params.turn.id===nativeTurn);
+      assert.equal(completed.params.turn.status,'completed');
+      assert.equal(await readFile(join(cwd,'collaboration.txt'),'utf8'),'collaboration-verified');
+      const actual=await rpc('thread/turns/list',{threadId:nativeThread,limit:10,itemsView:'full'});
+      assert.equal(actual.data.length,1);
+      assert.equal(actual.data[0].id,nativeTurn);
+      assert.ok(actual.data[0].items.some(i=>i.type==='userMessage'&&(i.clientId===messageId||JSON.stringify(i.content??[]).includes(steer.message))));
+      for(let i=0;i<3;i++){await tick();if((await invoke(sponsor,'workforce_read',{requestId:jobId})).structuredContent.status==='completed')break}
+      assert.equal((await invoke(sponsor,'workforce_read',{requestId:jobId})).structuredContent.status,'completed');
+      assert.deepEqual(violations,[]);
+      console.log('PASS native recipient session activity and exact-turn sponsor intervention, actual workspace effect, no replacement turn');
+    }finally{workforce.close();native.close()}
+
 }catch(error){
     console.error(JSON.stringify({usageReads,modelRequests,seen,violations,diagnostic}));
     throw error;

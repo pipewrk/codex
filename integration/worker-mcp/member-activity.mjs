@@ -16,9 +16,15 @@ const definitions=[
  tool('member_steer','Send a coordinator message to the exact active native worker turn under your own account. Use retained requestId, or projectId and threadId for an active native worker. Obtain expectedTurnId from member_activity. No new thread, approval, execution-mode change or account switch. Inspect transcript after any ambiguous response; do not blindly retry.',{...selector,expectedTurnId:{type:'string',format:'uuid'},message:{type:'string',minLength:1,maxLength:8000},messageId:{type:'string',format:'uuid'}},['expectedTurnId','message','messageId'],false)
 ];
 export const memberActivityNames=new Set(definitions.map(d=>d.name));
-function visible(entry,includeOutput){
+function visible(entry,includeOutput,delegated=false){
  const i=entry.item??{};
  const base={id:i.id,type:i.type,turnId:entry.turnId,startedAtMs:entry.startedAtMs??i.startedAtMs??null,completedAtMs:entry.completedAtMs??i.completedAtMs??null};
+ if(delegated){
+  if(i.type==='agentMessage')return {...base,text:cut(i.text,3000)};
+  if(i.type==='commandExecution')return {...base,status:i.status,exitCode:i.exitCode??null};
+  if(i.type==='fileChange')return {...base,status:i.status,changes:(i.changes??[]).slice(0,10).map(c=>({path:cut(c.path,500),kind:typeof c.kind==='string'?c.kind:c.kind?.type}))};
+  return null;
+ }
  if(i.type==='agentMessage'||i.type==='plan')return {...base,text:cut(i.text,10000)};
  if(i.type==='userMessage')return {...base,clientId:i.clientId??null,text:(i.content??[]).filter(c=>c.type==='text').map(c=>c.text??'').join('\n').slice(0,10000)};
  if(i.type==='commandExecution')return {...base,command:cut(i.command,3000),cwd:cut(i.cwd,1000),status:i.status,exitCode:i.exitCode??null,...(includeOutput?{output:cut(i.aggregatedOutput,8000)}:{})};
@@ -27,8 +33,8 @@ function visible(entry,includeOutput){
  if(['reasoning','hookPrompt','functionCallOutput'].includes(i.type))return null;
  return {...base,status:i.status??null};
 }
-export function createMemberActivity({issuer,subject,memberName,store,isCurrent,withRpc=openOwnRpc({respondToApprovals:false}),resolveProject=resolveNativeProject}){
- const allowed=c=>!c?.runner&&c?.issuer===issuer&&c.subject===subject&&isCurrent();
+export function createMemberActivity({issuer,subject,memberName,store,isCurrent,withRpc=openOwnRpc({respondToApprovals:false}),resolveProject=resolveNativeProject,session=null}){
+ const allowed=c=>Boolean(c?.runner)===Boolean(session)&&c?.issuer===issuer&&c.subject===subject&&isCurrent();
  const identity=async(rpc,threadId)=>owner(await rpc('account/read',{refreshToken:false}),await rpc('account/rateLimits/read',{excludeResetCreditDetails:true,...(threadId?{threadId}:{})}));
  async function target(c,rpc,a){
   if(!allowed(c))throw Error('denied');
@@ -38,6 +44,7 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
   if(a.requestId){
    r=await store.read(a.requestId);
    if(!r||r.issuer!==issuer||r.subject!==subject||!uuid.test(r.threadId??'')||(r.workerEvidence?.ownerFingerprint??r.accountFingerprint)!==current)throw Error('receipt owner mismatch');
+   if(session&&(r.binding?.id!=='session-'+session.id||r.binding?.revision!=='1'||r.binding?.ownerRef!==session.ownerFingerprint||r.projectId!==session.projectId||r.workerEvidence?.ownerFingerprint!==session.ownerFingerprint||r.workerEvidence?.projectFingerprint!==session.projectFingerprint||!r.turnId))throw Error('session receipt mismatch');
    threadId=r.threadId;projectId=r.workerEvidence?.nativeProjectId??r.projectId;retainedTurn=r.turnId;
   }else{
    const selected=await resolveProject(rpc,a.projectId);projectId=selected.project.id;threadId=a.threadId;
@@ -57,7 +64,7 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
    if(!allowed(c)||!memberActivityNames.has(name)||!a||typeof a!=='object'||Array.isArray(a))return fail('not_authorised');
    const observe=name==='member_activity';
    const keys=observe?['requestId','projectId','threadId','turnId','cursor','limit','includeCommandOutput','knownSnapshot','waitMs']:['requestId','projectId','threadId','expectedTurnId','message','messageId'];
-   if(Object.keys(a).some(k=>!keys.includes(k))||!(uuid.test(a.requestId??'')&&!a.threadId&&!a.projectId||!a.requestId&&uuid.test(a.threadId??'')&&str(a.projectId,128)))return fail('invalid_request');
+   if(session&&(!uuid.test(a.requestId??'')||a.projectId!==undefined||a.threadId!==undefined||a.includeCommandOutput===true)||Object.keys(a).some(k=>!keys.includes(k))||!(uuid.test(a.requestId??'')&&!a.threadId&&!a.projectId||!a.requestId&&uuid.test(a.threadId??'')&&str(a.projectId,128)))return fail('invalid_request');
    if(observe&&(a.turnId!==undefined&&!uuid.test(a.turnId)||a.cursor!==undefined&&!str(a.cursor,4096)||a.limit!==undefined&&(!Number.isInteger(a.limit)||a.limit<1||a.limit>30)||a.includeCommandOutput!==undefined&&typeof a.includeCommandOutput!=='boolean'||a.knownSnapshot!==undefined&&!/^[a-f0-9]{64}$/.test(a.knownSnapshot)||a.waitMs!==undefined&&(!Number.isInteger(a.waitMs)||a.waitMs<0||a.waitMs>8000||!a.knownSnapshot||a.cursor!==undefined))||!observe&&(!uuid.test(a.expectedTurnId??'')||!uuid.test(a.messageId??'')||!str(a.message,8000)||!a.message.trim()))return fail('invalid_request');
    let submitted=false;
    try{return await withRpc(async rpc=>{
@@ -72,7 +79,8 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
       const {thread}=await rpc('thread/read',{threadId:t.threadId,includeTurns:false});
       if(thread?.id!==t.threadId||thread.projectId!==t.projectId)throw Error('native transcript binding changed');
       const latest=(await rpc('thread/turns/list',{threadId:t.threadId,limit:1,sortDirection:'desc',itemsView:'summary'})).data?.[0];
-      const data={...base,threadStatus:thread.status,latestTurnId:latest?.id??null,latestTurnStatus:latest?.status??null,turnId,items:p.data.map(e=>visible(e,a.includeCommandOutput===true)).filter(Boolean),nextCursor:p.nextCursor??null,order:'newest_first',observation:'native_page'};
+      const sharedLatest=session&&latest?.id!==turnId?null:latest;
+      const data={...base,threadStatus:thread.status,latestTurnId:sharedLatest?.id??null,latestTurnStatus:sharedLatest?.status??null,turnId,items:p.data.map(e=>visible(e,a.includeCommandOutput===true,Boolean(session))).filter(Boolean),nextCursor:p.nextCursor??null,order:'newest_first',observation:'native_page'};
       return {...data,snapshot:createHash('sha256').update(JSON.stringify(data)).digest('hex')};
      };
      let page=await readPage();

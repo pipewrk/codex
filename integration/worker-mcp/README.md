@@ -624,3 +624,46 @@ native replay, or new authority grant. Interrupted candidate writes
 supply possible thread correlation, not accepted turn identity;
 establish the turn from original-owner native history. Lost creation
 with no conclusive thread correlation remains explicitly unresolved.
+
+
+### Delegated worker collaboration
+
+For new delegated sessions, the sponsor can request
+`shareWorkerActivity: true` alongside the existing execution mode and
+optional Pulse evidence publication. The collaboration scope is included
+in the original session brief and its acceptance digest. The independently
+authorised recipient accepts it once through the existing session flow.
+Existing sessions without this scope are unchanged; no per-job approval
+or alternate account is introduced.
+
+`workforce_activity(requestId)` returns the latest bounded native activity
+snapshot for the exact session job, its observation time, native execution
+receipt and intervention receipts. Only its participants may read it.
+The original recipient runner obtains the page from its private App
+Server and checks its session pin, retained owner and project binding.
+It shares visible worker messages, command statuses/exit codes and
+changed-file paths, not raw commands/output, user prompts, private
+reasoning or neighbouring turns. Keep secrets out of shared messages.
+A snapshot may lag the current native turn. History can omit unfinished
+command items; this is not a live output stream. Earlier items may be
+outside the bounded page.
+
+`workforce_steer(requestId, expectedTurnId, messageId, message)` queues
+context from the sponsor for the existing native turn. The same
+recipient runner delivers it on its next eligible tick, without passing
+the recipient bearer or native socket to the sponsor. The message ID
+is durable and idempotent. A delivery intent is recorded before native
+submission; an ambiguous reply is not replayed. An accepted native
+steer is not proof the worker has acted on it. Inspect subsequent worker
+activity. Terminal or revoked sessions cannot submit new messages.
+Queued messages not delivered at closure are marked not_delivered.
+
+The runner alternates bounded activity/intervention work with existing
+native lifecycle observations; failed activity reads do not prevent
+normal result recovery. No continuous event streaming or third-party
+account execution is implied. The installed native binary fixture proves
+the independently accepted recipient-runner path with a synthetic
+provider: a completed command is observed, a sponsor message is steered
+into the original active turn, the file change is independently
+verified, and native history confirms message delivery without a new
+turn. This is not acceptance of real Chris/Ashwin onboarding.
