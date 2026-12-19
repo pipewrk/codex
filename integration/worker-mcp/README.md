@@ -545,3 +545,43 @@ file. It uses a synthetic provider, not a real colleague's login. The
 session runner regression qualifies one consent for both turns with
 recipient attribution and no additional approval. Live independent
 delivery and client discovery remain separate evidence.
+
+
+### Native worker context and intervention
+
+Commissioning derives the actual host, Unix member, platform, registered
+workspace roots, effective mode and applicable instruction sources from
+the executing broker. The brief tells implementation workers to use their
+native host shell and own delivery, including changes, tests and repair.
+Read-only review remains explicitly separate. When present, the estate
+runtime guide and TaskGraph skill are supplied as reading paths, not a
+new entitlement or mandatory additional approval.
+
+The existing private native App Server is the transcript and intervention
+authority. `member_activity` reads a bounded page of native visible messages,
+command status and file-change observations. Use the original requestId
+for a retained owner-attested execution, or projectId plus threadId for an
+active native project worker under the caller's current owner. The latter
+does not admit unattested historical threads. The result identifies the
+actual member/account reference, current turn, latest item page and cursor.
+Use nextCursor for earlier pages; refresh the newest page or pass
+knownSnapshot and waitMs (up to eight seconds) for a bounded change-follow
+read. Command output is optional, available only within the owning member
+broker. Private reasoning, raw tool arguments/results and images are not
+projected. Native item counts and statuses do not establish delivery.
+
+`member_steer` uses the same selectors plus expectedTurnId, a client-generated
+messageId and message. It forwards a native turn/steer only to the current
+active, non-approval-waiting turn. A receipt is not acknowledgement: read
+the transcript to establish delivery. On ambiguous response inspect
+history before retrying. Never resume a cold thread, start a replacement
+turn, answer an approval request or switch accounts to send a steer.
+
+The current HTTP MCP is stateless and JSON-response based. Paged readback
+and bounded change-follow are not continuous SSE or native event streaming.
+The owner-authenticated broker exposes these operations; sponsor-visible
+delegated transcript/steering still needs an explicit session-bound relay
+using the recipient's existing authority and sharing scope. Do not route
+another member's private socket or bearer through the sponsor. A connector
+catalogue refresh is necessary before newly deployed tools appear in
+ChatGPT discovery.

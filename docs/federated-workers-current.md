@@ -104,3 +104,15 @@ both turns. The caller supplies the follow-up objective; there is no
 unbounded automatic inference loop. Live independently authorised
 colleague delivery, installed connector discovery and standalone
 automatic Pulse publication remain outstanding.
+
+
+Worker harness context now comes from actual executing host/member and
+native workspace mode, with estate guide and TaskGraph skill references
+where present. The owner broker adds native activity paging, bounded
+change-follow and exact-turn steering. This reuses the existing native
+App Server connection; it is not a new daemon. The live owner protocol
+was exercised against Jason's completed original review and active
+native-reconciliation worker. Native steer accepted the coordinator
+message on the existing active turn. New tool discovery, continuous
+event streaming and sponsor-visible session relay remain distinct work;
+do not claim federation or acceptance from the owner-only qualification.

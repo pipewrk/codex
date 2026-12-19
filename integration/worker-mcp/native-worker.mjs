@@ -1,4 +1,5 @@
 import {readNativeContext} from './native-context-reader.mjs';
+import {workerContext} from './worker-context.mjs';
 // Native Codex worker implementation. The workforce coordinator knows only
 // the worker's opaque binding and lifecycle interface, not its inference login.
 import {createHash} from 'node:crypto';
@@ -16,7 +17,7 @@ const accountFingerprint=(account,usage)=>account?.account?.type==='chatgpt'&&ty
 export const validExecutionMode=v=>v==='review'||v==='implement';
 export const executionModeSchema={type:'string',enum:['review','implement'],description:'Review is read-only; implement uses the selected native project workspace-write profile without additional elevation. Defaults to review for existing consumers.'};
 const projectId=v=>typeof v==='string'&&v.length>0&&v.length<=128;
-function openOwnRpc() {
+export function openOwnRpc({respondToApprovals=true}={}) {
   const user=userInfo(),home=join(user.homedir,'.codex');
   if(user.uid===0||homedir()!==user.homedir)throw Error('native identity unavailable');
   const socket=join(home,'app-server-control/app-server-control.sock');
@@ -29,7 +30,7 @@ function openOwnRpc() {
     ws.on('close',()=>{if(!ended)stop()});ws.on('error',()=>{if(!ended)stop()});
     ws.on('message',raw=>{
       try{const m=JSON.parse(raw);
-        if(m.method){if(m.id!==undefined){ws.send(JSON.stringify({id:m.id,error:{code:-32000,message:'No additional approval granted by autonomous worker'}}));stop()}return}
+        if(m.method){if(m.id!==undefined){if(respondToApprovals)ws.send(JSON.stringify({id:m.id,error:{code:-32000,message:'No additional approval granted by autonomous worker'}}));stop()}return}
         const p=pending.get(m.id);if(!p)return;
         pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error('native request rejected')):p.resolve(m.result);
       }catch{stop()}
@@ -207,9 +208,10 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           const state=await previousTurn().catch(()=> 'native_thread_unavailable');
           if(state!=='ready'){await persist('pending',{pendingReason:state,workerEvidence,...graphEvidence});return;}
         }
+        const prompt=await workerContext({mode,roots,taskgraph:r.taskgraph,continuation:r.continuation,brief});
         await persist('submitting',r.continuation?{threadId}:{});
         await checkAuthority();
-        const turn=await rpc('turn/start',{threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:(mode==='implement'?'Own the assigned engineering outcome in the selected native workspace. Investigate, implement, test, repair and report actual evidence. Do not stop at recommendations when implementation is feasible. Use existing workspace authority; do not seek additional elevation. Distinguish delivered work, blocked work and checks not run.':'Read-only investigation in the selected native project. Do not modify files or request elevation.')+'\n\n'+(r.continuation?'Continue the same assignment using the existing thread context. Address the remaining work and verify the outcome; preserve earlier evidence.\n\n':'')+(r.taskgraph?'TaskGraph task: '+r.taskgraph.taskId+'; task revision: '+r.taskgraph.taskRevision+'; repository revision: '+r.taskgraph.repositoryRevision+'. Read the native task and its governing context before working. Do not mutate task lifecycle.\n\n':'')+brief}]});
+        const turn=await rpc('turn/start',{threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:prompt}]});
         if(typeof turn?.turn?.id!=='string'||!turn.turn.id)throw Error('native turn unavailable');
         await persist('accepted',{turnId:turn.turn.id});
       });

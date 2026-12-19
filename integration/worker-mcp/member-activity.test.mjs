@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID,createHash} from 'node:crypto';
+import {createMemberActivity} from './member-activity.mjs';
+import {workerContext} from './worker-context.mjs';
+const caller={issuer:'issuer',subject:'member'};
+const threadId=randomUUID(),turnId=randomUUID(),requestId=randomUUID(),otherTurn=randomUUID();
+function fixture(){
+ let current=true,active=true,approval=false,account='owner',threadAccount='owner',uncertain=false,latest=turnId;
+ const calls=[];
+ const fp=createHash('sha256').update(JSON.stringify(['user','owner'])).digest('hex');
+ const receipt={issuer:caller.issuer,subject:caller.subject,threadId,turnId,projectId:'p',workerEvidence:{ownerFingerprint:fp,nativeProjectId:'p'}};
+ const rpc=async(method,p)=>{
+  calls.push({method,p});
+  switch(method){
+   case 'account/read':return {account:{type:'chatgpt'},userId:'user'};
+   case 'account/rateLimits/read':return {accountId:p.threadId?threadAccount:account};
+   case 'thread/read':return {thread:{id:threadId,projectId:'p',status:active?{type:'active',activeFlags:approval?['waitingOnApproval']:[]}:{type:'notLoaded'}}};
+   case 'thread/turns/list':return {data:[{id:latest,status:active?'inProgress':'completed'}]};
+   case 'thread/items/list':return {data:[
+    {turnId:p.turnId,item:{id:'1',type:'agentMessage',text:'Implementing the fix'}},
+    {turnId:p.turnId,item:{id:'2',type:'commandExecution',command:'npm test',cwd:'/work',status:'completed',exitCode:0,aggregatedOutput:'test output'}},
+    {turnId:p.turnId,item:{id:'3',type:'reasoning',content:['not public']}},
+    {turnId:p.turnId,item:{id:'4',type:'fileChange',status:'completed',changes:[{path:'/work/a.mjs',kind:{type:'update'},diff:'private diff'}]}}
+   ],nextCursor:'opaque-next'};
+   case 'turn/steer':if(uncertain)throw Error('lost response');return {turnId:p.expectedTurnId};
+   default:throw Error(method);
+  }
+ };
+ const tools=createMemberActivity({...caller,memberName:'member',store:{read:async id=>id===requestId?receipt:null},isCurrent:()=>current,withRpc:fn=>fn(rpc),resolveProject:async(_r,id)=>({project:{id}})});
+ const call=(name,args,c=caller)=>tools.callTool(c,{name,arguments:args});
+ return {tools,call,calls,setActive:v=>active=v,setApproval:v=>approval=v,setAccount:v=>account=v,setThreadAccount:v=>threadAccount=v,setCurrent:v=>current=v,setLatest:v=>latest=v,setUncertain:v=>uncertain=v};
+}
+test('owner-scoped native transcript includes visible work and paginates, never private reasoning',async()=>{
+ const f=fixture();
+ const r=(await f.call('member_activity',{requestId})).structuredContent;
+ assert.equal(r.turnId,turnId);assert.equal(r.latestTurnStatus,'inProgress');assert.equal(r.items.length,3);assert.equal(r.nextCursor,'opaque-next');
+ assert.equal(r.items[1].output,undefined);assert.match(r.snapshot,/^[a-f0-9]{64}$/);assert.equal((await f.call('member_activity',{requestId,knownSnapshot:r.snapshot,waitMs:0})).structuredContent.changed,false);assert.ok(!JSON.stringify(r).includes('not public'));assert.ok(!JSON.stringify(r).includes('private diff'));
+ const page=(await f.call('member_activity',{requestId,cursor:r.nextCursor,includeCommandOutput:true})).structuredContent;
+ assert.equal(page.items[1].output,'test output');assert.equal(f.calls.filter(x=>x.method==='thread/items/list').at(-1).p.cursor,'opaque-next');
+ assert.equal((await f.call('member_activity',{requestId,turnId:otherTurn})).isError,true);
+ f.setActive(false);assert.equal((await f.call('member_activity',{requestId})).isError,false);
+ assert.equal((await f.call('member_activity',{projectId:'p',threadId})).isError,true);
+});
+test('direct active native worker read and exact-turn steer; no new turn or approval handling',async()=>{
+ const f=fixture();const r=(await f.call('member_activity',{projectId:'p',threadId})).structuredContent;
+ assert.equal(r.executor.member,'member');assert.equal(r.latestTurnId,turnId);
+ const args={projectId:'p',threadId,expectedTurnId:turnId,message:'Proceed with the fix',messageId:randomUUID()};
+ const s=(await f.call('member_steer',args)).structuredContent;
+ assert.equal(s.accepted,true);assert.equal(s.turnId,turnId);assert.equal(s.messageId,args.messageId);
+ assert.equal(f.calls.filter(x=>x.method==='turn/steer').length,1);
+ assert.equal(f.calls.find(x=>x.method==='turn/steer').p.clientUserMessageId,args.messageId);
+ f.setApproval(true);assert.equal((await f.call('member_steer',args)).structuredContent.status,'turn_not_steerable');
+ f.setApproval(false);f.setLatest(otherTurn);assert.equal((await f.call('member_steer',args)).isError,true);
+ f.setLatest(turnId);f.setUncertain(true);assert.equal((await f.call('member_steer',args)).structuredContent.status,'steer_unconfirmed');
+ assert.equal(f.calls.filter(x=>x.method==='turn/steer').length,2);
+ assert.ok(!f.calls.some(x=>['thread/start','turn/start','thread/resume'].includes(x.method)));
+});
+test('different subject, runner token, wrong project or native account cannot access or steer',async()=>{
+ const f=fixture();assert.equal((await f.call('member_activity',{requestId},{...caller,subject:'other'})).isError,true);
+ assert.equal((await f.call('member_activity',{requestId},{...caller,runner:true})).isError,true);
+ assert.equal(f.calls.length,0);
+ assert.equal((await f.call('member_activity',{projectId:'other',threadId})).isError,true);
+ f.setThreadAccount('other');assert.equal((await f.call('member_activity',{requestId})).isError,true);
+ f.setThreadAccount('owner');f.setAccount('other');assert.equal((await f.call('member_activity',{requestId})).isError,true);
+ f.setAccount('owner');f.setCurrent(false);assert.equal((await f.tools.listTools(caller)).tools.length,0);
+});
+test('harness defaults describe actual host, workspace and instruction sources without changing mode',async()=>{
+ const opts={identity:()=>({host:'atlas',user:'member',platform:'linux'}),context:async()=>({contextOutcome:'resolved',instructions:[{path:'/work/AGENTS.md'}]}),exists:async()=>true};
+ const brief='Fix the defect',taskgraph={taskId:'p/t',taskRevision:'a',repositoryRevision:'b'};
+ const p=await workerContext({mode:'implement',roots:['/work'],taskgraph,brief},opts);
+ assert.match(p,/"host":"atlas","user":"member"/);assert.match(p,/native shell executes on the host/);assert.match(p,/implement, test, repair/);assert.match(p,/\/work\/AGENTS.md/);assert.match(p,/worker-skill\/SKILL.md/);assert.ok(p.endsWith(brief));
+ const review=await workerContext({mode:'review',roots:['/work'],brief},opts);
+ assert.match(review,/do not modify files/);assert.ok(!review.includes('worker-skill/SKILL.md'));
+});

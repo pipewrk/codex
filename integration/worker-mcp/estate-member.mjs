@@ -9,6 +9,7 @@ import {readIdentityPolicy,currentIdentityPolicy,memberForUser} from './identity
 import {createRuntimeTools,readOwnRuntime} from './runtime-status.mjs';
 import {readRuntimeInventory} from './runtime-inventory.mjs';
 import {createDirectMemberWork,createMemberReceiptStore} from './member-work.mjs';
+import {createMemberActivity,memberActivityNames} from './member-activity.mjs';
 import {createMemberSessionRunner,runnerNativeOps} from './member-session-runner.mjs';
 const policy=readIdentityPolicy();
 const {resource,issuer,scopes}=policy;
@@ -24,10 +25,12 @@ if(process.argv[2]==='--probe') {
   const runtime=createRuntimeTools({subject,readInventory:readRuntimeInventory,mayReadInventory:caller=>currentIdentityPolicy(policy)&&policy.inventoryReaders.includes(caller.subject)});
   const work=process.env.STATE_DIRECTORY?createDirectMemberWork({issuer,subject,memberName:member.username,isCurrent:()=>currentIdentityPolicy(policy),store:createMemberReceiptStore(process.env.STATE_DIRECTORY)}):null;
   const runner=process.env.STATE_DIRECTORY?createMemberSessionRunner({issuer,subject,memberName:member.username,directory:process.env.STATE_DIRECTORY,isCurrent:()=>currentIdentityPolicy(policy)}):null;
+  const activity=process.env.STATE_DIRECTORY?createMemberActivity({issuer,subject,memberName:member.username,store:createMemberReceiptStore(process.env.STATE_DIRECTORY),isCurrent:()=>currentIdentityPolicy(policy)}):null;
   const tools={
-    async listTools(caller){if(caller.runner)return {tools:[]};return {tools:[...(await runtime.listTools(caller)).tools,...(work?(await work.listTools(caller)).tools:[])]}},
+    async listTools(caller){if(caller.runner)return {tools:[]};return {tools:[...(await runtime.listTools(caller)).tools,...(work?(await work.listTools(caller)).tools:[]),...(activity?(await activity.listTools(caller)).tools:[])]}},
     async callTool(caller,request){
       if(caller.runner||runnerNativeOps.has(request.name))return runner&&caller.runner&&runnerNativeOps.has(request.name)?runner.callTool(caller,request):{structuredContent:{status:'not_authorised'},content:[{type:'text',text:'Not authorised'}],isError:true};
+      if(memberActivityNames.has(request.name))return activity?activity.callTool(caller,request):{structuredContent:{status:'not_authorised'},isError:true};
       const result=await (work&&['member_projects','member_project_context','member_commission','member_resume','member_result'].includes(request.name)?work.callTool(caller,request):runtime.callTool(caller,request));
       // Service governance is read under this member's own Unix identity, not
       // from ingress or another worker. Never append to unauthorised results.

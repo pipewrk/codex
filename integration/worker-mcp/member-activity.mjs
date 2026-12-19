@@ -1,0 +1,97 @@
+// Use the same authenticated member broker and native private App Server.
+// Never expose another member's transcript, raw reasoning or arbitrary RPC.
+import {createHash} from 'node:crypto';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {openOwnRpc,resolveNativeProject} from './native-worker.mjs';
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const str=(s,n)=>typeof s==='string'&&s.length>0&&s.length<=n;
+const cut=(s,n)=>typeof s==='string'?s.slice(0,n):undefined;
+const owner=(a,u)=>a?.account?.type==='chatgpt'&&str(a.userId,1024)&&str(u?.accountId,1024)?createHash('sha256').update(JSON.stringify([a.userId,u.accountId])).digest('hex'):null;
+const result=(v,isError=false)=>({structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}],isError});
+const fail=status=>result({status},true);
+const selector={requestId:{type:'string',format:'uuid'},projectId:{type:'string',maxLength:128},threadId:{type:'string',format:'uuid'}};
+const tool=(name,description,properties,required,readOnlyHint)=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint,destructiveHint:false,idempotentHint:readOnlyHint,openWorldHint:false}});
+const definitions=[
+ tool('member_activity','Read a bounded native worker transcript page under your own authenticated member identity. Use a retained requestId, or projectId and threadId for an active native worker. Default is latest items first; use nextCursor for earlier items, refresh newest page to see live changes. Use knownSnapshot and waitMs for bounded change-following reads. Includes visible messages, command status and file-change paths; no private reasoning or raw tool results. Optional command output is owner-only. This is paged readback, not continuous streaming.',{...selector,turnId:{type:'string',format:'uuid'},cursor:{type:'string',maxLength:4096},limit:{type:'integer',minimum:1,maximum:30},includeCommandOutput:{type:'boolean'},knownSnapshot:{type:'string',pattern:'^[a-f0-9]{64}$'},waitMs:{type:'integer',minimum:0,maximum:8000}},[],true),
+ tool('member_steer','Send a coordinator message to the exact active native worker turn under your own account. Use retained requestId, or projectId and threadId for an active native worker. Obtain expectedTurnId from member_activity. No new thread, approval, execution-mode change or account switch. Inspect transcript after any ambiguous response; do not blindly retry.',{...selector,expectedTurnId:{type:'string',format:'uuid'},message:{type:'string',minLength:1,maxLength:8000},messageId:{type:'string',format:'uuid'}},['expectedTurnId','message','messageId'],false)
+];
+export const memberActivityNames=new Set(definitions.map(d=>d.name));
+function visible(entry,includeOutput){
+ const i=entry.item??{};
+ const base={id:i.id,type:i.type,turnId:entry.turnId,startedAtMs:entry.startedAtMs??i.startedAtMs??null,completedAtMs:entry.completedAtMs??i.completedAtMs??null};
+ if(i.type==='agentMessage'||i.type==='plan')return {...base,text:cut(i.text,10000)};
+ if(i.type==='userMessage')return {...base,clientId:i.clientId??null,text:(i.content??[]).filter(c=>c.type==='text').map(c=>c.text??'').join('\n').slice(0,10000)};
+ if(i.type==='commandExecution')return {...base,command:cut(i.command,3000),cwd:cut(i.cwd,1000),status:i.status,exitCode:i.exitCode??null,...(includeOutput?{output:cut(i.aggregatedOutput,8000)}:{})};
+ if(i.type==='fileChange')return {...base,status:i.status,changes:(i.changes??[]).slice(0,30).map(c=>({path:cut(c.path,1000),kind:c.kind?.type??c.kind}))};
+ // No reasoning content, tool arguments/results, images, token metadata.
+ if(['reasoning','hookPrompt','functionCallOutput'].includes(i.type))return null;
+ return {...base,status:i.status??null};
+}
+export function createMemberActivity({issuer,subject,memberName,store,isCurrent,withRpc=openOwnRpc({respondToApprovals:false}),resolveProject=resolveNativeProject}){
+ const allowed=c=>!c?.runner&&c?.issuer===issuer&&c.subject===subject&&isCurrent();
+ const identity=async(rpc,threadId)=>owner(await rpc('account/read',{refreshToken:false}),await rpc('account/rateLimits/read',{excludeResetCreditDetails:true,...(threadId?{threadId}:{})}));
+ async function target(c,rpc,a){
+  if(!allowed(c))throw Error('denied');
+  const current=await identity(rpc);
+  if(!current)throw Error('owner unavailable');
+  let r,threadId,projectId,retainedTurn;
+  if(a.requestId){
+   r=await store.read(a.requestId);
+   if(!r||r.issuer!==issuer||r.subject!==subject||!uuid.test(r.threadId??'')||(r.workerEvidence?.ownerFingerprint??r.accountFingerprint)!==current)throw Error('receipt owner mismatch');
+   threadId=r.threadId;projectId=r.workerEvidence?.nativeProjectId??r.projectId;retainedTurn=r.turnId;
+  }else{
+   const selected=await resolveProject(rpc,a.projectId);projectId=selected.project.id;threadId=a.threadId;
+  }
+  const {thread}=await rpc('thread/read',{threadId,includeTurns:false});
+  if(thread?.id!==threadId||thread.projectId!==projectId)throw Error('native binding mismatch');
+  if(thread.status?.type==='active'){
+    if(await identity(rpc,threadId)!==current)throw Error('active owner mismatch');
+  }else if(!r)throw Error('unattested historical thread');
+  const latest=(await rpc('thread/turns/list',{threadId,limit:1,sortDirection:'desc',itemsView:'summary'})).data?.[0];
+  if(!allowed(c)||await identity(rpc)!==current)throw Error('owner changed');
+  return {thread,threadId,projectId,retainedTurn,latest,current,receipt:r};
+ }
+ return {
+  async listTools(c){return {tools:allowed(c)?definitions:[]}},
+  async callTool(c,{name,arguments:a={}}={}){
+   if(!allowed(c)||!memberActivityNames.has(name)||!a||typeof a!=='object'||Array.isArray(a))return fail('not_authorised');
+   const observe=name==='member_activity';
+   const keys=observe?['requestId','projectId','threadId','turnId','cursor','limit','includeCommandOutput','knownSnapshot','waitMs']:['requestId','projectId','threadId','expectedTurnId','message','messageId'];
+   if(Object.keys(a).some(k=>!keys.includes(k))||!(uuid.test(a.requestId??'')&&!a.threadId&&!a.projectId||!a.requestId&&uuid.test(a.threadId??'')&&str(a.projectId,128)))return fail('invalid_request');
+   if(observe&&(a.turnId!==undefined&&!uuid.test(a.turnId)||a.cursor!==undefined&&!str(a.cursor,4096)||a.limit!==undefined&&(!Number.isInteger(a.limit)||a.limit<1||a.limit>30)||a.includeCommandOutput!==undefined&&typeof a.includeCommandOutput!=='boolean'||a.knownSnapshot!==undefined&&!/^[a-f0-9]{64}$/.test(a.knownSnapshot)||a.waitMs!==undefined&&(!Number.isInteger(a.waitMs)||a.waitMs<0||a.waitMs>8000||!a.knownSnapshot||a.cursor!==undefined))||!observe&&(!uuid.test(a.expectedTurnId??'')||!uuid.test(a.messageId??'')||!str(a.message,8000)||!a.message.trim()))return fail('invalid_request');
+   let submitted=false;
+   try{return await withRpc(async rpc=>{
+    const t=await target(c,rpc,a),base={threadId:t.threadId,nativeProjectId:t.projectId,executor:{member:memberName,accountRef:'codex-'+t.current.slice(0,12)},threadStatus:t.thread.status,latestTurnId:t.latest?.id??null,latestTurnStatus:t.latest?.status??null};
+    if(observe){
+     const turnId=a.turnId??t.retainedTurn??t.latest?.id;
+     // A receipt authorises only its own turn, not adjacent assignments.
+     if(!uuid.test(turnId??'')||t.receipt&&turnId!==t.retainedTurn)return fail('turn_unavailable');
+     const readPage=async()=>{
+      const p=await rpc('thread/items/list',{threadId:t.threadId,turnId,limit:a.limit??12,sortDirection:'desc',deferImages:true,...(a.cursor?{cursor:a.cursor}:{})});
+      if(!Array.isArray(p?.data)||p.data.some(e=>e.turnId!==turnId))throw Error('native transcript scope mismatch');
+      const {thread}=await rpc('thread/read',{threadId:t.threadId,includeTurns:false});
+      if(thread?.id!==t.threadId||thread.projectId!==t.projectId)throw Error('native transcript binding changed');
+      const latest=(await rpc('thread/turns/list',{threadId:t.threadId,limit:1,sortDirection:'desc',itemsView:'summary'})).data?.[0];
+      const data={...base,threadStatus:thread.status,latestTurnId:latest?.id??null,latestTurnStatus:latest?.status??null,turnId,items:p.data.map(e=>visible(e,a.includeCommandOutput===true)).filter(Boolean),nextCursor:p.nextCursor??null,order:'newest_first',observation:'native_page'};
+      return {...data,snapshot:createHash('sha256').update(JSON.stringify(data)).digest('hex')};
+     };
+     let page=await readPage();
+     const deadline=Date.now()+(a.waitMs??0);
+     while(a.knownSnapshot===page.snapshot&&page.threadStatus?.type==='active'&&Date.now()+500<deadline){
+      await sleep(500);
+      if(!allowed(c))return fail('not_authorised');
+      page=await readPage();
+     }
+     if(!allowed(c)||await identity(rpc)!==t.current||page.threadStatus?.type==='active'&&await identity(rpc,t.threadId)!==t.current)return fail('not_authorised');
+     return result({...page,changed:a.knownSnapshot!==page.snapshot,observedAt:new Date().toISOString()});
+    }
+    if(t.thread.status?.type!=='active'||t.thread.status.activeFlags?.includes('waitingOnApproval')||t.latest?.id!==a.expectedTurnId||t.latest?.status!=='inProgress'||t.receipt&&t.retainedTurn!==a.expectedTurnId)return fail('turn_not_steerable');
+    if(!allowed(c)||await identity(rpc,t.threadId)!==t.current)return fail('not_authorised');
+    submitted=true;
+    const answer=await rpc('turn/steer',{threadId:t.threadId,expectedTurnId:a.expectedTurnId,clientUserMessageId:a.messageId,input:[{type:'text',text:a.message}]});
+    if(answer?.turnId!==a.expectedTurnId||!allowed(c))return fail('steer_unconfirmed');
+    return result({...base,turnId:answer.turnId,messageId:a.messageId,accepted:true,deliveryStatus:'inspect_transcript'});
+   })}catch{return fail(submitted?'steer_unconfirmed':'native_observation_unavailable')}
+  }
+ };
+}
