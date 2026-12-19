@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readdir,readFile,rm,stat,writeFile} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
@@ -8,6 +9,18 @@ import {createNativeWorker} from './native-worker.mjs';
 import {createWorkforceBindingResolver} from './workforce-binding.mjs';
 import {createMemberWork,createDirectMemberWork,createMemberReceiptStore} from './member-work.mjs';
 const caller={issuer:'issuer',subject:'subject'};
+async function startLockHolder(directory,requestId){
+ const moduleUrl=new URL('./member-work.mjs',import.meta.url).href;
+ const readyPath=join(directory,requestId+'.holder-ready');
+ const source=`import {writeFile} from 'node:fs/promises';import {createMemberReceiptStore} from ${JSON.stringify(moduleUrl)};const release=await createMemberReceiptStore(${JSON.stringify(directory)}).acquireResume(${JSON.stringify(requestId)});if(!release)process.exit(75);await writeFile(${JSON.stringify(readyPath)},'held');setInterval(()=>{},1000);`;
+ const child=spawn(process.execPath,['--input-type=module','-e',source],{stdio:'ignore'});
+ for(let attempt=0;attempt<100;attempt++){
+  try{if(await readFile(readyPath,'utf8')==='held')return child}catch(e){if(e.code!=='ENOENT')throw e}
+  if(child.exitCode!==null||child.signalCode!==null)throw Error(`lock holder exited ${child.exitCode??child.signalCode}`);
+  await new Promise(resolve=>setTimeout(resolve,20));
+ }
+ child.kill('SIGKILL');throw Error('lock holder did not acquire the kernel lock');
+}
 async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placement=false,lostReply=false,historyMode='match'}={}){
  const dir=await mkdtemp(join(tmpdir(),'member-work-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const store=createMemberReceiptStore(dir),threadId=randomUUID(),turnId=randomUUID(),calls=[];
@@ -42,11 +55,12 @@ async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placemen
  const resolver=createWorkforceBindingResolver({now:()=>1000,claimAssignment:async(c,r)=>{
    placements++;const g={...c,projectId:r.projectId,requestId:r.requestId,briefDigest:r.briefDigest,workerId:selected,revision:'grant-1',ownerRef:'fixture-worker-owner',expiresAt:2000};bound.set(r.requestId,g);return g;
  },readAssignment:async(c,r)=>revoked?null:bound.get(r.requestId),resolveWorker:async(g)=>({workerId:g.workerId,ownerRef:g.ownerRef,assignmentScoped:true,worker:createNativeWorker({expectedOwner:fingerprint,resolveRoots:async()=>roots,withRpc:fn=>{routes.push(g.workerId);return fn(rpc)}})})});
- const work=placement?createMemberWork({...caller,store,isCurrent:()=>true,resolveBinding:resolver}):createDirectMemberWork({...caller,memberName:'fixture-member',store,withRpc:fn=>fn(rpc),isCurrent:()=>true,resolveRoots:async()=>roots});
+ const createWork=store=>placement?createMemberWork({...caller,store,isCurrent:()=>true,resolveBinding:resolver}):createDirectMemberWork({...caller,memberName:'fixture-member',store,withRpc:fn=>fn(rpc),isCurrent:()=>true,resolveRoots:async()=>roots});
+ const work=createWork(store);
  const args={projectId:'p',brief:'Audit the project',requestId:randomUUID()};
  const commission=()=>work.callTool(caller,{name:'member_commission',arguments:args});
  const result=()=>work.callTool(caller,{name:'member_result',arguments:{requestId:args.requestId}});
- return {work,store,calls,args,commission,result,profile:()=>profile,prompt:()=>prompt,changeIdentity:()=>{userId='user-b'},expireAllowance:()=>{entitled=false},restoreAllowance:()=>{entitled=true},changeRoots:()=>{roots[0]='/fixture/replacement'},resume:()=>work.callTool(caller,{name:'member_resume',arguments:{requestId:args.requestId}}),routes,placementCount:()=>placements,changeSelection:()=>{selected='worker-c'},revoke:()=>{revoked=true}};
+ return {work,store,dir,threadId,turnId,calls,args,commission,result,profile:()=>profile,prompt:()=>prompt,changeIdentity:()=>{userId='user-b'},expireAllowance:()=>{entitled=false},restoreAllowance:()=>{entitled=true},changeRoots:()=>{roots[0]='/fixture/replacement'},resume:()=>work.callTool(caller,{name:'member_resume',arguments:{requestId:args.requestId}}),restart:()=>{const restartedStore=createMemberReceiptStore(dir);return {store:restartedStore,work:createWork(restartedStore)}},routes,placementCount:()=>placements,changeSelection:()=>{selected='worker-c'},revoke:()=>{revoked=true}};
 }
 test('direct commission retains native result; duplicate request does not resubmit',async t=>{
  const f=await fixture(t); const r=await f.commission();assert.equal(r.structuredContent.status,'accepted');
@@ -122,6 +136,55 @@ test('pending resume checks original native owner and project',async t=>{
   assert.equal((await f.resume()).structuredContent.status,status);assert.ok(!f.calls.includes('thread/start'));
  }
 });
+test('quiescent legacy lock inode resumes the retained assignment once',async t=>{
+ const f=await fixture(t,{allowed:false});
+ assert.equal((await f.commission()).structuredContent.status,'pending');
+ const receipt=await f.store.read(f.args.requestId);
+ const legacyLock=join(f.dir,f.args.requestId+'.json.resume');await writeFile(legacyLock,'');
+ const inode=(await stat(legacyLock)).ino;
+ f.restoreAllowance();
+ const restarted=f.restart();
+ const resumed=await restarted.work.callTool(caller,{name:'member_resume',arguments:{requestId:f.args.requestId}});
+ assert.equal(resumed.structuredContent.status,'accepted');
+ assert.equal(resumed.structuredContent.requestId,f.args.requestId);
+ assert.equal(resumed.structuredContent.threadId,f.threadId);
+ assert.equal((await f.store.read(f.args.requestId)).binding.id,receipt.binding.id);
+ assert.equal((await f.store.read(f.args.requestId)).workerEvidence.ownerFingerprint,receipt.workerEvidence.ownerFingerprint);
+ assert.equal((await restarted.work.callTool(caller,{name:'member_resume',arguments:{requestId:f.args.requestId}})).structuredContent.turnId,f.turnId);
+ assert.equal((await stat(legacyLock)).ino,inode);
+ assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
+});
+test('kernel locks exclude contenders, isolate requests and release after holder process death',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'member-work-flock-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const store=createMemberReceiptStore(dir),requestId=randomUUID();
+ const simultaneous=await Promise.all([store.acquireResume(requestId),store.acquireResume(requestId)]);
+ assert.equal(simultaneous.filter(Boolean).length,1);
+ const release=simultaneous.find(Boolean);
+ const lockPath=join(dir,requestId+'.json.resume');
+ const crossProcess=spawn('/usr/bin/flock',['--nonblock','--conflict-exit-code','75',lockPath,'/bin/true'],{stdio:'ignore'});
+ const [conflictCode]=await new Promise(resolve=>crossProcess.once('close',(...args)=>resolve(args)));
+ assert.equal(conflictCode,75);
+ await release();
+ const distinct=await Promise.all([store.acquireResume(randomUUID()),store.acquireResume(randomUUID())]);
+ assert.ok(distinct.every(Boolean));await Promise.all(distinct.map(unlock=>unlock()));
+ const holder=await startLockHolder(dir,requestId);
+ const blocked=await store.acquireResume(requestId);assert.equal(blocked,null);
+ const stopped=new Promise(resolve=>holder.once('close',resolve));holder.kill('SIGKILL');await stopped;
+ let reclaimed=null;
+ for(let attempt=0;attempt<50&&!reclaimed;attempt++){
+  reclaimed=await store.acquireResume(requestId);
+  if(!reclaimed)await new Promise(resolve=>setTimeout(resolve,20));
+ }
+ assert.equal(typeof reclaimed,'function');await reclaimed();
+ assert.ok(!(await readdir(dir)).includes('3'));
+});
+test('flock startup failure closes the lock handle',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'member-work-flock-startup-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const requestId=randomUUID(),broken=createMemberReceiptStore(dir,{flockPath:join(dir,'missing-flock')});
+ await assert.rejects(broken.acquireResume(requestId),{code:'ENOENT'});
+ const release=await createMemberReceiptStore(dir).acquireResume(requestId);
+ assert.equal(typeof release,'function');await release();
+});
 test('pending delegated assignment does not re-place on recovery or revocation',async t=>{
  const f=await fixture(t,{placement:true,allowed:false});assert.equal((await f.commission()).structuredContent.status,'pending');f.changeSelection();f.restoreAllowance();f.revoke();
  assert.equal((await f.resume()).isError,true);assert.equal(f.placementCount(),1);assert.ok(!f.calls.includes('thread/start'));
@@ -179,6 +242,71 @@ test('missing, duplicate or unavailable history is unresolved and never triggers
   assert.equal((await f.store.read(f.args.requestId)).turnId,null);
   await f.commission();assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
  }
+});
+test('restart reconciles around a conflicting interrupted receipt candidate without replay',async t=>{
+ const f=await fixture(t,{lostReply:true});
+ assert.equal((await f.commission()).structuredContent.status,'reconciliation_required');
+ const retained=await f.store.read(f.args.requestId);
+ await writeFile(join(f.dir,f.args.requestId+'.json.next'),JSON.stringify({...retained,subject:'another-member',status:'accepted',threadId:randomUUID(),turnId:randomUUID()}));
+ const restarted=f.restart();
+ const recovered=await restarted.store.read(f.args.requestId);
+ assert.equal(recovered.status,'reconciliation_required');
+ assert.equal(recovered.requestId,f.args.requestId);
+ assert.equal(recovered.threadId,f.threadId);
+ assert.equal(recovered.turnId,null);
+ const observed=await restarted.work.callTool(caller,{name:'member_result',arguments:{requestId:f.args.requestId}});
+ assert.equal(observed.structuredContent.status,'accepted');
+ assert.equal(observed.structuredContent.threadId,f.threadId);
+ assert.equal(observed.structuredContent.turnId,f.turnId);
+ assert.equal((await restarted.store.read(f.args.requestId)).subject,caller.subject);
+ assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
+});
+test('conflicting temporary threads cannot downgrade a committed turn receipt',async t=>{
+ const f=await fixture(t);
+ const accepted=(await f.commission()).structuredContent;
+ const durable=await f.store.read(f.args.requestId);
+ await writeFile(join(f.dir,f.args.requestId+'.json.next'),JSON.stringify({...durable,status:'thread_created',threadId:randomUUID(),turnId:randomUUID()}));
+ await writeFile(join(f.dir,f.args.requestId+'.json.next-'+process.pid+'-'+randomUUID()),JSON.stringify({...durable,status:'thread_created',threadId:randomUUID(),turnId:randomUUID()}));
+ const restarted=f.restart(),retained=await restarted.store.read(f.args.requestId);
+ assert.equal(retained.status,'accepted');
+ assert.equal(retained.threadId,accepted.threadId);
+ assert.equal(retained.turnId,accepted.turnId);
+ assert.equal((await restarted.work.callTool(caller,{name:'member_result',arguments:{requestId:f.args.requestId}})).structuredContent.turnId,accepted.turnId);
+ assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
+});
+test('restart uses an interrupted thread receipt only to reconcile native history',async t=>{
+ const f=await fixture(t,{lostReply:true});
+ assert.equal((await f.commission()).structuredContent.status,'reconciliation_required');
+ const prior=await f.store.read(f.args.requestId);
+ await f.store.save({...prior,status:'creating',threadId:null,turnId:null});
+ await writeFile(join(f.dir,f.args.requestId+'.json.next-'+process.pid+'-'+randomUUID()),JSON.stringify({...prior,status:'accepted',turnId:randomUUID()}));
+ const restarted=f.restart();
+ const retained=await restarted.store.read(f.args.requestId);
+ assert.equal(retained.status,'reconciliation_required');
+ assert.equal(retained.threadId,f.threadId);
+ assert.equal(retained.turnId,null);
+ const observed=await restarted.work.callTool(caller,{name:'member_result',arguments:{requestId:f.args.requestId}});
+ assert.equal(observed.structuredContent.status,'accepted');
+ assert.equal(observed.structuredContent.turnId,f.turnId);
+ assert.equal(observed.structuredContent.threadId,f.threadId);
+ assert.equal((await restarted.store.read(f.args.requestId)).subject,caller.subject);
+ assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
+});
+test('restart leaves contradictory matching temporary thread receipts explicitly unresolved',async t=>{
+ const f=await fixture(t,{lostReply:true});
+ assert.equal((await f.commission()).structuredContent.status,'reconciliation_required');
+ const prior=await f.store.read(f.args.requestId);
+ await f.store.save({...prior,status:'creating',threadId:null,turnId:null});
+ const first={...prior,status:'thread_created',threadId:randomUUID(),turnId:randomUUID()};
+ const second={...prior,status:'thread_created',threadId:randomUUID(),turnId:randomUUID()};
+ await writeFile(join(f.dir,f.args.requestId+'.json.next'),JSON.stringify(first));
+ await writeFile(join(f.dir,f.args.requestId+'.json.next-'+process.pid+'-'+randomUUID()),JSON.stringify(second));
+ const restarted=f.restart(),retained=await restarted.store.read(f.args.requestId);
+ assert.equal(retained.status,'reconciliation_required');
+ assert.equal(retained.threadId,null);
+ assert.equal(retained.turnId,null);
+ assert.equal((await restarted.work.callTool(caller,{name:'member_result',arguments:{requestId:f.args.requestId}})).structuredContent.status,'reconciliation_required');
+ assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
 });
 
 

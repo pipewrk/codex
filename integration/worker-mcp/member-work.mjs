@@ -1,9 +1,10 @@
 // Workforce coordination: authenticated caller, immutable worker binding,
 // durable request receipt, lifecycle dispatch. Inference admission belongs to
 // the worker adapter. A binding resolver is an explicit dependency.
-import {createHash} from 'node:crypto';
-import {join} from 'node:path';
-import {open,readFile,rename,unlink} from 'node:fs/promises';
+import {createHash,randomUUID} from 'node:crypto';
+import {basename,join} from 'node:path';
+import {open,readdir,readFile,rename} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
 import {validTaskGraph,canonicalTaskGraph,sameTaskGraph,taskGraphSchema} from './taskgraph-binding.mjs';
 import {createNativeWorker,validExecutionMode,executionModeSchema} from './native-worker.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -12,6 +13,31 @@ const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).
 const projectId=v=>typeof v==='string'&&v.length>0&&v.length<=128;
 const result=(v,isError=false)=>({structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}],isError});
 const tool=(name,description,properties,required,readOnlyHint)=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint,destructiveHint:false,idempotentHint:true,openWorldHint:false}});
+async function acquireFlock(lockPath,flockPath='/usr/bin/flock'){
+  const lockFile=await open(lockPath,'a',0o600);
+  return new Promise((resolve,reject)=>{
+    let settled=false,stderr='';
+    let child;
+    try{
+      child=spawn(flockPath,['--nonblock','--conflict-exit-code','75','3'],{stdio:['ignore','ignore','pipe',lockFile.fd]});
+    }catch(error){lockFile.close().finally(()=>reject(error));return}
+    child.stderr.setEncoding('utf8');child.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-2000)});
+    child.once('error',error=>{
+      if(settled)return;settled=true;
+      lockFile.close().then(()=>reject(error),reject);
+    });
+    child.once('close',(code,signal)=>{
+      if(settled)return;
+      settled=true;
+      if(code===0){
+        let released=false;
+        resolve(async()=>{if(released)return;released=true;await lockFile.close()});
+      }else{
+        lockFile.close().then(()=>code===75?resolve(null):reject(Error(`flock exited ${code??signal}: ${stderr.trim()}`)),reject);
+      }
+    });
+  });
+}
 const definitions=[
   tool('member_projects','List native project identifiers and names in your own authenticated runtime. Use member_project_context for applicable instructions before planning project work.',{},[],true),
   tool('member_project_context','Resolve complete governing instruction ancestry for a project in your own native runtime before deciding engineering work. Select a root index for a multi-root project; optional path is relative to that selected root. This is not permission to make changes.',
@@ -25,17 +51,55 @@ const definitions=[
 ];
 // Operation receipts, not a task ledger. Private state directory owned by
 // the member broker. Create exclusively, never resubmit an uncertain effect.
-export function createMemberReceiptStore(directory){
+export function createMemberReceiptStore(directory,{flockPath='/usr/bin/flock'}={}){
   const path=id=>join(directory,id+'.json');
+  const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
+  const validCandidate=(current,candidate,id)=>{
+    if(!current||!candidate||candidate.requestId!==id||!['thread_created','submitting','reconciliation_required','accepted'].includes(candidate.status)||
+      !uuid.test(candidate.threadId??''))return false;
+    for(const key of ['issuer','subject','projectId','briefDigest','executionMode','taskgraph','continuation','binding','accountFingerprint'])
+      if(!same(current[key],candidate[key]))return false;
+    for(const key of ['ownerFingerprint','projectFingerprint','nativeProjectId'])
+      if(!same(current.workerEvidence?.[key],candidate.workerEvidence?.[key]))return false;
+    return true;
+  };
   return {
-    async read(id){try{return JSON.parse(await readFile(path(id),'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e}},
+    async read(id){
+      let current;
+      try{current=JSON.parse(await readFile(path(id),'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e}
+      if(current.turnId)return current;
+      const prefix=basename(path(id))+'.next';
+      let candidates;
+      try{candidates=(await readdir(directory,{withFileTypes:true})).filter(entry=>entry.isFile()&&(entry.name===prefix||entry.name.startsWith(prefix+'-'))).map(entry=>entry.name)}
+      catch(e){if(e.code==='ENOENT')return current;throw e}
+      const threadIds=new Set();
+      for(const name of candidates){
+        try{
+          const candidate=JSON.parse(await readFile(join(directory,name),'utf8'));
+          if(validCandidate(current,candidate,id))threadIds.add(candidate.threadId);
+        }catch(e){if(!(e instanceof SyntaxError)&&e.code!=='ENOENT')throw e}
+      }
+      if(threadIds.size>1)return {...current,status:'reconciliation_required',turnId:null,threadId:current.threadId??null};
+      if(!threadIds.size)return current;
+      const [threadId]=threadIds;
+      if(current.threadId&&current.threadId!==threadId)return {...current,status:'reconciliation_required',turnId:null};
+      if(current.turnId||current.status==='accepted')return current;
+      // A leftover candidate may retain the thread correlation, but only native
+      // history can establish the turn after restart. Never trust its turnId.
+      return {...current,threadId,turnId:null,status:'reconciliation_required'};
+    },
     async claim(r){let f;try{f=await open(path(r.requestId),'wx',0o600);await f.writeFile(JSON.stringify(r));await f.sync();return true}
       catch(e){if(e.code==='EEXIST')return false;throw e}finally{await f?.close()}},
     async acquireResume(id){
-      const lock=path(id)+'.resume';let f;
-      try{f=await open(lock,'wx',0o600);await f.close();return async()=>unlink(lock)}catch(e){if(e.code==='EEXIST')return null;throw e}
+      // Upgrade contract: stop all pre-flock writers before enabling this
+      // version. Old brokers did not take kernel locks. Reuse existing lock
+      // files as stable inodes and never unlink them, even after release.
+      // Before rollback, quiesce this version and remove only .resume files:
+      // old brokers treat their persistent presence as a live exclusive-file
+      // claim. Preserve every receipt during this compatibility cleanup.
+      return acquireFlock(path(id)+'.resume',flockPath);
     },
-    async save(r){const temp=path(r.requestId)+'.next';const f=await open(temp,'wx',0o600);
+    async save(r){const temp=path(r.requestId)+'.next-'+process.pid+'-'+randomUUID();const f=await open(temp,'wx',0o600);
       try{await f.writeFile(JSON.stringify(r));await f.sync()}finally{await f.close()}
       await rename(temp,path(r.requestId));
     }

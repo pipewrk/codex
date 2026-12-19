@@ -59,3 +59,18 @@ retained receipt and explicit unresolved outcomes; no native replay. Tests
 cover missing, duplicate and unavailable history. A lost thread creation
 response with no retained native thread ID remains unresolved. Separate
 real delivery and independent member acceptance remain outstanding.
+
+
+19 December — Luna implementation worker completed a real two-turn
+assignment under Jason's existing native account, with coordinator
+intervention on the same thread. Replaced ownerless resume-file locks
+with descriptor-held kernel flock on stable per-request inodes. Native
+host tests cover cross-process exclusion, independent request IDs, holder
+process death, startup failure and quiescent legacy migration. Interrupted
+receipt candidates preserve identity and possible thread correlation;
+ambiguous candidates stay unresolved, and a committed turn cannot be
+downgraded. The worker passed 25 focused tests; independent host full
+suite and installed native smoke are recorded in the release evidence.
+Lost thread creation without retained correlation remains unresolved;
+no account switching or native replay. Upgrade and rollback require
+quiescent incompatible writers, not another authority grant.
