@@ -220,7 +220,9 @@ test('one durable session decision, silent repeated jobs, scoped revocation and 
  try{
   const open={requestId:sessionId,recipient:'b',projectRef,brief:'Review project documentation'};
   assert.equal((await call(a,'workforce_request',open)).structuredContent.kind,'session');
-  assert.equal((await call(a,'workforce_request',{...open,requestId:randomUUID()})).structuredContent.status,'active_session_exists');
+  const reused=(await call(a,'workforce_request',{...open,requestId:randomUUID()})).structuredContent;
+  assert.equal(reused.reused,true);assert.equal(reused.requestId,sessionId);
+  assert.equal((await call(a,'workforce_request',{...open,requestId:randomUUID(),brief:'Different objective'})).structuredContent.status,'active_session_exists');
   assert.equal((await call(a,'workforce_session_job',{requestId,sessionId,brief:'Review A'})).structuredContent.status,'session_not_active');
   assert.equal((await call(b,'workforce_accept',{requestId:sessionId,decision:'accept'})).structuredContent.status,'accepted');
   await admit(w,b,sessionId);
@@ -273,7 +275,7 @@ test('100 routine child jobs emit no notifications; only consolidated session co
  }finally{w.close();}
 });
 
-test('recipient admission fails fast, caches probes, latches native usage failure and survives restart',async t=>{
+test('accepted jobs queue without a separate admission gate, cache probes and preserve native capacity state across restart',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'workforce-admission-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  let clock=1000000,probes=0,status='ordinary_blocked';
  const opts={databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true,now:()=>clock};
@@ -289,14 +291,15 @@ test('recipient admission fails fast, caches probes, latches native usage failur
   assert.equal((await call(a,'workforce_session_job',job)).structuredContent.admission.status,'unknown');
   assert.equal((await admit(w,a,sessionId,own)).isError,true);
   assert.equal(probes,0);
+  assert.equal((await call(a,'workforce_read',{requestId})).structuredContent.executionReceipt,null);
   const denied=await admit(w,b,sessionId,own);
   assert.equal(denied.isError,true);
   assert.equal(denied.structuredContent.admission.reason,'ordinary_blocked');
   assert.equal(JSON.stringify(denied).includes('private'),false);
-  for(let i=0;i<50;i++)assert.equal((await call(a,'workforce_session_job',{...job,requestId:randomUUID()})).isError,true);
+  for(let i=0;i<50;i++){const queued=await call(a,'workforce_session_job',job);assert.equal(queued.isError,false);assert.equal(queued.structuredContent.dispatchState,'waiting');assert.equal(queued.structuredContent.requestId,requestId);}
   await admit(w,b,sessionId,own);
   assert.equal(probes,1);
-  assert.equal((await call(a,'workforce_session_read',{sessionId})).structuredContent.jobs.length,0);
+  assert.equal((await call(a,'workforce_session_read',{sessionId})).structuredContent.jobs.length,1);
   assert.deepEqual(w.pendingNotifications(),[{requestId:sessionId,subject:a.subject,stage:'pending'}]);
   w.close();w=createWorkforceRequests(opts);
   assert.equal((await call(a,'workforce_session_job',job)).structuredContent.admission.status,'blocked');
@@ -308,7 +311,7 @@ test('recipient admission fails fast, caches probes, latches native usage failur
   const failure={callTool:async()=>({structuredContent:{requestId,projectId:projectRef,status:'accepted',threadId:'t',turnId:'u',turnStatus:'failed',failureCode:'usageLimitExceeded'}})};
   assert.equal((await w.callTool(b,{name:'workforce_execution',arguments:{requestId}},failure)).isError,true);
   assert.equal((await call(a,'workforce_session_read',{sessionId})).structuredContent.admission.reason,'usageLimitExceeded');
-  assert.equal((await call(a,'workforce_session_job',{...job,requestId:randomUUID()})).isError,true);
+  assert.equal((await call(a,'workforce_session_job',{...job,requestId:randomUUID()})).structuredContent.dispatchState,'waiting');
   assert.equal(w.pendingNotifications().length,1);
   clock+=30001;await admit(w,b,sessionId,own);
   clock+=300001;

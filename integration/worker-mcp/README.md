@@ -215,26 +215,34 @@ survives sign-in/token renewal but never bypasses it. The objective is a
 human-agreed scope; native project admission and read-only execution enforce
 the technical boundary.
 
-### Fail-fast session admission
+### Accepted-session queue and native admission
 
-The accepting recipient refreshes the session's native availability through
-`workforce_session_admission` with their own authenticated Codex MCP.
-Only a coarse outcome and observation timestamp are shared; no account
-IDs, usage windows, balances or credentials are persisted. An affirmative
-observation is valid for five minutes, with a 30-second minimum interval
-between explicit probes. Native successful dispatch refreshes a positive
-observation without another probe. Unknown, stale and blocked observations
-reject new job creation synchronously; replay of a previously created
-immutable job remains idempotent. The recipient must independently refresh
-a blocked observation. A provider limit or spend-control failure recorded
-during commission, resume or result observation latches the session blocked;
-a concurrent successful dispatch cannot clear it. The existing native
-pre-thread and pre-turn checks remain the authoritative execution safeguards.
-One pending alert per session is delivered to the commissioner; repeated
-denials are silent. The live system has no cross-member provider token
-delegation, automatic account selection or quota-based routing. A Hub-only
-acceptance does not supply a native admission observation. No automatic
-completion observer is introduced by this change.
+An accepted session is sufficient to record routine child jobs. Queueing
+does not execute work or grant native access. The commissioner may record
+the same immutable job while admission is unknown, stale, capacity-blocked,
+the runner is unavailable, or recipient reauthorisation is required.
+A stable request UUID deduplicates retries. The existing recipient/project
+binding and optional TaskGraph claim remain unchanged. Closed or draining
+sessions cannot accept new jobs. An identical session offer reuses its
+existing session and does not prompt the recipient again; a changed
+objective is not automatically authorised.
+
+Job reads and session job summaries include admission, recovery and
+dispatchState (queued, waiting, native_receipt, terminal or session_closed).
+These are observations of the existing ledger, not new access permissions.
+The original recipient's native broker remains responsible for actual
+project, provider and execution admission. A queued job does not bypass a
+capacity block or a rejected delegated grant.
+
+For a manual session the recipient can use workforce_session_admission
+to refresh availability, but the commissioner need not request this
+before recording work. For background work the existing runner handles
+admission refresh and backoff. The observation expires after five minutes;
+explicit probes are cached for 30 seconds. Only a coarse result and time
+are shared. Native usage failure latches the session blocked; no successful
+concurrent dispatch overrides it. Reconciliation and renewed consent retain
+the original recipient. No new entitlement registry or quota-based routing.
+One pending notification per session, not per job.
 
 ### Independently delegated session runner
 
@@ -267,7 +275,7 @@ reports without job-level notifications. `workforce_session_finish`
 closes intake and drains the original session before its consolidated
 report. Revocation stops new work; an already submitted native turn may
 finish. Closed/revoked grants retire locally. A stale runner heartbeat
-also prevents new jobs when a previously positive admission is retained.
+pauses native dispatch, not durable job recording.
 Refresh rejection requires fresh recipient authorisation.
 
 Deploy the packaged service/socket alongside an exact broker release
@@ -281,7 +289,7 @@ automatically rotate accounts when provider limits are reached.
 ### Recovery and human reauthorisation
 
 The commissioner can read `workforce_recovery({sessionId})`, or use the
-recovery object returned by a denied job submission and session read.
+recovery object returned by a queued job or session read.
 A capacity or spend denial waits on the **original** worker. A missing
 project or changed native binding requires recipient review. An uncertain
 native effect is reconciled through its original receipt, never replaced
@@ -293,8 +301,8 @@ rejected and renewal cannot restore it, the runner retires its tokens and
 durably reports a non-secret failure receipt over the private
 `/run/atlas-codex-recovery.sock` socket. The ingress verifies the session,
 recipient and exact activation ID. A failure receipt from an older
-activation cannot affect a newly authorised session. The ledger blocks
-new jobs and requests review from the original recipient via the existing
+activation cannot affect a newly authorised session. The ledger pauses
+native dispatch and requests review from the original recipient via the existing
 Communications service. One notification per distinct activation incident
 is queued; retrying an incident never creates another request. No
 notification conveys a provider credential or grants authority.

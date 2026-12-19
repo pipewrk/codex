@@ -90,7 +90,9 @@ test('two participant service journey: own PKCE delegation, persistent pin, sile
   clock+=30001;await svc.runOnce();
   assert.equal((await call(w,a,'workforce_read',{requestId:second})).structuredContent.status,'failed');
   assert.equal((await call(w,a,'workforce_session_read',{sessionId})).structuredContent.admission.reason,'usageLimitExceeded');
-  for(let i=0;i<50;i++)assert.equal((await call(w,a,'workforce_session_job',{sessionId,requestId:randomUUID(),brief:'Review file'})).isError,true);
+  const third=randomUUID(),thirdJob={sessionId,requestId:third,brief:'Review file C'};
+  for(let i=0;i<50;i++){const queued=(await call(w,a,'workforce_session_job',thirdJob)).structuredContent;assert.equal(queued.status,'accepted');assert.equal(queued.dispatchState,'waiting');assert.equal(queued.recovery.state,'capacity_blocked');}
+  assert.equal(dispatches,2);
   assert.deepEqual(w.pendingNotifications(),[{requestId:sessionId,subject:a.subject,stage:'pending'}]);
   // No account switching, even after a new observation of an available account.
   ownerId='c'.repeat(64);
@@ -103,8 +105,7 @@ test('two participant service journey: own PKCE delegation, persistent pin, sile
   // original human to reauthorise. Simulate an unavailable internal socket
   // followed by a service restart before delivery of the failure receipt.
   for(const e of w.pendingNotifications())w.acknowledgeNotification(e);
-  const third=randomUUID();
-  assert.equal((await call(w,a,'workforce_session_job',{sessionId,requestId:third,brief:'Review file C'})).structuredContent.status,'accepted');
+  assert.equal((await call(w,a,'workforce_session_job',thirdJob)).structuredContent.status,'accepted');
   const oldActivation=store.get(sessionId).activationId;
   rejectGrant=true;recoveryTransportAvailable=false;clock+=120001;
   await svc.runOnce();
@@ -118,7 +119,7 @@ test('two participant service journey: own PKCE delegation, persistent pin, sile
   const recovery=(await call(w,a,'workforce_recovery',{sessionId})).structuredContent;
   assert.equal(recovery.state,'reauthorisation_required');assert.equal(recovery.recipient,'b');
   assert.equal((await call(w,c,'workforce_recovery',{sessionId})).isError,true);
-  for(let i=0;i<50;i++)assert.equal((await call(w,a,'workforce_session_job',{sessionId,requestId:randomUUID(),brief:'Review later file'})).structuredContent.status,'reauthorisation_required');
+  for(let i=0;i<50;i++){const queued=(await call(w,a,'workforce_session_job',thirdJob)).structuredContent;assert.equal(queued.status,'accepted');assert.equal(queued.recovery.state,'reauthorisation_required');assert.equal(queued.dispatchState,'waiting');}
   const incident={sessionId,activationId:oldActivation,subject:b.subject,reason:'delegated_grant_rejected'};
   assert.equal(await reportGrantFailure(incident,{socketPath:recoverySocket}),true);
   assert.equal(w.pendingNotifications().filter(e=>e.stage==='reauthorise').length,1);

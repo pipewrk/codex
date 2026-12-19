@@ -29,7 +29,7 @@ const definitions=[
  tool('workforce_session_admission','Refresh availability for your own accepted session using your own authenticated native broker. Shares only the session admission outcome, not account usage or credentials.',{sessionId:id},['sessionId']),
  tool('workforce_task_withdraw','Withdraw a TaskGraph job that has never crossed the native dispatch boundary. Either participant may withdraw. Uncertain native work requires reconciliation.',{requestId:id},['requestId']),
  tool('workforce_task_evidence','Read TaskGraph-native attempt and run binding evidence from an existing participant-visible job. Does not mark the task done or grant authority.',{requestId:id},['requestId'],true),
- tool('workforce_session_job','Add a silent job to an accepted work session with a current affirmative admission decision. Blocked or stale admission fails before creating a job. The recipient still controls execution.',{requestId:id,sessionId:id,brief:str(16000),taskgraph:taskGraphSchema},['requestId','sessionId','brief']),
+ tool('workforce_session_job','Record a silent job in an accepted work session. Availability and recovery affect dispatch, not recording the work. Retain the request ID; only the original authorised recipient can execute.',{requestId:id,sessionId:id,brief:str(16000),taskgraph:taskGraphSchema},['requestId','sessionId','brief']),
  tool('workforce_session_read','Read a participant-visible work session and its job summaries, paginated.',{sessionId:id,offset:{type:'integer',minimum:0,maximum:1000000}},['sessionId'],true),
  tool('workforce_session_revoke','Close a pending or accepted session immediately to new jobs and commissioning. Either participant may revoke; existing native turns are not cancelled.',{sessionId:id},['sessionId']),
  tool('workforce_inbox','List your own work sessions and legacy requests, newest first. Use workforce_session_read for child jobs.',{},[],true),
@@ -177,7 +177,15 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  };
  const recovery=root=>recoveryFor({status:root.status,admission:admissionFor(root.request_id),grantFailure:grantFailureFor(root),runnerEnabled:runnerEnabled(root),runnerLastSeen:runnerRead.get(root.request_id)?.last_seen,closing:Boolean(closingRead.get(root.request_id))},now());
  const recoveryView=root=>({...recovery(root),sessionId:root.request_id,recipient:bySubject(root.recipient)?.username??'former-member',sessionUrl:'https://hub.realtasia.sg/resources/workforce/'+root.request_id});
- const blockedResult=id=>result({status:'admission_denied',sessionId:id,admission:admissionFor(id),recovery:recoveryView(read.get(id,policy.issuer))},true);
+ // A durable accepted job is not an execution grant. The queue is visible
+ // even when the original recipient is offline or needs to renew consent.
+ const jobProgress=r=>{
+   const parent=sessionOf(r),root=parent?read.get(parent,policy.issuer):null;
+   if(!root)return {};
+   const receipt=executionFor(r),admission=admissionFor(parent),state=recoveryView(root);
+   const dispatchState=r.status!=='accepted'?'terminal':receipt?.turnId?'native_receipt':root.status!=='accepted'?'session_closed':['ready','draining'].includes(state.state)?'queued':'waiting';
+   return {admission,recovery:state,dispatchState};
+ };
  function recordGrantFailure(e){
    if(!exact(e,['sessionId','activationId','subject','reason'])||!uuid(e.sessionId)||!uuid(e.activationId)||!bounded(e.subject,255)||e.reason!=='delegated_grant_rejected')return {accepted:false};
    if(!isCurrent())throw Error('identity_policy_changed');
@@ -198,7 +206,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      db.exec('COMMIT');
    }catch(e){db.exec('ROLLBACK');throw e;}
  }
- const view=r=>{const d=decisionRead.get(r.request_id);return {...summary(r),brief:r.brief,briefDigest:r.brief_digest,report:r.report,executionReceipt:executionFor(r),...(isSession(r)?{admission:admissionFor(r.request_id),recovery:recoveryView(r),runnerEnabled:runnerEnabled(r),runnerLastSeen:runnerEnabled(r)?new Date(runnerRead.get(r.request_id).last_seen).toISOString():null,closing:Boolean(closingRead.get(r.request_id))}:{}),
+ const view=r=>{const d=decisionRead.get(r.request_id);return {...summary(r),brief:r.brief,briefDigest:r.brief_digest,report:r.report,executionReceipt:executionFor(r),...jobProgress(r),...(isSession(r)?{admission:admissionFor(r.request_id),recovery:recoveryView(r),runnerEnabled:runnerEnabled(r),runnerLastSeen:runnerEnabled(r)?new Date(runnerRead.get(r.request_id).last_seen).toISOString():null,closing:Boolean(closingRead.get(r.request_id))}:{}),
    decisionReceipt:d?{requestId:d.request_id,issuer:d.issuer,subject:d.recipient,briefDigest:d.brief_digest,decision:d.decision,method:d.method,decidedAt:new Date(d.decided_at).toISOString()}:null};};
  const err=status=>result({status},true);
  const change=db.prepare('UPDATE work_requests SET status=?,report=?,updated_at=? WHERE request_id=? AND issuer=? AND status=? AND sender=? AND recipient=?');
@@ -437,7 +445,13 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
         const previous=read.get(a.requestId,policy.issuer);
         if(!previous){
           const active=db.prepare("SELECT r.request_id FROM work_requests r JOIN work_sessions s ON s.session_id=r.request_id WHERE r.issuer=? AND r.sender=? AND r.recipient=? AND r.project_ref=? AND r.status IN ('pending','accepted') LIMIT 1").get(policy.issuer,c.subject,target.subject,a.projectRef);
-          if(active){db.exec('ROLLBACK');return result({status:'active_session_exists',sessionId:active.request_id},true);}
+          if(active){
+            const existing=read.get(active.request_id,policy.issuer);
+            if(existing.brief_digest===h&&pulseConsent(existing.request_id)===Boolean(a.shareTaskGraphEvidence)){
+              db.exec('COMMIT');return result({...view(existing),reused:true});
+            }
+            db.exec('ROLLBACK');return result({status:'active_session_exists',sessionId:active.request_id,sessionUrl:'https://hub.realtasia.sg/resources/workforce/'+active.request_id},true);
+          }
           db.prepare('INSERT INTO work_sessions VALUES(?)').run(a.requestId);
           db.prepare("INSERT INTO work_requests VALUES(?,?,?,?,?,?,?,'pending',NULL,?,?)").run(a.requestId,policy.issuer,c.subject,target.subject,a.projectRef,brief,h,at,at);
           if(a.shareTaskGraphEvidence)db.prepare('INSERT INTO work_session_pulse_consent VALUES(?)').run(a.requestId);
@@ -450,7 +464,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
     if(name==='workforce_session_read'&&(exact(a,['sessionId'])||exact(a,['sessionId','offset'])&&Number.isSafeInteger(a.offset)&&a.offset>=0&&a.offset<=1000000)&&uuid(a.sessionId)){
       const root=find(c,a.sessionId);if(!root||!isSession(root))return err('not_found');
       const rows=db.prepare('SELECT r.* FROM work_requests r JOIN work_session_jobs j ON j.request_id=r.request_id WHERE j.session_id=? ORDER BY r.created_at,r.request_id LIMIT 101 OFFSET ?').all(root.request_id,a.offset??0);
-      return result({...view(root),jobs:rows.slice(0,100).map(r=>({...summary(r),executionReceipt:executionFor(r)})),more:rows.length>100,nextOffset:rows.length>100?(a.offset??0)+100:null});
+      return result({...view(root),jobs:rows.slice(0,100).map(r=>({...summary(r),executionReceipt:executionFor(r),...jobProgress(r)})),more:rows.length>100,nextOffset:rows.length>100?(a.offset??0)+100:null});
     }
     if(name==='workforce_session_admission'&&exact(a,['sessionId'])&&uuid(a.sessionId)){
       const root=find(c,a.sessionId);
@@ -482,12 +496,10 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
       try{
         const previous=read.get(a.requestId,policy.issuer);
         if(!previous){
-          const recoveryState=recovery(root);
-          if(['reauthorisation_required','reconciliation_required','binding_review_required','runner_unreachable'].includes(recoveryState.state)){
-            db.exec('ROLLBACK');return result({status:recoveryState.state==='runner_unreachable'?'runner_unavailable':recoveryState.state==='reauthorisation_required'?'reauthorisation_required':'admission_denied',sessionId:root.request_id,admission:admissionFor(root.request_id),recovery:recoveryView(root)},true);
-          }
           if(closingRead.get(root.request_id)){db.exec('ROLLBACK');return err('session_closing');}
-          if(admissionFor(root.request_id).status!=='available'){db.exec('ROLLBACK');return blockedResult(root.request_id);}
+          // The session decision authorises recording routine work. Native
+          // admission, provider limits and recovery still govern execution.
+          // A stale observation must not force the commissioner to resubmit.
           if(binding){
             const existing=db.prepare('SELECT request_id FROM work_taskgraph_claims WHERE project_id=? AND task_id=?').get(binding.projectId,binding.taskId);
             if(existing){db.exec('ROLLBACK');return err('taskgraph_attempt_active');}
