@@ -1,5 +1,10 @@
 # Federated workers — runtime and governance boundary
 
+Current implementation status: [20 December inventory](federated-workers-current.md).
+Earlier research, policy and qualification entries retain their original date
+and scope. The [convergence proposal](federated-workers-convergence.md) is
+separate from those accepted native invariants.
+
 Status: accepted direction; incremental implementation and qualification required.
 This is a prerequisite to the remaining remediation work. The original audit
 and its findings remain unchanged.

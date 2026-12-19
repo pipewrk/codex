@@ -5,10 +5,13 @@
     {
       "decisionsRoot": "decisions",
       "governingReading": [
+        "AGENTS.md",
         "README.md",
         "docs/federated-workers.md",
+        "docs/federated-workers-current.md",
         "docs/federated-workers-remediation.md",
-        "docs/federated-workers-current.md"
+        ".taskgraph/decisions/ADR-001-pulsegraph-convergence.md",
+        "docs/federated-workers-convergence.md"
       ],
       "id": "codex",
       "label": "Codex federation",

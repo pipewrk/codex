@@ -1,5 +1,10 @@
 # Native Codex contracts and qualification evidence
 
+Current implementation status: [20 December inventory](federated-workers-current.md).
+Earlier research, policy and qualification entries retain their original date
+and scope. The [convergence proposal](federated-workers-convergence.md) is
+separate from those accepted native invariants.
+
 [Back to the implementation plan](federated-workers.md)
 
 Source review: 16 December 2026. The installed baseline was 0.178.0 (`1009efd55b938f3e7c7e04d2ca19e4e54b2d389d`). Earlier findings refer to 0.177.4 (`50c90d2e9294930c2a5ee77eb106498f1e2a096e`) and the 0.175.0 fixture baseline (`e238de1bcd1053af0d24da373a37391f5dd4df63`). The original development checkout was `fe8f9448813cdac15889a14285ddbdc0871bb65f`. Source links deliberately identify the revision inspected.

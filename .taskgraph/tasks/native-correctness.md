@@ -8,7 +8,16 @@ depends_on:
   - "plugin-boundary"
 decision_dependencies: []
 conflicts_with: []
-updated_at: "2026-12-19"
+updated_at: "2026-12-20"
+required_reading:
+  - path: docs/federated-workers-current.md
+    reason: Preserve actual release evidence and unqualified boundaries.
+  - path: docs/federated-workers-convergence.md
+    reason: Compare existing integration seams without presuming a merger.
+write_scope:
+  - "codex-rs/**"
+  - ".taskgraph/tasks/native-correctness.md"
+  - "docs/federated-workers-reference.md"
 ---
 
 # native-correctness: Retain only justified native ownership and lifecycle fixes
@@ -49,3 +58,10 @@ Current separate member runtimes may not need single-daemon multi-account patche
 ## Handoff
 
 Continue from the native brief and original evidence. Do not infer human acceptance from deployment or test passes.
+
+
+20 December — Native release comparison still has 19 changed codex-rs
+paths (3,127 insertions, 264 deletions). Independent native member daemons
+are deployed; reassess each retained patch, not the entire workforce adapter.
+Compare exact upstream runtime requirements with the receiving qualified
+llm-core/AIFSD adapter; do not discard native protections on a name match.

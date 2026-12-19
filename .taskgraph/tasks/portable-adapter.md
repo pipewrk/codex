@@ -8,7 +8,17 @@ depends_on:
   - "plugin-boundary"
 decision_dependencies: []
 conflicts_with: []
-updated_at: "2026-12-19"
+updated_at: "2026-12-20"
+required_reading:
+  - path: docs/federated-workers-current.md
+    reason: Preserve actual release evidence and unqualified boundaries.
+  - path: docs/federated-workers-convergence.md
+    reason: Compare existing integration seams without presuming a merger.
+write_scope:
+  - "integration/worker-mcp/**"
+  - "integration/tests/**"
+  - "codex-rs/app-server-remote-client/**"
+  - ".taskgraph/tasks/portable-adapter.md"
 ---
 
 # portable-adapter: Consolidate the portable native client and orchestration adapter
@@ -49,3 +59,13 @@ Avoid a second gateway, duplicated RPC implementations or an unnecessary maintai
 ## Handoff
 
 Continue from the native brief and original evidence. Do not infer human acceptance from deployment or test passes.
+
+
+20 December — The Node adapter is the deployed runtime integration;
+the typed Rust proof remains limited. The cross-examination proposal now
+compares this adapter to the existing PulseGraph native host and accepted
+upstream llm-core/AIFSD direction. Reuse qualified provider operations rather
+than independently rewriting the provider kernel in a second Rust host.
+Separate portable provider semantics from host-owned accepted-session
+state and runtime permissions. Preserve standalone work and current routes.
+Read the cross-examination packet before extraction.

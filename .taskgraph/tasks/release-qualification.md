@@ -7,7 +7,15 @@ priority: "normal"
 depends_on: []
 decision_dependencies: []
 conflicts_with: []
-updated_at: "2026-12-19"
+updated_at: "2026-12-20"
+required_reading:
+  - path: docs/federated-workers-current.md
+    reason: Preserve actual release evidence and unqualified boundaries.
+  - path: docs/federated-workers-convergence.md
+    reason: Compare existing integration seams without presuming a merger.
+write_scope:
+  - "integration/**"
+  - ".taskgraph/tasks/release-qualification.md"
 ---
 
 # release-qualification: Qualify independent plugin, policy and native release lifecycle
@@ -48,3 +56,12 @@ The managed package path works, but release fences and complete compatibility ev
 ## Handoff
 
 Continue from the native brief and original evidence. Do not infer human acceptance from deployment or test passes.
+
+
+20 December — Adapter-only releases through 5b8d0e0d, including the
+matching Fedora importer, did not rebuild or restart the native App Servers.
+Receipt lock migration was performed under confirmed quiescence. These are
+narrow operational facts, not proof of an atomic native admission fence,
+full binary/policy/adapter release independence or rollback parity. Include
+the candidate shared host/portable adapter in comparative release evidence
+where it changes the affected operation.

@@ -1,5 +1,12 @@
 # Codex release and maintenance guide
 
+For the current worker adapter, separate adapter/native release evidence and
+remaining compatibility work, start with the [current inventory](../docs/federated-workers-current.md)
+and [worker MCP contract](worker-mcp/README.md). Earlier native build and
+probe receipts below retain their original scope; they are not the current
+MCP capability catalogue. Documentation-only changes do not require a native
+binary rebuild or adapter restart.
+
 Atlas and Fedora run the same complete Linux x86_64 package. Each host keeps its own credentials, history, configuration and execution state. Build once and use the existing SSH connection to deliver identical binaries.
 
 ## Automatic updates

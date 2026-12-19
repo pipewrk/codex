@@ -7,7 +7,17 @@ priority: "normal"
 depends_on: []
 decision_dependencies: []
 conflicts_with: []
-updated_at: "2026-12-19"
+updated_at: "2026-12-20"
+required_reading:
+  - path: docs/federated-workers-current.md
+    reason: Preserve actual release evidence and unqualified boundaries.
+  - path: docs/federated-workers-convergence.md
+    reason: Compare existing integration seams without presuming a merger.
+write_scope:
+  - "integration/tests/**"
+  - "integration/contracts/**"
+  - "docs/federated-workers-reference.md"
+  - ".taskgraph/tasks/plugin-boundary.md"
 ---
 
 # plugin-boundary: Qualify the stock Codex and plugin boundary
@@ -48,3 +58,12 @@ Plugin-first was the original extraction objective. Do not retain native changes
 ## Handoff
 
 Continue from the native brief and original evidence. Do not infer human acceptance from deployment or test passes.
+
+
+20 December — Compare stock 0.178.0 and the extended distribution
+against current member, recipient, continuation and activity fixtures. Also
+qualify actual native hook registration/trust and event coverage for the
+evidence convergence task. The PulseGraph host and llm-core/AIFSD receiving
+contracts are relevant to the choice of integration seam; stock compatibility
+can proceed independently. Do not assume that a plugin is necessarily the
+final shipping boundary.

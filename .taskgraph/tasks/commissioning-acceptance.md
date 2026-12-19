@@ -7,7 +7,16 @@ priority: "normal"
 depends_on: []
 decision_dependencies: []
 conflicts_with: []
-updated_at: "2026-12-19"
+updated_at: "2026-12-20"
+required_reading:
+  - path: docs/federated-workers-current.md
+    reason: Preserve actual release evidence and unqualified boundaries.
+  - path: docs/federated-workers-convergence.md
+    reason: Compare existing integration seams without presuming a merger.
+write_scope:
+  - "integration/tests/member-work-native-smoke.mjs"
+  - "integration/worker-mcp/*test.mjs"
+  - ".taskgraph/tasks/commissioning-acceptance.md"
 ---
 
 # commissioning-acceptance: Qualify deployed commissioning and recovery with independent members
@@ -39,7 +48,7 @@ Production adapter is deployed and fixture-qualified; actual independent member 
 
 ## Verification
 
-- 57 existing integration tests; authenticated discovery and independent live journey evidence.
+- 84 existing integration tests; installed native smoke, authenticated discovery and independent live journey evidence.
 
 ## Work log
 
@@ -48,3 +57,13 @@ Production adapter is deployed and fixture-qualified; actual independent member 
 ## Handoff
 
 Continue from the native brief and original evidence. Do not infer human acceptance from deployment or test passes.
+
+
+20 December — Current baseline 5b8d0e0d: 84/84 integration tests,
+installed-binary synthetic recipient collaboration and actual own-account
+native worker implementation. Actual authenticated independent recipient
+acceptance, original-recipient project mapping, concurrent work attribution
+and human review remain open. Exercise the current 30-operation surface and
+latest argument discovery. No capacity-exhaustion test against a real account.
+Qualify existing routes while the convergence proposal is examined; this is
+not a requirement to wait for PulseGraph migration.

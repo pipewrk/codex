@@ -7,7 +7,18 @@ priority: "normal"
 depends_on: []
 decision_dependencies: []
 conflicts_with: []
-updated_at: "2026-12-19"
+updated_at: "2026-12-20"
+required_reading:
+  - path: docs/federated-workers-current.md
+    reason: Preserve actual release evidence and unqualified boundaries.
+  - path: docs/federated-workers-convergence.md
+    reason: Compare existing integration seams without presuming a merger.
+write_scope:
+  - "integration/worker-mcp/member-work.mjs"
+  - "integration/worker-mcp/member-work.test.mjs"
+  - "integration/worker-mcp/native-worker.mjs"
+  - "integration/tests/member-work-native-smoke.mjs"
+  - ".taskgraph/tasks/native-reconciliation.md"
 ---
 
 # native-reconciliation: Resolve uncertain native receipts without replay
@@ -74,3 +85,11 @@ suite and installed native smoke are recorded in the release evidence.
 Lost thread creation without retained correlation remains unresolved;
 no account switching or native replay. Upgrade and rollback require
 quiescent incompatible writers, not another authority grant.
+
+
+20 December — 5b8d0e0d retains the deployed cold-history and kernel-lock
+repairs. The remaining narrow gap is a lost native thread/start reply with
+no conclusive thread correlation. Compare actual installed protocol support
+and upstream receipt contract. Capture-only lifecycle hooks may supply
+correlation hints, not authority to replay. Preserve existing durable
+receipts and claim semantics; no extra gate.

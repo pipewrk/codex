@@ -4,6 +4,28 @@ Baseline: [original audit](federated-workers-audit.md), revision b680e3cb, 17 De
 
 Work in small batches. Preserve the baseline. Mark an item complete only with a specific commit and relevant passing acceptance evidence; distinguish source fixes, fixture tests, qualification, deployment and live verification. Do not infer that an item is fixed because a related test passes. Retain the rolling release process. Prioritise the production commissioning journey and its actual authority and lifecycle acceptance; retain the open findings below. No account sharing, quota pooling or fallback across denied identities.
 
+## 20 December reconciliation
+
+Use the [current evidence matrix](federated-workers-current.md) to distinguish
+deployed remedies from remaining full-scope acceptance. F01/C01/C04 now have
+actual deployed accepted-session authority, recipient pinning and synthetic
+recipient-native delivery evidence; real independent member acceptance is
+still missing. F04/C02/C03 have durable request/turn correlation, native
+history reconciliation, kernel-lock and interrupted-save tests; lost thread
+creation without conclusive correlation remains unresolved. F11/D04 have
+successful authenticated discovery/readback for the deployed resource and
+30 operations, but latest added argument discovery and the full canonical
+external route remain separate checks. F15/D05 has installed-binary and
+adapter release evidence; full native rolling restart/independent member
+journey is not yet qualified. F05/D01 and the stock compatibility and portable
+adapter findings remain open. Do not close a full historical finding merely
+because a narrower implementation is working.
+
+The tracked native graph now includes cross-examination with PulseGraph and
+a runtime evidence producer slice; these reuse existing ownership rather
+than imply more authority gates. See the [proposed ADR](../.taskgraph/decisions/ADR-001-pulsegraph-convergence.md)
+and [joint packet](federated-workers-convergence.md).
+
 ## Findings register
 
 - [ ] F01 Critical — Production assignment authority is not integrated.

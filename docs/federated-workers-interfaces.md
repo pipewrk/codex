@@ -1,5 +1,10 @@
 # Native interfaces for federated workers
 
+Current implementation status: [20 December inventory](federated-workers-current.md).
+Earlier research, policy and qualification entries retain their original date
+and scope. The [convergence proposal](federated-workers-convergence.md) is
+separate from those accepted native invariants.
+
 **Source review and integration direction · 16 December 2026**
 
 The estate should be able to consume the same worker lifecycle that native Codex clients use. Keep the native Rust implementation, its typed requests and its authority checks as the source of truth. TOML can describe runtime configuration; YAML can express requests and skill dependencies. Neither format should introduce a second execution engine or confer authority.

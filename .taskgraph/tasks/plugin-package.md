@@ -10,7 +10,16 @@ depends_on:
   - "release-qualification"
 decision_dependencies: []
 conflicts_with: []
-updated_at: "2026-12-19"
+updated_at: "2026-12-20"
+required_reading:
+  - path: docs/federated-workers-current.md
+    reason: Preserve actual release evidence and unqualified boundaries.
+  - path: docs/federated-workers-convergence.md
+    reason: Compare existing integration seams without presuming a merger.
+write_scope:
+  - "integration/**"
+  - "docs/federated-workers-interfaces.md"
+  - ".taskgraph/tasks/plugin-package.md"
 ---
 
 # plugin-package: Package and accept the minimal supported plugin distribution
@@ -51,3 +60,10 @@ Complete the original extraction evaluation and reduce recurring fork maintenanc
 ## Handoff
 
 Continue from the native brief and original evidence. Do not infer human acceptance from deployment or test passes.
+
+
+20 December — Packaging remains open. Compare a single PulseGraph-facing
+plugin/product, a separately released provider package, and shared facades
+against the joint evidence before choosing. The proposal is not an accepted
+merge; do not ship a duplicate independent integration solely because an
+older plan anticipated one. No requirement to block existing installations.

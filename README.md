@@ -82,4 +82,17 @@ This repository is licensed under the [Apache-2.0 License](LICENSE).
 
 ## Federated workers
 
-See the [architecture and implementation plan](docs/federated-workers.md).
+This fork extends native Codex with independently authorised engineering
+workers: commission, observe, intervene, continue and verify without replacing
+the original worker or sharing credentials. Standalone commissioning does not
+require TaskGraph. The deployed adapter is separate from the native binary.
+
+- [Current implementation and evidence](docs/federated-workers-current.md)
+- [Architecture and ownership](docs/federated-workers.md)
+- [Proposed PulseGraph convergence ADR](.taskgraph/decisions/ADR-001-pulsegraph-convergence.md)
+- [Cross-examination with TaskGraph](docs/federated-workers-convergence.md)
+- [Repository-native work plan](.taskgraph/project.json) and [agent entrypoint](AGENTS.md)
+- [Worker MCP operations](integration/worker-mcp/README.md) and [release guide](integration/README.md)
+
+The upstream Codex quickstart above is unchanged. The federation integration
+is this fork's work, not a claim that stock Codex includes the estate adapter.

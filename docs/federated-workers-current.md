@@ -1,147 +1,72 @@
-# Current federation and plugin extraction programme
+# Current federation implementation and evidence
 
-19 December 2026. Reconciliation of the original 16–17 December plan,
-audit and remediation register with deployed integration revision
-2933b24f. This is not a replacement for the historical audit.
+20 December 2026. This is the current implementation inventory, distinct from
+the [architecture](federated-workers.md), [proposed convergence ADR](../.taskgraph/decisions/ADR-001-pulsegraph-convergence.md)
+and historical [findings register](federated-workers-remediation.md).
 
-## What exists
+## Verified baseline
 
-- Stock native Codex client and App Server remain the execution authority.
-  Managed 0.178.0 distribution and native lifecycle changes have earlier
-  qualification evidence. Current separate member runtimes do not require
-  a single multi-account daemon.
-- Independently accepted work sessions, silent durable jobs, native
-  admission, original-recipient recovery and participant-visible results
-  are deployed. Queueing is independent of temporary execution availability.
-- Optional TaskGraph task/revision binding, delegated-session coordination
-  claims and consented Project Pulse evidence are implemented. Standalone
-  commissioning does not require a task graph. Native authority remains
-  authoritative; no second entitlement registry or per-job prompt.
-- 57 worker-MCP integration tests passed for 2933b24f. Actual independent
-  member execution and human review remain outstanding. The broader estate
-  delegation acceptance and its native dependencies remain separately owned.
-
-## What is still an experiment
-
-Compared with the release tag rust-v0.178.0 (fa33ba54), 2933b24f changes
-128 paths: 19 under codex-rs, 101 under integration, 7 under docs and the
-root README. Native diff: 3,127 additions and 264 deletions including
-tests, a typed-client example and Cargo.lock. The older upstream/main
-ref predates the release and is not the right patch-size baseline.
-
-| Component | Current disposition |
+| Item | Evidence |
 | --- | --- |
-| Native account-bound thread lifecycle and Guardian ownership | Candidate native correctness improvements; reassess need under independent daemon architecture |
-| Native plugin store home projection | Candidate correctness fix; qualify stock equivalent |
-| Native ordinary-use admission and account usage attribution | Retain provider/native safeguards; evaluate stock equivalents |
-| estate-read typed upstream Rust client | Qualified read-only proof; not the production transport |
-| commission.mjs and workforce-binding.mjs | Test-only callers in current tree; compare with deployed member-work and workforce-requests before removal |
-| worker-mcp session, receipt, recovery and TaskGraph adapters | Useful deployed integration; extract portable parts, keep estate-specific authority outside Core |
-| release, feature-policy and runtime-inventory tooling | Operational infrastructure; qualify independent packaging and maintenance rather than discard |
-| Native plugin-host/extension API | Existing upstream surfaces; determine supported packaging seam through actual tests |
+| Native distribution | Installed Codex CLI 0.178.0. Native release tag `rust-v0.178.0` = `fa33ba54c77c5b3075b8502471d26b9d95896309`. |
+| Adapter | [5b8d0e0d](https://github.com/pipewrk/codex/commit/5b8d0e0df7ed9d0b4b3be0d931f02c3f596837ce), selected on Atlas; Fedora Pulse importer uses the same source revision. |
+| Qualification | 84/84 integration tests, installed native binary synthetic-provider smoke, six checked Atlas services active, Fedora importer successful with retained cursor. |
+| Production readback | Actual authenticated member activity reads for the original own-account dogfood. Prior catalogue refreshed to 30 operations; latest eventWaitMs and standalone shareTaskGraphEvidence arguments still absent in ChatGPT discovery on the 20 December audit. |
+| Evidence publication | Journal/export/import fixtures pass; production exporter at release returned no opted-in records. Coordinator release evidence in Pulse is not an automatically published worker attempt. |
 
-The original audit explicitly warned against wholesale plugin extraction
-before stock-runtime comparison. No independent plugin distribution,
-stock-versus-extended equivalence result or final patch-removal decision
-exists yet. Preserve working production while testing isolated candidates.
+## Capability and evidence matrix
 
-## Native plan
+| Capability | Implemented / qualified | Limit |
+| --- | --- | --- |
+| Standalone commission | Owner-native project, review or explicit implementation, idempotent durable receipt. | Actual original MCP dogfood was review mode, not engineering delivery. |
+| Independent sessions | Named recipient, one independently accepted brief, durable jobs, original recipient pin and recovery. | Real Jason-to-Chris/Ashwin acceptance and capacity-aware placement remain unverified; no automatic account substitution. |
+| Project mapping | Canonical `taskgraph:<id>` resolves to the receiving member's own registered project. | Live own-account resolution; independent recipient catalogue proved with fixtures, not actual colleague acceptance. |
+| Real implementation | Native coordinator commissioned Luna under the existing owner on Atlas; worker changed receipt-store code and tests, continued and received steering. | Own-account native App Server assignment, not a cross-member MCP acceptance. Coordinator independently verified and deployed the patch. |
+| Continuation and recovery | Retained native owner/project/mode/thread, distinct turns, paginated cold history and exact clientTurnId recovery. Stable kernel per-request locks, interrupted receipt correlation. | Lost thread creation without conclusive ID stays unresolved. Native admission/rollback and other lifecycle variants need wider qualification. |
+| Context | Actual host/member/root/mode, observed tool paths, instruction references and delivery guidance in worker brief. | Broker PATH is not proof of native sandbox availability. Context is not a permission grant. |
+| Observe/intervene | Owner history and exact-turn steer verified against live worker; delegated activity/steer and event windows qualified with installed binary and synthetic recipient. | Native event windows bounded, no continuous HTTP stream; no actual independent colleague delivery. |
+| Pulse evidence | Optional task revision binding, consented delegated and standalone journal, existing import cursor, source-qualified metadata. | Standalone terminal status published only after observation; unattended lifecycle hook path not implemented. Human acceptance remains separate. |
 
-The repository now carries its own tracked TaskGraph project. These are
-remaining-work briefs, not retrospective claims of accepted completion.
+## Release evidence and actual contributions
 
-- plugin-boundary: stock/extended compatibility and extension seam
-- native-correctness: retain only justified native fixes
-- portable-adapter: consolidate native client and portable orchestration
-- native-reconciliation: safe receipt resolution
-- commissioning-acceptance: actual independent participant journey
-- release-qualification: independent binary, policy and adapter releases
-- plugin-package: package after the actual prerequisites are qualified
+| Revision | Delivered change |
+| --- | --- |
+| [2933b24f](https://github.com/pipewrk/codex/commit/2933b24f6d41e6452f10a31e80ea4a33d3060be6) | Durable accepted sessions/jobs, optional graph claims and publication; 57 tests. |
+| [7ebf41b0](https://github.com/pipewrk/codex/commit/7ebf41b02de07ca53dbe05649ff62476aa98617d) | Explicit implementation mode, executor attribution and cold retained-turn readback; 62 tests. |
+| [856a9dda](https://github.com/pipewrk/codex/commit/856a9ddae7958f4672be7da3e5185b15ce0ab2b1) | Recipient project mapping and actual disposable workspace file change; 63 tests. |
+| [3fa11715](https://github.com/pipewrk/codex/commit/3fa117152655d4fa56e0402daa6533f33570960a) | Same-thread follow-up and execution counts; 66 tests. |
+| [52b2092b](https://github.com/pipewrk/codex/commit/52b2092b328f41f8c615327c2e6ce8f3d1dc3002) | Host-grounded context, owner activity and steer; 70 tests. |
+| [fe946d4d](https://github.com/pipewrk/codex/commit/fe946d4dfeb81b303aeafee20c8ba5935ad7355a) | Luna's actual receipt recovery implementation, descriptor-held locks, interrupted candidates, tool inventory; 77 tests. |
+| [f2cd70ba](https://github.com/pipewrk/codex/commit/f2cd70bad5948a9a7435c84dcc5e8b97d956a758) | Recipient-bound activity/steer relay and synthetic native session verification; 80 tests. |
+| [5b8d0e0d](https://github.com/pipewrk/codex/commit/5b8d0e0df7ed9d0b4b3be0d931f02c3f596837ce) | Native active-event windows and optional standalone publication; 84 tests. |
 
-The [original checklist](federated-workers-remediation.md) remains the
-finding-level evidence index. Do not mechanically mark items done from
-related passing tests. The project graph tracks the current deliverables;
-the estate graph owns the broader cross-service acceptance. They are
-not duplicate execution ledgers or security gates.
+These are release observations, not blanket acceptance of original PA-01–11.
+Test-only native providers establish behaviour and side effects, not real
+subscription/account eligibility. Keep original audit baselines and results
+in Git history. A native completed turn is not engineering acceptance.
 
+## Native fork and extraction
 
-## 19 December dogfood remediation
+The 5b8d0e0d source comparison against the release tag changes 150 paths,
+including 19 native paths under `codex-rs` (3,127 additions, 264 deletions).
+The older upstream/main is not the release-matched baseline. The stock versus
+extended matrix and final patch disposition are not yet qualified. Native
+account ownership/admission, lifecycle, plugin-home fixes, typed Rust proof,
+tests and lockfile are candidates for stock equivalence and upstream review.
+The production member/session adapter is JavaScript; the typed estate-read
+client is a read-only proof, not the current transport. Historical
+`commission.mjs` and `workforce-binding.mjs` remain candidate/test callers.
 
-The first real dogfood used the commissioner's own native account. It did not
-prove federation with Chris. Review mode and an investigation-only brief
-produced a report, not implementation. The adapter now distinguishes review
-from explicit native workspace implementation, and binds that mode to the
-recipient's existing session decision. Result receipts identify the executing
-member and observed redacted provider account reference. Native turn completion
-requires delivery review. The cold thread readback defect and retained-turn
-reconciliation are covered by the updated tests and native smoke fixture.
-The cross-member project UUID/reference mapping must be proven against the
-recipient's own authorised project catalogue rather than assuming the
-commissioner's native UUID exists in both runtimes. No account switching,
-pooled personal subscription entitlements or new permission registry.
+## Work ahead
 
+The [repository-native task graph](../.taskgraph/project.json) is the
+remaining-work authority. The active proposal is to cross-examine the
+existing PulseGraph host and upstream runtime boundary before extending the
+provider-specific integration further. In parallel retain safe native
+receipt reconciliation, real independent acceptance, stock compatibility and
+release qualification. Packaging is an outcome of that comparison, not a
+reason to preselect a second permanent worker MCP or runtime.
 
-Recipient-native project resolution is now implemented using the original
-project reference and the recipient's own native project catalogue. Use
-taskgraph:codex for a shared TaskGraph project or the exact recipient-native
-UUID. Record nativeProjectId separately. Isolated fixture tests cover
-different member UUIDs, pagination, ambiguity and absent project. The
-installed binary qualification now includes an actual disposable workspace
-file write and command receipt under implementation mode using the synthetic
-provider. No other member account was accessed. The installed ChatGPT
-connector schema refresh and real independent delivery remain unverified.
-
-
-Same-thread follow-up is implemented through continueFrom on native
-commissioning and accepted-session jobs. Retain the original recipient,
-provider owner, project, mode and thread; verify the preceding native turn
-and current task revision; retain distinct idempotent turn receipts.
-Native execution evidence counts are distinct from engineering acceptance.
-An isolated installed-binary synthetic-provider smoke test independently
-verifies a file creation and subsequent append in two turns on the same
-thread. Session integration tests exercise one recipient decision for
-both turns. The caller supplies the follow-up objective; there is no
-unbounded automatic inference loop. Live independently authorised
-colleague delivery, installed connector discovery and standalone
-automatic Pulse publication remain outstanding.
-
-
-Worker harness context now comes from actual executing host/member and
-native workspace mode, with estate guide and TaskGraph skill references
-where present. The owner broker adds native activity paging, bounded
-change-follow and exact-turn steering. This reuses the existing native
-App Server connection; it is not a new daemon. The live owner protocol
-was exercised against Jason's completed original review and active
-native-reconciliation worker. Native steer accepted the coordinator
-message on the existing active turn. New tool discovery, continuous
-event streaming and sponsor-visible session relay remain distinct work;
-do not claim federation or acceptance from the owner-only qualification.
-
-
-Delegated worker collaboration extends the existing recipient runner:
-a collaboration-enabled session decision covers bounded participant
-activity and sponsor steering of its own active job. Native receipt,
-owner and project remain pinned; snapshots omit raw command and tool
-output, user prompts and private reasoning. Durable message receipts
-prevent automatic replay of uncertain steering. Owner-only native
-operations remain separate from sponsor-visible cached activity.
-The installed binary synthetic-provider fixture proves one recipient
-decision, actual workspace changes, native activity and steering on
-the same turn. Continuous event streaming and standalone automatic
-Pulse publication are separate pending work. No real colleague
-authorisation or live cross-member delivery is claimed.
-
-
-20 December — bounded native notification windows and standalone Pulse
-projection. Active-thread rejoin (no config overrides) captures native
-unfinished command replay and visible event notifications, then
-unsubscribes. Delegated snapshots use the same accepted session runner
-and scope. Installed-binary synthetic fixture verified observation of
-an in-progress native command, same-turn steer and actual file effect.
-This is native event capture, not continuous HTTP streaming. Standalone
-member commission can opt its verified Atlas/Codex TaskGraph attempt
-into the existing publication journal, automatically projecting normal
-commission/resume/result observations. Owner-scoped publication keys
-avoid collisions; consent, terminal evidence and private-content
-exclusion are tested. No unattended standalone terminal observation
-or real colleague acceptance is asserted.
+See [cross-examination](federated-workers-convergence.md) for the exact
+ownership, candidate code seams and joint evidence. No new runtime or
+deployment was introduced by the documentation reconciliation.
