@@ -103,10 +103,11 @@ The project system unit is
 `systemd/codex-adapter-publish@.service`. It runs as the dedicated non-login
 `codex-release` user and accepts a 40-character source revision only. The
 restart and stop hooks use exact `sudoers` entries for the four existing
-adapter/session units. The health hook checks their active state, selected
-pointer, the existing MCP protected-resource metadata and the anonymous 401
-challenge without sending a credential. The system unit does not start the
-native App Server or change host routing.
+adapter/session units. The health hook waits up to ten brief probes for their
+active state, selected pointer, existing MCP protected-resource metadata and
+anonymous 401 challenge without sending a credential. This covers route
+readiness immediately after a successful systemd restart. The system unit
+does not start the native App Server or change host routing.
 
 The template checkout used for this integration qualifies at
 `ceb168a5565348c875aae004bbad9e8810875053`; its `bin/promote` SHA-256 is
