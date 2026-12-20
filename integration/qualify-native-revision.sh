@@ -106,7 +106,7 @@ node "$here/tests/ordinary-worker-native-smoke.mjs" "$build/package/bin/codex" |
 test "$(grep -c '^PASS ' "$build/ordinary-worker-native-smoke.log")" = 2
 (cd "$here/worker-mcp"; npm ci --ignore-scripts --no-audit --no-fund; npm test) | tee "$build/worker-mcp-test.log"
 node "$here/tests/member-work-native-smoke.mjs" "$build/package/bin/codex" | tee "$build/member-work-native-smoke.log"
-test "$(grep -c '^PASS ' "$build/member-work-native-smoke.log")" = 1
+python3 "$here/qualification-receipt.py" member-smoke "$build/member-work-native-smoke.log"
 node --test "$here/tests/commission-probe.test.mjs" | tee "$build/commission-probe-test.log"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/tests/account-usage.test.py" 2>&1 | tee "$build/account-usage-test.log"
 node --test "$here/tests/worker-drain.test.mjs" | tee "$build/worker-drain-test.log"

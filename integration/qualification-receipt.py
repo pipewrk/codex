@@ -23,6 +23,19 @@ GUARDIAN_CHECK = {"guardian_account": ("guardian-account-test.log", r"test resul
 WORKER_CHECK = {"ordinary_worker_rpc": ("ordinary-worker-rpc-test.log", r"test result: ok\. 1 passed; 0 failed;")}
 WORKER_SMOKE = {"ordinary_worker_native_smoke": ("ordinary-worker-native-smoke.log", r"^PASS ")}
 THREAD_USAGE_OWNER = {"thread_usage_owner": ("thread-usage-owner-test.log", r"test result: ok\. 1 passed; 0 failed;")}
+MEMBER_SMOKE = {"member_work_native_smoke": ("member-work-native-smoke.log", r"^PASS ")}
+MEMBER_SMOKE_PREFIXES = (
+    "PASS owner broker automatically verifies native terminal receipt",
+    "PASS actual trusted native Stop hook",
+    "PASS canonical project resolution",
+    "PASS same native thread continuation",
+    "PASS native direct and bound commission",
+    "PASS native recipient session activity",
+    "PASS actual native hook and verified TaskGraph binding",
+    "PASS native execution completes when the capture sink is unavailable",
+    "PASS native goal without a budget",
+)
+
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -31,6 +44,14 @@ def require(condition, message):
     if not condition:
         raise SystemExit(message)
 
+def verify_member_smoke(path):
+    lines = [line for line in path.read_text().splitlines() if line.startswith("PASS ")]
+    require(len(lines) == len(MEMBER_SMOKE_PREFIXES) and
+            all(sum(line.startswith(prefix) for line in lines) == 1
+                for prefix in MEMBER_SMOKE_PREFIXES),
+            "Missing or ambiguous native member smoke result")
+
+
 def create(build, digest):
     results = {}
     for name, (filename, pattern) in (CHECKS | GUARDIAN_CHECK | WORKER_CHECK | WORKER_SMOKE | THREAD_USAGE_OWNER).items():
@@ -38,6 +59,9 @@ def create(build, digest):
         matches = re.findall(pattern, path.read_text(), re.M)
         require(len(matches) == ({"package_smoke": 6, "release_contracts": 3, "ordinary_worker_native_smoke": 2}.get(name, 1)), f"Missing or ambiguous {name} result")
         results[name] = {"status": "passed", "log_sha256": sha(path)}
+    member_log = build / MEMBER_SMOKE["member_work_native_smoke"][0]
+    verify_member_smoke(member_log)
+    results["member_work_native_smoke"] = {"status": "passed", "log_sha256": sha(member_log)}
     real = build / "real-accounts.json"
     results["real_accounts"] = (
         {"status": "passed", "receipt_sha256": sha(real)}
@@ -48,7 +72,7 @@ def create(build, digest):
     require(COMMIT.fullmatch(revision), "Invalid source revision")
     require(HEX.fullmatch(fingerprint) and HEX.fullmatch(digest), "Invalid digest")
     data = {
-        "schema_version": 5, "mode": "qualified", "source_revision": revision,
+        "schema_version": 6, "mode": "qualified", "source_revision": revision,
         "qualification_fingerprint": fingerprint, "package_sha256": digest,
         "profile_sha256": sha(build / "features.toml"),
         "build_inputs_sha256": sha(build / "build-inputs.txt"),
@@ -59,7 +83,7 @@ def create(build, digest):
 
 def verify(path, digest, profile):
     data = json.loads(path.read_text())
-    require(data.get("schema_version") in (1, 2, 3, 4, 5), "Unsupported receipt schema")
+    require(data.get("schema_version") in (1, 2, 3, 4, 5, 6), "Unsupported receipt schema")
     require(data.get("package_sha256") == digest and HEX.fullmatch(digest), "Package receipt mismatch")
     require(data.get("profile_sha256") == sha(profile), "Feature profile receipt mismatch")
     mode = data.get("mode")
@@ -74,6 +98,8 @@ def verify(path, digest, profile):
             required = required | WORKER_SMOKE
         if data["schema_version"] >= 5:
             required = required | THREAD_USAGE_OWNER
+        if data["schema_version"] >= 6:
+            required = required | MEMBER_SMOKE
         for name in required:
             result = data.get("checks", {}).get(name, {})
             require(result.get("status") == "passed" and HEX.fullmatch(result.get("log_sha256", "")), f"Missing {name} evidence")
@@ -81,7 +107,9 @@ def verify(path, digest, profile):
 
 if __name__ == "__main__":
     mode, *args = sys.argv[1:]
-    if mode == "create":
+    if mode == "member-smoke":
+        verify_member_smoke(Path(args[0]))
+    elif mode == "create":
         create(Path(args[0]), args[1])
     elif mode == "verify":
         print(verify(Path(args[0]), args[1], Path(args[2]))["mode"])

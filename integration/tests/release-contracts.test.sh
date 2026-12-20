@@ -39,12 +39,45 @@ for test in plugin-home core guardian-account ordinary-worker-rpc thread-usage-o
 done
 for n in {1..6}; do printf 'PASS fixture %s\n' "$n"; done > package-smoke.log
 printf 'PASS eligible fixture\nPASS exhausted fixture\n' > ordinary-worker-native-smoke.log
+cat > member-work-native-smoke.log <<'EOF'
+PASS owner broker automatically verifies native terminal receipt
+PASS actual trusted native Stop hook
+PASS canonical project resolution
+PASS same native thread continuation
+PASS native direct and bound commission
+PASS native recipient session activity
+PASS actual native hook and verified TaskGraph binding
+PASS native execution completes when the capture sink is unavailable
+PASS native goal without a budget
+EOF
+python3 "$here/qualification-receipt.py" member-smoke member-work-native-smoke.log
+cp member-work-native-smoke.log member-work-native-smoke.valid
+sed -i '$d' member-work-native-smoke.log
+head -n1 member-work-native-smoke.valid >> member-work-native-smoke.log
+if python3 "$here/qualification-receipt.py" member-smoke member-work-native-smoke.log >/dev/null 2>&1; then
+    echo 'duplicate smoke result accepted in place of missing goal result' >&2; exit 1
+fi
+mv member-work-native-smoke.valid member-work-native-smoke.log
 printf '# fail 0\n' > worker-drain-test.log
 for n in {1..3}; do printf 'PASS fixture %s\n' "$n"; done > release-contracts-test.log
 printf 'PASS fixture\n' > contracts-test.log
 printf 'Verified all applicable explicit overrides\n' > features-test.log
 python3 "$here/qualification-receipt.py" create "$PWD" "$digest"
 [[ $(python3 "$here/qualification-receipt.py" verify qualification.json "$digest" features.toml) == qualified ]]
+python3 - <<'PYFIXTURE'
+import json
+from pathlib import Path
+p = Path("qualification.json")
+r = json.loads(p.read_text())
+assert r["schema_version"] == 6
+assert r["checks"]["member_work_native_smoke"]["status"] == "passed"
+del r["checks"]["member_work_native_smoke"]
+Path("missing-member-smoke.json").write_text(json.dumps(r))
+PYFIXTURE
+if python3 "$here/qualification-receipt.py" verify missing-member-smoke.json "$digest" features.toml >/dev/null 2>&1; then
+    echo 'receipt without required member smoke accepted' >&2; exit 1
+fi
+
 if python3 "$here/qualification-receipt.py" verify qualification.json "$(printf '%064d' 3)" features.toml >/dev/null 2>&1; then
     echo 'wrong package accepted' >&2; exit 1
 fi
