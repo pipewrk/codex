@@ -298,3 +298,39 @@ the receiver under `/srv/codex-remote` without disturbing the personal daemon
 or creating a second App Server. Resume live authenticated Goal acceptance
 only after the qualified d2a74896 adapter candidate is safely promoted and
 read back.
+
+20 December — Goal recovery qualification and latest maintenance checkpoint.
+Added `native-goal.test.mjs` coverage for paused, blocked and usage-limited
+native Goal reactivation on the original thread, initial and post-reattach
+usage denial, original owner mismatch, conflicting lifecycle lineage, and
+already-active/completed idempotency. Every recovery case asserts no new
+thread or turn submission. Commit
+[d93eb0f9](https://github.com/pipewrk/codex/commit/d93eb0f910b2dadf5b136a967c1294eb1dfa2d48)
+is pushed on `federated-workers`; `npm test` passes 119/119.
+
+The existing `integration/worker-mcp/deploy/stage-release.sh` completed for
+that exact commit against the then-current managed Codex 0.178.0 binary. The
+owner-private staged receipt is
+`~/.local/state/codex-release/worker-stage-d93eb0f910b2dadf5b136a967c1294eb1dfa2d48/qualification.json`;
+payload SHA-256 is
+`0f4233e55b224289fce8e940fb4754b5fbe875cab22b8948dd6f76798ce2a415`, with
+119 passing adapter tests and a passing synthetic Goal lifecycle smoke. It
+is not installed under `/srv/codex/releases` and has not been activated.
+The live adapter remains `68a52ee0`; the coordinator's d2a74896 candidate
+remains installed inactive. No adapter, native daemon, identity, ingress or
+service-home state was changed for this qualification.
+
+Before the latest checkpoint, Atlas recorded native release
+`0.178.0-fb9f6950a0fff1fc-79a3baba57a8`; coordinator release state for Fedora
+also showed `fb9f...`. Atlas and Fedora CLI/App Server reads reported 0.178.0
+and running. The new owner-authorised checkpoint names
+`0.178.0-adee6e0d03922e50-79a3baba57a8`; no post-update receipt or runtime
+readback was performed after that checkpoint, and no Codex restart/update
+was performed by this worker.
+
+Remaining work is unchanged: safely promote a candidate only through the
+qualified shared-template lifecycle and owner-authorised deploy identity,
+complete real authenticated Goal acceptance, and obtain the exact approved
+Fedora Pocket ID resource/hostname/TLS binding before independent receiver
+enrolment and allow/deny acceptance. Keep the personal Fedora daemon and
+native state intact; do not invent an OAuth resource or route.
