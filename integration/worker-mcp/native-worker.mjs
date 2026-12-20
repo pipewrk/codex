@@ -1,6 +1,7 @@
 import {readNativeContext} from './native-context-reader.mjs';
 import {workerContext} from './worker-context.mjs';
 import {readNativeTurnUsage} from './native-usage.mjs';
+import {assignmentGoalObjective,goalDigest,goalMetrics,matchingGoal,readNativeGoalTrace} from './native-goal.mjs';
 // Native Codex worker implementation. The workforce coordinator knows only
 // the worker's opaque binding and lifecycle interface, not its inference login.
 import {createHash} from 'node:crypto';
@@ -102,7 +103,7 @@ export async function resolveNativeProject(rpc,ref,{resolveRoots=validRoots,read
   if(await readKey(roots[0])!==key)throw Error('canonical project changed');
   return {project,roots};
 }
-export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null,expectedProject=null,readTaskGraph=inspectTaskGraph,readKey=readProjectKey,now=Date.now,nativePermissionProfile=defaultNativeExecutionProfile}={}) {
+export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null,expectedProject=null,readTaskGraph=inspectTaskGraph,readKey=readProjectKey,now=Date.now,nativePermissionProfile=defaultNativeExecutionProfile,readGoalTrace=readNativeGoalTrace}={}) {
   const resolveProject=(rpc,ref)=>resolveNativeProject(rpc,ref,{resolveRoots,readKey});
   return Object.freeze({
     async listProjects(){return withRpc(async rpc=>{
@@ -233,11 +234,81 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           if(state!=='ready'){await persist('pending',{pendingReason:state,workerEvidence,...graphEvidence});return;}
         }
         const prompt=await workerContext({mode,roots,nativePermissionProfile:permission,taskgraph:r.taskgraph,continuation:r.continuation,brief});
-        await persist('submitting',r.continuation?{threadId}:{});
+        let goalBinding;
+        if(r.nativeGoal){
+          const existing=(await rpc('thread/goal/get',{threadId})).goal;
+          // A previously unrelated native Goal is never replaced. A follow-up
+          // to a verified completed Goal can explicitly start a new objective.
+          if(existing&&!(r.continuation?.goalBinding&&existing.status==='complete'&&matchingGoal(existing,r.continuation.goalBinding,threadId))){
+            await persist('effective_scope_mismatch',{threadId});return;
+          }
+          const objective=assignmentGoalObjective(r.requestId,brief);
+          goalBinding={objectiveDigest:goalDigest(objective),createdAt:null};
+          await persist('submitting',{threadId,goalBinding});
+          await checkAuthority();
+          if(existing){
+            const cleared=await rpc('thread/goal/clear',{threadId,origin:'user'});
+            if(cleared?.cleared!==true)throw Error('previous goal not cleared');
+          }
+          const prepared=(await rpc('thread/goal/set',{threadId,origin:'user',objective,status:'paused'})).goal;
+          if(!matchingGoal(prepared,goalBinding,threadId)||prepared.status!=='paused')throw Error('native goal not prepared');
+          goalBinding={...goalBinding,createdAt:prepared.createdAt};
+          await persist('submitting',{threadId,goalBinding});
+        }else await persist('submitting',r.continuation?{threadId}:{});
         await checkAuthority();
         const turn=await rpc('turn/start',{threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:prompt}]});
         if(typeof turn?.turn?.id!=='string'||!turn.turn.id)throw Error('native turn unavailable');
+        // Persist the initial turn before activating the native Goal. A
+        // lost activation reply is reconciled by readback, never replayed.
         await persist('accepted',{turnId:turn.turn.id});
+        if(goalBinding){
+          await checkAuthority();
+          const retainedGoal=(await rpc('thread/goal/get',{threadId})).goal;
+          if(!matchingGoal(retainedGoal,goalBinding,threadId))throw Error('native goal changed');
+          if(retainedGoal.status==='paused'){
+            const observed=await observe(threadId);
+            if(observed.identity!==first.identity||observed.status!=='ordinary_allowed')return;
+            const active=(await rpc('thread/goal/set',{threadId,origin:'user',status:'active'})).goal;
+            if(!matchingGoal(active,goalBinding,threadId))throw Error('native goal activation unconfirmed');
+          }
+        }
+      });
+    },
+    async resumeGoal({receipt:r,checkAuthority}){
+      return withRpc(async rpc=>{
+        const observe=async threadId=>{
+          const a=await rpc('account/read',{refreshToken:false});
+          const u=await rpc('account/rateLimits/read',{...(threadId?{threadId}:{}),excludeResetCreditDetails:true});
+          return {owner:accountFingerprint(a,u),status:usageState(u).status};
+        };
+        const owner=r.workerEvidence?.ownerFingerprint;
+        const first=await observe();
+        if(!owner||first.owner!==owner||expectedOwner!==null&&expectedOwner!==owner)return {status:'account_mismatch'};
+        if(first.status!=='ordinary_allowed')return {status:'blocked',reason:first.status};
+        const {project,roots}=await resolveProject(rpc,r.projectId);
+        if(project.id!==r.workerEvidence.nativeProjectId||hash(JSON.stringify({projectId:project.id,roots}))!==r.workerEvidence.projectFingerprint)return {status:'effective_scope_mismatch'};
+        if(r.taskgraph&&await readTaskGraph(roots[0],r.taskgraph)!=='ready')return {status:'blocked',reason:'taskgraph_revision_changed'};
+        const {thread}=await rpc('thread/read',{threadId:r.threadId,includeTurns:false});
+        if(thread?.id!==r.threadId||thread.projectId!==project.id)return {status:'effective_scope_mismatch'};
+        const goal=(await rpc('thread/goal/get',{threadId:r.threadId})).goal;
+        if(!matchingGoal(goal,r.goalBinding,r.threadId))return {status:'reconciliation_required'};
+        if(goal.status==='active'||goal.status==='complete')return {status:'accepted',goalStatus:goal.status};
+        const trace=thread.path?await readGoalTrace({path:thread.path,threadId:r.threadId,turnId:r.turnId,requestId:r.requestId,ownerFingerprint:owner,binding:r.goalBinding}):null;
+        const latest=(await rpc('thread/turns/list',{threadId:r.threadId,limit:1,sortDirection:'desc',itemsView:'summary'})).data?.[0];
+        if(!trace||trace.conflict||trace.completion||latest?.id!==trace.turnIds.at(-1))return {status:'reconciliation_required'};
+        if(!['paused','blocked','usageLimited'].includes(goal.status))return {status:'blocked',reason:'native_goal_'+goal.status};
+        // Reattach the same native thread if needed; never create a replacement.
+        if(thread.status?.type==='active')return {status:'blocked',reason:'native_thread_busy'};
+        await checkAuthority();
+        const attached=await rpc('thread/resume',{threadId:r.threadId,excludeTurns:true});
+        if(attached?.thread?.id!==r.threadId||attached.thread.projectId!==project.id||attached.activePermissionProfile?.id!==r.nativePermissionProfile)return {status:'effective_scope_mismatch'};
+        const next=await observe(r.threadId);
+        if(next.owner!==owner||next.status!=='ordinary_allowed')return {status:'blocked',reason:next.owner!==owner?'account_mismatch':next.status};
+        const current=(await rpc('thread/goal/get',{threadId:r.threadId})).goal;
+        if(!matchingGoal(current,r.goalBinding,r.threadId)||current.status!==goal.status)return {status:'reconciliation_required'};
+        await checkAuthority();
+        const active=(await rpc('thread/goal/set',{threadId:r.threadId,origin:'user',status:'active'})).goal;
+        return matchingGoal(active,r.goalBinding,r.threadId)?{status:'accepted',goalStatus:active.status}:{status:'reconciliation_required'};
       });
     },
     async result({receipt:r,checkAuthority}){
@@ -275,6 +346,39 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         await checkAuthority();
         if(await identity()!==retainedOwner)return mismatch;
         if(!complete||!turn?.id)return {turnStatus:'unknown',output:'',readback:complete?'turn_not_observed':'history_incomplete'};
+        const anchorTurn=turn;
+        let goalObservation=null,goalTurns=null;
+        if(r.nativeGoal){
+          const native=(await rpc('thread/goal/get',{threadId:r.threadId})).goal;
+          const trace=thread.path&&r.goalBinding?await readGoalTrace({path:thread.path,threadId:r.threadId,turnId:anchorTurn.id,requestId:r.requestId,ownerFingerprint:retainedOwner,binding:r.goalBinding}):null;
+          const currentGoal=matchingGoal(native,r.goalBinding,r.threadId)?goalMetrics(native):null;
+          const goal=trace?.completion?(currentGoal?.status==='complete'?currentGoal:trace.completion.goal):currentGoal;
+          const unavailable=(reason)=>({turnId:anchorTurn.id,turnStatus:'unknown',nativeTurnStatus:anchorTurn.status??'unknown',readback:'native_history_verified',goalStatus:goal?.status??'unknown',assignmentStatus:'reconciliation_required',goalReason:reason,output:''});
+          if(!goal||trace?.conflict)return unavailable('native_goal_binding_changed');
+          if(!trace&&goal.status==='complete')return unavailable('native_goal_completion_unattributed');
+          const ids=trace?.turnIds??[anchorTurn.id];
+          const latestId=trace?.completion?.turnId??ids.at(-1);
+          if(latestId!==anchorTurn.id){
+            let next,found=null;const visited=new Set();
+            do{
+              const page=await rpc('thread/turns/list',{threadId:r.threadId,limit:10,itemsView:'full',sortDirection:'desc',...(next?{cursor:next}:{})});
+              if(!Array.isArray(page?.data))break;
+              found=page.data.find(t=>t.id===latestId);
+              if(found||!page.nextCursor||visited.has(page.nextCursor))break;
+              next=page.nextCursor;visited.add(next);
+            }while(true);
+            if(!found)return unavailable('native_goal_turn_unavailable');
+            turn=found;
+          }
+          const delivered=goal.status==='complete'&&trace?.completion?.turnId===turn.id&&turn.status==='completed';
+          const assignmentStatus=delivered?'complete':goal.status==='active'||goal.status==='complete'&&turn.status==='inProgress'?'running':goal.status==='complete'?'reconciliation_required':'blocked';
+          goalObservation={goalStatus:goal.status,assignmentStatus,goalTelemetry:goal,latestTurnId:turn.id,nativeTurnStatus:turn.status??'unknown',goalTurnIds:ids,...(delivered?{completionTurnId:turn.id}:{}),...(assignmentStatus==='blocked'?{goalReason:'native_goal_'+goal.status}:assignmentStatus==='reconciliation_required'?{goalReason:'native_goal_completion_unverified'}:{})};
+          // Compatibility turnStatus is the assignment result boundary for
+          // Goal requests. The actual observed turn status is retained above.
+          goalTurns=delivered?'completed':assignmentStatus==='running'?'inProgress':'unknown';
+          await checkAuthority();
+          if(await identity()!==retainedOwner)return mismatch;
+        }
         const code=turn.error?.codexErrorInfo;
         const failureCode=typeof code==='string'&&['usageLimitExceeded','sessionBudgetExceeded','apiKeySpendLimitExceeded','projectSpendLimitExceeded','organizationSpendLimitExceeded','gatewaySpendLimitExceeded','rateLimitExceeded'].includes(code)?code:null;
         const items=Array.isArray(turn.items)?turn.items:[];
@@ -283,7 +387,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         // Usage telemetry is best-effort readback, never an execution or
         // delivery prerequisite. Only the direct owner receives these counters.
         const usageTelemetry=r.binding?.id==='member-own'&&thread.path?await readNativeTurnUsage({path:thread.path,threadId:r.threadId,turnId:turn.id,ownerFingerprint:retainedOwner}):null;
-        return {turnId:turn.id,turnStatus:turn.status??'unknown',readback:'native_history_verified',executionEvidence,...(usageTelemetry?{usageTelemetry}:{}),...(failureCode?{failureCode}:{}),output:turn.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
+        return {turnId:anchorTurn.id,turnStatus:goalTurns??turn.status??'unknown',readback:'native_history_verified',executionEvidence,...(goalObservation??{}),...(usageTelemetry?{usageTelemetry}:{}),...(failureCode?{failureCode}:{}),output:turn.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
       });
     }
   });

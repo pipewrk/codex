@@ -14,6 +14,7 @@ import {zstdDecompressSync,gunzipSync} from 'node:zlib';
 import {randomUUID,createHash} from 'node:crypto';
 import {createWorkforceBindingResolver} from '../worker-mcp/workforce-binding.mjs';
 import {createNativeWorker} from '../worker-mcp/native-worker.mjs';
+import {readNativeGoalTrace} from '../worker-mcp/native-goal.mjs';
 import {createMemberWork,createDirectMemberWork,createMemberReceiptStore} from '../worker-mcp/member-work.mjs';
 import {createMemberSessionRunner} from '../worker-mcp/member-session-runner.mjs';
 import {createMemberActivity} from '../worker-mcp/member-activity.mjs';
@@ -42,7 +43,7 @@ const jwt=(claims)=>[Buffer.from(JSON.stringify({alg:'none',typ:'JWT'})).toStrin
 const token=jwt({'https://api.openai.com/auth':{chatgpt_user_id:user,chatgpt_account_id:account,chatgpt_plan_type:'team'}});
 let allowed=true,usageReads=0,modelRequests=0,writeIssued=false,followIssued=false,collaborationIssued=false,collaborationWaitIssued=false;
 const seen=[],violations=[];
-let goalFixtureActive=false,goalModelRequests=0;
+let goalFixtureActive=false,goalModelRequests=0,goalGate=null;
 const goalTriggers=[];
 const server=createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
@@ -68,6 +69,7 @@ const server=createServer(async(req,res)=>{
             // the test; the native goal itself has no turn or token budget.
             if(goalModelRequests>3){violations.push('unexpected inference after scripted completion');res.writeHead(400);return res.end('unexpected synthetic request')}
         }
+        if(goalFixtureActive&&goalModelRequests===2&&goalGate)await goalGate;
         if(!allowed)violations.push('model request after exhaustion');
         if(req.headers.authorization!=='Bearer '+token||req.headers['chatgpt-account-id']!==account)violations.push('model identity mismatch');
         const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -166,7 +168,7 @@ try{
     assert.equal(trusted?.trustStatus,'trusted');
     const {project}=await rpc('project/create',{name:'Native commissioning fixture',roots:[{path:cwd}],idempotencyKey:randomUUID()});
     const caller={issuer:'fixture',subject:'fixture-member'};
-    hookObserver=await createMemberHookObserver({directory:trackedHints,store:createMemberReceiptStore(receipts),worker:createNativeWorker({withRpc:fn=>fn(rpc)}),...caller,isCurrent:()=>true});
+    hookObserver=await createMemberHookObserver({directory:trackedHints,store:createMemberReceiptStore(receipts),worker:createNativeWorker({withRpc:fn=>fn(rpc),readGoalTrace:args=>readNativeGoalTrace({...args,home})}),...caller,isCurrent:()=>true});
     const work=createDirectMemberWork({...caller,hookObserver,withRpc:fn=>fn(async(m,p)=>{const r=await rpc(m,p);if(m==='thread/start')console.log('effective',JSON.stringify({projectId:r.thread.projectId,cwd:r.cwd,provider:r.modelProvider,permission:r.activePermissionProfile,approval:r.approvalPolicy,sandbox:r.sandbox,roots:r.runtimeWorkspaceRoots}));return r}),store:createMemberReceiptStore(receipts),isCurrent:()=>true});
     const requestId=randomUUID();
     const args={requestId,projectId:project.id,brief:'Reply with exactly OK.'};
@@ -374,26 +376,55 @@ try{
     assert.deepEqual(violations,[]);
     console.log('PASS native execution completes when the capture sink is unavailable');
 
-    // Qualify the requested behaviour: continue natively until the objective
-    // is complete, with no imposed token budget or turn count.
-    const goalThread=failure.threadId;
-    const beforeGoalRequests=modelRequests;
-    const paused=(await rpc('thread/goal/set',{threadId:goalThread,origin:'user',objective:'Demonstrate continuation until the synthetic provider verifies completion.',status:'paused'})).goal;
-    assert.equal(paused.status,'paused');assert.equal(paused.tokenBudget,null);
-    assert.equal(modelRequests,beforeGoalRequests);
+    // Exercise the actual member broker Goal lifecycle with the installed
+    // native binary, including an intermediate Stop before completion.
+    const goalStore=createMemberReceiptStore(receipts);
+    const goalWorker=createNativeWorker({withRpc:fn=>fn(rpc),readGoalTrace:args=>readNativeGoalTrace({...args,home})});
+    const goalWork=createDirectMemberWork({...caller,store:goalStore,worker:goalWorker,hookObserver,isCurrent:()=>true});
+    const goalRequestId=randomUUID(),goalArgs={requestId:goalRequestId,projectId:project.id,brief:'Demonstrate native Goal continuation through the original member request until completion is verified.',nativeGoal:true};
+    let releaseGoal;
+    goalGate=new Promise(resolve=>{releaseGoal=resolve});
     goalFixtureActive=true;
-    await rpc('thread/goal/set',{threadId:goalThread,origin:'user',status:'active'});
+    const goalReceipt=(await goalWork.callTool(caller,{name:'member_commission',arguments:goalArgs})).structuredContent;
+    console.log('Goal commission receipt:',JSON.stringify(goalReceipt));
+    assert.equal(goalReceipt.status,'accepted');
+    const goalThread=goalReceipt.threadId;
+    try{
+      await wait(m=>m.method==='turn/completed'&&m.params.threadId===goalThread&&m.params.turn.id===goalReceipt.turnId);
+      await wait(m=>m.method==='turn/started'&&m.params.threadId===goalThread&&m.params.turn.id!==goalReceipt.turnId);
+      const interim=(await goalWork.callTool(caller,{name:'member_result',arguments:{requestId:goalRequestId}})).structuredContent;
+      console.log('Goal intermediate observation:',JSON.stringify({goalStatus:interim.goalStatus,assignmentStatus:interim.assignmentStatus,goalReason:interim.goalReason,turnStatus:interim.turnStatus,latestTurnId:interim.latestTurnId}));
+      assert.equal(interim.assignmentStatus,'running');assert.notEqual(interim.deliveryStatus,'needs_review');
+      assert.equal(interim.turnId,goalReceipt.turnId);
+      assert.equal(await hookObserver.read(goalRequestId),null);
+    }finally{releaseGoal()}
     await wait(m=>m.method==='thread/goal/updated'&&m.params.goal?.threadId===goalThread&&m.params.goal?.status==='complete');
-    const goalTurns=events.filter(m=>m.method==='turn/started'&&m.params.threadId===goalThread&&m.params.turn.id!==failure.turnId);
+    const goalTurns=events.filter(m=>m.method==='turn/started'&&m.params.threadId===goalThread);
     assert.equal(new Set(goalTurns.map(m=>m.params.turn.id)).size,2);
     await wait(m=>m.method==='turn/completed'&&m.params.threadId===goalThread&&m.params.turn.id===goalTurns.at(-1).params.turn.id);
     const finalGoal=(await rpc('thread/goal/get',{threadId:goalThread})).goal;
     assert.equal(finalGoal.status,'complete');assert.equal(finalGoal.tokenBudget,null);
-    console.log('Native goal accounting readback:',JSON.stringify({tokensUsed:finalGoal.tokensUsed,timeUsedSeconds:finalGoal.timeUsedSeconds,tokenBudget:finalGoal.tokenBudget,goalModelRequests,goalTriggers}));
-    // The goal's native progress counter is separate from response usage.
-    // Observe rather than assume the provider's raw total is the goal
-    // accounting unit. Verify the authoritative per-response counters.
+    const observed=(await goalWork.callTool(caller,{name:'member_result',arguments:{requestId:goalRequestId}})).structuredContent;
     const goalRollout=(await rpc('thread/read',{threadId:goalThread,includeTurns:false})).thread.path;
+    const trace=await readNativeGoalTrace({path:goalRollout,threadId:goalThread,turnId:goalReceipt.turnId,requestId:goalRequestId,ownerFingerprint:fingerprint,binding:(await goalStore.read(goalRequestId)).goalBinding,home});
+    console.log('Goal final readback:',JSON.stringify({assignmentStatus:observed.assignmentStatus,goalStatus:observed.goalStatus,goalReason:observed.goalReason,completionTurnId:observed.completionTurnId,trace}));
+    assert.equal(observed.assignmentStatus,'complete');assert.equal(observed.deliveryStatus,'needs_review');
+    assert.equal(observed.turnId,goalReceipt.turnId);assert.equal(observed.completionTurnId,goalTurns.at(-1).params.turn.id);
+    const verifiedHook=await new Promise((resolve,reject)=>{
+      const dir=join(trackedHints,'observed'),name=goalRequestId+'.json';
+      let settled=false;
+      const finish=(e,v)=>{if(settled)return;settled=true;clearTimeout(timer);watcher.close();e?reject(e):resolve(v)};
+      const read=()=>hookObserver.read(goalRequestId).then(v=>{if(v)finish(null,v)}).catch(finish);
+      const watcher=watch(dir,(_event,file)=>{if(file===name)read()});
+      const timer=setTimeout(()=>finish(Error('Goal hook observer timeout')),15000);
+      read();
+    });
+    assert.equal(verifiedHook.completionTurnId,observed.completionTurnId);
+    assert.equal(verifiedHook.turnId,goalReceipt.turnId);
+    assert.equal((await goalWork.callTool(caller,{name:'member_commission',arguments:goalArgs})).structuredContent.turnId,goalReceipt.turnId);
+    assert.equal((await goalWork.callTool(caller,{name:'member_resume',arguments:{requestId:goalRequestId}})).structuredContent.goalStatus,'complete');
+    console.log('Native goal accounting readback:',JSON.stringify({tokensUsed:finalGoal.tokensUsed,timeUsedSeconds:finalGoal.timeUsedSeconds,tokenBudget:finalGoal.tokenBudget,goalModelRequests,goalTriggers}));
+    // Native Goal accounting and provider response usage are distinct.
     const turnIds=new Set(goalTurns.map(m=>m.params.turn.id));
     const usageRecords=(await readFile(goalRollout,'utf8')).split('\n').filter(line=>line.includes('"token_usage_record"')).flatMap(line=>{try{return [JSON.parse(line)]}catch{return []}}).filter(record=>record.type==='token_usage_record'&&record.payload?.thread_id===goalThread&&turnIds.has(record.payload.turn_id));
     const usageByResponse=new Map(usageRecords.map(record=>[record.payload.response_id,record.payload.usage.total_tokens]));
@@ -402,9 +433,7 @@ try{
     assert.equal([...usageByResponse.values()].reduce((a,b)=>a+b,0),180);
     assert.ok(Number.isSafeInteger(finalGoal.tokensUsed)&&finalGoal.tokensUsed>=0);
     assert.equal(goalModelRequests,3);
-    assert.deepEqual(goalTriggers,['goal','goal','goal']);
-    assert.equal((await rpc('thread/goal/clear',{threadId:goalThread,origin:'user'})).cleared,true);
-    assert.equal((await rpc('thread/goal/get',{threadId:goalThread})).goal,null);
+    assert.deepEqual(goalTriggers.slice(1),['goal','goal']);
     assert.deepEqual(violations,[]);
     console.log('PASS native goal without a budget: automatic continuation, native completion tool, usage observed; accounted tokens '+finalGoal.tokensUsed);
 

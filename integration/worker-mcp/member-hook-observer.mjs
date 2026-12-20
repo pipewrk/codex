@@ -47,26 +47,35 @@ export async function createMemberHookObserver({directory,store,worker,issuer,su
    const id=name.slice(0,-5),marker=join(threadDir,name);
    let r=await store.read(id);
    if(!authorised(r)||r.threadId!==hint.threadId||!['submitting','accepted','reconciliation_required'].includes(r.status)){if(isCurrent())await remove(marker);continue}
-   if(r.turnId&&r.turnId!==hint.turnId)continue;
+   if(!r.nativeGoal&&r.turnId&&r.turnId!==hint.turnId)continue;
    const previous=await read(id);
-   if(previous?.turnId===hint.turnId&&terminal.has(previous.turnStatus)){await remove(marker);continue}
+   if((r.nativeGoal?previous?.completionTurnId&&previous?.turnId===r.turnId:previous?.turnId===hint.turnId)&&terminal.has(previous.turnStatus)){await remove(marker);continue}
    let verified=false;
    for(const delay of delays){
     if(delay)await sleep(delay);
     if(stopped||!isCurrent())return;
     r=await store.read(id);
-    if(!authorised(r)||r.threadId!==hint.threadId||r.turnId&&r.turnId!==hint.turnId)break;
-    const binding=JSON.stringify([r.binding,r.workerEvidence,r.projectId,r.threadId,r.turnId??null]);
+    if(!authorised(r)||r.threadId!==hint.threadId||!r.nativeGoal&&r.turnId&&r.turnId!==hint.turnId)break;
+    const binding=JSON.stringify([r.binding,r.workerEvidence,r.projectId,r.threadId,r.turnId??null,r.goalBinding??null]);
     try{
      const result=await worker.result({receipt:r,checkAuthority:async()=>{
       const latest=await store.read(id);
       // The accepted turn may become known while the native result is read.
-      if(!authorised(latest)||JSON.stringify([latest.binding,latest.workerEvidence,latest.projectId,latest.threadId,r.turnId??null])!==binding||latest.turnId&&latest.turnId!==hint.turnId)throw Error('receipt changed');
+      if(!authorised(latest)||JSON.stringify([latest.binding,latest.workerEvidence,latest.projectId,latest.threadId,r.turnId??null,latest.goalBinding??null])!==binding||!r.nativeGoal&&latest.turnId&&latest.turnId!==hint.turnId)throw Error('receipt changed');
      }});
-     if(result.readback!=='native_history_verified'||result.turnId!==hint.turnId||!terminal.has(result.turnStatus))continue;
+     if(result.readback!=='native_history_verified')continue;
      const latest=await store.read(id);
-     if(!authorised(latest)||latest.threadId!==hint.threadId||latest.turnId&&latest.turnId!==hint.turnId)break;
-     await atomic(join(observed,id+'.json'),{schemaVersion:1,requestId:id,threadId:hint.threadId,turnId:hint.turnId,turnStatus:result.turnStatus,readback:'native_history_verified',deliveryStatus:result.turnStatus==='completed'?'needs_review':'failed',...(result.usageTelemetry?{usageTelemetry:result.usageTelemetry}:{}),boundary:hint.boundary,hintId:hint.id,hookObservedAt:hint.observedAt,verifiedAt:now()});
+     if(!authorised(latest)||latest.threadId!==hint.threadId||!r.nativeGoal&&latest.turnId&&latest.turnId!==hint.turnId)break;
+     if(r.nativeGoal){
+      // A Goal retains its original anchor. A subsequent Stop belongs to
+      // this assignment only when native lineage includes that turn.
+      if(result.turnId!==latest.turnId||!result.goalTurnIds?.includes(hint.turnId))continue;
+      if(result.assignmentStatus!=='complete'||result.completionTurnId!==hint.turnId){
+       if(result.latestTurnId!==hint.turnId||result.assignmentStatus==='blocked'){verified=true;break}
+       continue; // Goal may still be completing; do not consume its final hint.
+      }
+     }else if(result.turnId!==hint.turnId||!terminal.has(result.turnStatus))continue;
+     await atomic(join(observed,id+'.json'),{schemaVersion:1,requestId:id,threadId:hint.threadId,turnId:r.nativeGoal?result.turnId:hint.turnId,turnStatus:result.turnStatus,readback:'native_history_verified',deliveryStatus:result.turnStatus==='completed'?'needs_review':'failed',...(r.nativeGoal?{completionTurnId:result.completionTurnId,goalStatus:result.goalStatus,assignmentStatus:result.assignmentStatus,goalTelemetry:result.goalTelemetry}:{}),...(result.usageTelemetry?{usageTelemetry:result.usageTelemetry}:{}),boundary:hint.boundary,hintId:hint.id,hookObservedAt:hint.observedAt,verifiedAt:now()});
      await remove(marker);verified=true;break;
     }catch{ /* read failure is not evidence of nonexecution */ }
    }

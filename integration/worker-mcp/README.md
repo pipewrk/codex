@@ -816,3 +816,33 @@ home and native App Server intact, and link candidate unit files there to the
 installed immutable release. No worker unit or Fedora identity-policy
 projection is currently installed. Keep the two hosts' native App Servers and
 independent model account identities intact.
+
+
+## Native Goal commissioning candidate — 20 December
+
+Direct member commissioning now accepts the explicit `nativeGoal: true`
+lifecycle option. Existing receipts and ordinary callers retain their
+original semantics. A Goal is bound to the original request and native
+project/owner; its first user turn retains the complete brief. The native
+objective carries its request identity, and no token or turn budget is
+introduced. The existing managed policy remains authoritative.
+
+The retained `turnId` is the original anchor. For a Goal, compatibility
+`turnStatus` describes the assignment boundary; `nativeTurnStatus`,
+`latestTurnId`, `goalStatus`, `assignmentStatus`, and `goalTelemetry`
+provide the separate native observations. A final `completionTurnId`
+requires the native update_goal result, exact matching objective, verified
+Goal turn provenance, and completed native history. Intermediate Stop
+hooks retain tracking; the final correlated Stop produces one receipt.
+No human acceptance is inferred. An explicit resume must preserve the
+same native binding and revalidate provider allowance and native scope.
+
+The installed-binary synthetic provider fixture proves a real initial turn,
+an automatic Goal continuation, an intermediate nonterminal result, the
+completion tool, the final correlated hook, duplicate submission suppression
+and completion readback. It observed 60 native Goal tokens and 180 raw
+provider response tokens, which are distinct accounting measures.
+This candidate is not live production acceptance. Remaining work includes
+Goal-aware activity and steering on the actual current turn, recipient
+session propagation, interruption/blocked recovery fixtures, publication
+correlation, installed connector discovery, and a real authorised workload.

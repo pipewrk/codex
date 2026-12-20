@@ -45,10 +45,10 @@ const definitions=[
   tool('member_project_context','Resolve complete governing instruction ancestry for a project in your own native runtime before deciding the assignment. Select a root index for a multi-root project; optional path is relative to that selected root. This is not permission to make changes.',
     {projectId:{type:'string'},rootIndex:{type:'integer',minimum:0,maximum:31},path:{type:'string',minLength:1,maxLength:4096}},['projectId'],true),
   tool('member_commission','Commission an end-to-end outcome in the actual native project, using its ID or taskgraph:<canonical project ID>. '+coordinatorInstructions+' Both assignment intents use the same configured native host execution profile. Use member_project_context for relevant instructions; choose the actual project, not an intermediate checkout. If pre-dispatch capacity is unavailable retain pending work. A follow-up uses a new requestId and continueFrom for the original project, owner and thread; intent can change. Optional shareTaskGraphEvidence publishes only consented metadata.',
-    {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000,description:'Complete delegated outcome, relevant context, actual constraints and acceptance evidence. Explicitly require end-to-end completion and continued independent work, not milestone-only reports. Trust the worker to choose an appropriate approach and resolve related issues.'},requestId:{type:'string',format:'uuid'},taskgraph:taskGraphSchema,executionMode:executionModeSchema,continueFrom:{type:'string',format:'uuid'},shareTaskGraphEvidence:{type:'boolean',description:'Opt this standalone TaskGraph attempt into private Project Pulse metadata publication; defaults to false.'}},['projectId','brief','requestId'],false),
-  tool('member_resume','Resume a pending assignment on its original authorised worker after capacity returns. Never changes its worker or retries an uncertain native submission.',
+    {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000,description:'Complete delegated outcome, relevant context, actual constraints and acceptance evidence. Explicitly require end-to-end completion and continued independent work, not milestone-only reports. Trust the worker to choose an appropriate approach and resolve related issues.'},requestId:{type:'string',format:'uuid'},taskgraph:taskGraphSchema,executionMode:executionModeSchema,continueFrom:{type:'string',format:'uuid'},shareTaskGraphEvidence:{type:'boolean',description:'Opt this standalone TaskGraph attempt into private Project Pulse metadata publication; defaults to false.'},nativeGoal:{type:'boolean',description:'Use the native Goal lifecycle for this assignment, continuing beyond intermediate native turns. No invented token or turn budget. Existing requests retain their original lifecycle.'}},['projectId','brief','requestId'],false),
+  tool('member_resume','Resume a pending assignment or explicitly reactivate its retained paused/blocked native Goal on the original authorised worker after capacity returns. Never changes its worker or retries an uncertain native submission.',
     {requestId:{type:'string',format:'uuid'}},['requestId'],false),
-  tool('member_result','Retrieve the original native turn status, visible result and observed native usage telemetry when available. Completed means that turn ended, not that the assignment is accepted. Compare evidence against the entire brief; if work remains, steer the active worker or continue its original thread. Never treat partial output as completed delivery.',
+  tool('member_result','Retrieve the original native turn or retained native Goal lifecycle, visible result and observed native usage telemetry. For Goal requests turnStatus projects the assignment boundary; nativeTurnStatus is the actual latest native turn. Completed means native delivery was observed, not that the assignment is accepted. Compare evidence against the entire brief; if work remains, steer the active worker or continue its original thread. Never treat partial output as completed delivery.',
     {requestId:{type:'string',format:'uuid'}},['requestId'],true)
 ];
 // Operation receipts, not a task ledger. Private state directory owned by
@@ -59,8 +59,9 @@ export function createMemberReceiptStore(directory,{flockPath='/usr/bin/flock'}=
   const validCandidate=(current,candidate,id)=>{
     if(!current||!candidate||candidate.requestId!==id||!['thread_created','submitting','reconciliation_required','accepted'].includes(candidate.status)||
       !uuid.test(candidate.threadId??''))return false;
-    for(const key of ['issuer','subject','projectId','briefDigest','executionMode','nativePermissionProfile','taskgraph','continuation','binding','accountFingerprint','shareTaskGraphEvidence'])
+    for(const key of ['issuer','subject','projectId','briefDigest','executionMode','nativePermissionProfile','taskgraph','continuation','binding','accountFingerprint','shareTaskGraphEvidence','nativeGoal'])
       if(!same(current[key],candidate[key]))return false;
+    if(current.goalBinding&&(!same(current.goalBinding.objectiveDigest,candidate.goalBinding?.objectiveDigest)||current.goalBinding.createdAt!=null&&!same(current.goalBinding.createdAt,candidate.goalBinding?.createdAt)))return false;
     for(const key of ['ownerFingerprint','projectFingerprint','nativeProjectId'])
       if(!same(current.workerEvidence?.[key],candidate.workerEvidence?.[key]))return false;
     return true;
@@ -108,7 +109,7 @@ export function createMemberReceiptStore(directory,{flockPath='/usr/bin/flock'}=
   };
 }
 const receiptOwner=r=>r.workerEvidence?.ownerFingerprint??r.accountFingerprint;
-const safeReceipt=(r,memberName)=>({...(r.shareTaskGraphEvidence===true&&r.binding?.id==='member-own'?{shareTaskGraphEvidence:true}:{}),executionMode:r.executionMode??'review',nativePermissionProfile:r.nativePermissionProfile??(r.executionMode==='implement'?':workspace':':read-only'),executor:{member:memberName??'unlabelled',...(typeof receiptOwner(r)==='string'&&/^[a-f0-9]{64}$/.test(receiptOwner(r))?{provider:'chatgpt',accountRef:'codex-'+receiptOwner(r).slice(0,12),accountEvidence:r.turnId?'retained_native_dispatch':'native_owner_observed'}:{accountEvidence:'not_observed'})},requestId:r.requestId,...(r.continuation?{continueFrom:r.continuation.requestId}:{}),...(r.nextRequestId?{nextRequestId:r.nextRequestId}:{}),projectId:r.projectId,...(r.workerEvidence?.nativeProjectId?{nativeProjectId:r.workerEvidence.nativeProjectId}:{}),threadId:r.threadId??null,turnId:r.turnId??null,status:r.status,...(r.taskgraph?{taskgraph:r.taskgraph,...(Number.isSafeInteger(r.taskgraphVerifiedAt)?{taskgraphVerifiedAt:r.taskgraphVerifiedAt}:{})}:{}),...(r.status==='pending'?{reason:r.pendingReason,resumable:true}: {})});
+const safeReceipt=(r,memberName)=>({...(r.nativeGoal===true?{nativeGoal:true}:{}),...(r.shareTaskGraphEvidence===true&&r.binding?.id==='member-own'?{shareTaskGraphEvidence:true}:{}),executionMode:r.executionMode??'review',nativePermissionProfile:r.nativePermissionProfile??(r.executionMode==='implement'?':workspace':':read-only'),executor:{member:memberName??'unlabelled',...(typeof receiptOwner(r)==='string'&&/^[a-f0-9]{64}$/.test(receiptOwner(r))?{provider:'chatgpt',accountRef:'codex-'+receiptOwner(r).slice(0,12),accountEvidence:r.turnId?'retained_native_dispatch':'native_owner_observed'}:{accountEvidence:'not_observed'})},requestId:r.requestId,...(r.continuation?{continueFrom:r.continuation.requestId}:{}),...(r.nextRequestId?{nextRequestId:r.nextRequestId}:{}),projectId:r.projectId,...(r.workerEvidence?.nativeProjectId?{nativeProjectId:r.workerEvidence.nativeProjectId}:{}),threadId:r.threadId??null,turnId:r.turnId??null,status:r.status,...(r.taskgraph?{taskgraph:r.taskgraph,...(Number.isSafeInteger(r.taskgraphVerifiedAt)?{taskgraphVerifiedAt:r.taskgraphVerifiedAt}:{})}:{}),...(r.status==='pending'?{reason:r.pendingReason,resumable:true}: {})});
 
 const validWorker=w=>w&&typeof w.execute==='function'&&typeof w.result==='function';
 const validBinding=b=>b&&typeof b.id==='string'&&b.id.length>0&&b.id.length<=128&&typeof b.revision==='string'&&b.revision.length>0&&validWorker(b.worker)&&(b.ownerRef===null||typeof b.ownerRef==='string'&&b.ownerRef.length>0&&b.ownerRef.length<=256);
@@ -140,8 +141,8 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
   const execute=async(caller,initial,brief,{resume=false}={})=>{
     let r=initial;
     const persist=async(status,patch={})=>{
-      const {threadId,turnId,workerEvidence,pendingReason,taskgraphVerifiedAt}=patch;
-      r={...r,...(Number.isSafeInteger(taskgraphVerifiedAt)&&r.taskgraphVerifiedAt==null?{taskgraphVerifiedAt}:{}),...(threadId!==undefined?{threadId}:{}),...(turnId!==undefined?{turnId}:{}),...(workerEvidence!==undefined?{workerEvidence:structuredClone(workerEvidence)}:{}),status};
+      const {threadId,turnId,workerEvidence,pendingReason,taskgraphVerifiedAt,goalBinding}=patch;
+      r={...r,...(Number.isSafeInteger(taskgraphVerifiedAt)&&r.taskgraphVerifiedAt==null?{taskgraphVerifiedAt}:{}),...(threadId!==undefined?{threadId}:{}),...(turnId!==undefined?{turnId}:{}),...(workerEvidence!==undefined?{workerEvidence:structuredClone(workerEvidence)}:{}),...(goalBinding!==undefined?{goalBinding:structuredClone(goalBinding)}:{}),status};
       if(status==='pending'){r.pendingReason=pendingReason;r.pendingBrief=brief;}
       else{delete r.pendingReason;delete r.pendingBrief;}
       await store.save(r);
@@ -163,6 +164,7 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
       // A pending receipt has not attempted native creation. Keep it intact
       // on a transient failure; after any effect intent, require reconciliation.
       if(r.status==='pending')return result({...safeReceipt(r,memberName),error:'resume_unavailable'},true);
+      if(r.nativeGoal&&r.status==='accepted'&&r.turnId)return result({...safeReceipt(r,memberName),error:'native_goal_activation_unconfirmed'},true);
       try{await persist(['checking','bound'].includes(r.status)?'unavailable':'reconciliation_required')}catch{}
     }
     return receiptResult(r);
@@ -204,10 +206,10 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
               observed={...latest,status:'accepted',turnId:output.turnId};await store.save(observed);
             }finally{await release();}
           }
-          const deliveryStatus=output.turnStatus==='completed'?'needs_review':['failed','interrupted','cancelled'].includes(output.turnStatus)?'failed':'not_verified';
+          const deliveryStatus=output.turnStatus==='completed'?'needs_review':output.assignmentStatus==='blocked'?'blocked':['failed','interrupted','cancelled'].includes(output.turnStatus)?'failed':'not_verified';
           let hookObservation;
-          if(hookObserver)try{const h=await hookObserver.read(r.requestId);if(h?.threadId===observed.threadId&&h.turnId===observed.turnId)hookObservation=h}catch{}
-          return result({...safeReceipt(observed,memberName),...(hookObservation?{hookObservation}:{}),turnStatus:output.turnStatus,deliveryStatus,...(output.executionEvidence?{executionEvidence:output.executionEvidence}:{}),...(legacyBinding&&output.usageTelemetry?{usageTelemetry:output.usageTelemetry}:{}),...(output.readback?{readback:output.readback}:{}),...(output.failureCode?{failureCode:output.failureCode}:{}),output:output.output});
+          if(hookObserver)try{const h=await hookObserver.read(r.requestId);if(h?.threadId===observed.threadId&&h.turnId===observed.turnId&&(!observed.nativeGoal||h.completionTurnId===output.completionTurnId))hookObservation=h}catch{}
+          return result({...safeReceipt(observed,memberName),...(hookObservation?{hookObservation}:{}),turnStatus:output.turnStatus,deliveryStatus,...(observed.nativeGoal?Object.fromEntries(['goalStatus','assignmentStatus','goalTelemetry','goalReason','latestTurnId','nativeTurnStatus','completionTurnId','goalTurnIds'].filter(key=>output[key]!==undefined).map(key=>[key,output[key]])):{}),...(output.executionEvidence?{executionEvidence:output.executionEvidence}:{}),...(legacyBinding&&output.usageTelemetry?{usageTelemetry:output.usageTelemetry}:{}),...(output.readback?{readback:output.readback}:{}),...(output.failureCode?{failureCode:output.failureCode}:{}),output:output.output});
         }
         if(name==='member_resume'&&exact(args,['requestId'])&&uuid.test(args.requestId)){
           const release=await store.acquireResume(args.requestId);
@@ -215,28 +217,41 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
           try{
             const r=await store.read(args.requestId);
             if(!r||r.subject!==subject||r.issuer!==issuer)return result({status:'not_found'},true);
+            if(r.nativeGoal&&r.threadId&&r.turnId&&r.goalBinding&&['accepted','reconciliation_required'].includes(r.status)){
+              const route=await checkBinding(caller,r,'commission');
+              if(typeof route.worker.resumeGoal!=='function')return result({...safeReceipt(r,memberName),goalReason:'native_goal_resume_unavailable'},true);
+              const state=await route.worker.resumeGoal({receipt:r,checkAuthority:()=>checkBinding(caller,r,'commission')});
+              return result({...safeReceipt(r,memberName),...(state.goalStatus?{goalStatus:state.goalStatus}:{}),...(state.status!=='accepted'?{goalReason:state.reason??state.status}:{}),goalResumeStatus:state.status},state.status!=='accepted');
+            }
             if(r.status!=='pending')return receiptResult(r);
             if(r.threadId||r.turnId||!r.binding||typeof r.pendingBrief!=='string'||hash(r.pendingBrief)!==r.briefDigest)return result({status:'reconciliation_required'},true);
             return await execute(caller,{...r,binding:normaliseBinding(r.binding)},r.pendingBrief,{resume:true});
           }finally{await release();}
         }
-        if(name!=='member_commission'||(!['projectId','brief','requestId'].every(k=>Object.hasOwn(args,k))||Object.keys(args).some(k=>!['projectId','brief','requestId','taskgraph','executionMode','continueFrom','shareTaskGraphEvidence'].includes(k))||Object.hasOwn(args,'taskgraph')&&!validTaskGraph(args.taskgraph)||Object.hasOwn(args,'executionMode')&&!validExecutionMode(args.executionMode)||Object.hasOwn(args,'shareTaskGraphEvidence')&&(typeof args.shareTaskGraphEvidence!=='boolean'||!legacyBinding||args.shareTaskGraphEvidence&&(!validTaskGraph(args.taskgraph)||!pulseBinding(args.taskgraph)))||Object.hasOwn(args,'continueFrom')&&(!uuid.test(args.continueFrom)||args.continueFrom===args.requestId))||!uuid.test(args.requestId)||!projectId(args.projectId)||typeof args.brief!=='string'||!args.brief.trim()||args.brief.length>16000)
+        if(name!=='member_commission'||(!['projectId','brief','requestId'].every(k=>Object.hasOwn(args,k))||Object.keys(args).some(k=>!['projectId','brief','requestId','taskgraph','executionMode','continueFrom','shareTaskGraphEvidence','nativeGoal'].includes(k))||Object.hasOwn(args,'taskgraph')&&!validTaskGraph(args.taskgraph)||Object.hasOwn(args,'executionMode')&&!validExecutionMode(args.executionMode)||Object.hasOwn(args,'nativeGoal')&&typeof args.nativeGoal!=='boolean'||Object.hasOwn(args,'shareTaskGraphEvidence')&&(typeof args.shareTaskGraphEvidence!=='boolean'||!legacyBinding||args.shareTaskGraphEvidence&&(!validTaskGraph(args.taskgraph)||!pulseBinding(args.taskgraph)))||Object.hasOwn(args,'continueFrom')&&(!uuid.test(args.continueFrom)||args.continueFrom===args.requestId))||!uuid.test(args.requestId)||!projectId(args.projectId)||typeof args.brief!=='string'||!args.brief.trim()||args.brief.length>16000)
           return result({status:'invalid_request'},true);
         const briefDigest=hash(args.brief);
         const previous=await store.read(args.requestId);
         const parent=args.continueFrom?await store.read(args.continueFrom):null;
         const mode=args.executionMode??parent?.executionMode??'review';
-        const replay=p=>p&&p.issuer===issuer&&p.subject===subject&&p.projectId===args.projectId&&p.briefDigest===briefDigest&&(p.executionMode??'review')===mode&&sameTaskGraph(p.taskgraph,args.taskgraph)&&Boolean(p.shareTaskGraphEvidence)===Boolean(args.shareTaskGraphEvidence)&&(p.continuation?.requestId??null)===(args.continueFrom??null)
+        const nativeGoal=args.nativeGoal??Boolean(parent?.nativeGoal);
+        const replay=p=>p&&p.issuer===issuer&&p.subject===subject&&p.projectId===args.projectId&&p.briefDigest===briefDigest&&(p.executionMode??'review')===mode&&sameTaskGraph(p.taskgraph,args.taskgraph)&&Boolean(p.shareTaskGraphEvidence)===Boolean(args.shareTaskGraphEvidence)&&Boolean(p.nativeGoal)===nativeGoal&&(p.continuation?.requestId??null)===(args.continueFrom??null)
           ?receiptResult(p):result({status:'request_conflict'},true);
         if(previous)return replay(previous);
-        const r={issuer,subject,requestId:args.requestId,projectId:args.projectId,briefDigest,executionMode:mode,nativePermissionProfile,...(args.shareTaskGraphEvidence===true?{shareTaskGraphEvidence:true}:{}),...(args.taskgraph?{taskgraph:canonicalTaskGraph(args.taskgraph)}:{}),status:'checking',threadId:null,turnId:null};
+        const r={issuer,subject,requestId:args.requestId,projectId:args.projectId,briefDigest,executionMode:mode,nativePermissionProfile,...(nativeGoal?{nativeGoal:true}:{}),...(args.shareTaskGraphEvidence===true?{shareTaskGraphEvidence:true}:{}),...(args.taskgraph?{taskgraph:canonicalTaskGraph(args.taskgraph)}:{}),status:'checking',threadId:null,turnId:null};
         if(args.continueFrom){
           if(!parent||parent.issuer!==issuer||parent.subject!==subject||parent.projectId!==r.projectId||parent.status!=='accepted'||!parent.threadId||!parent.turnId||!receiptOwner(parent)||!parent.workerEvidence?.projectFingerprint||
             Boolean(parent.taskgraph)!==Boolean(r.taskgraph)||parent.taskgraph&&(parent.taskgraph.projectId!==r.taskgraph.projectId||parent.taskgraph.taskId!==r.taskgraph.taskId))
             return result({status:'continuation_binding_mismatch'},true);
           // Existing participant/native binding remains authoritative.
           const prior={...parent,binding:normaliseBinding(parent.binding)??(legacyBinding?bindingRecord(legacyBinding):null)};
-          await checkBinding(caller,prior,'result');
+          const priorRoute=await checkBinding(caller,prior,'result');
+          let predecessorTurn=parent.turnId;
+          if(parent.nativeGoal){
+            const observed=await priorRoute.worker.result({receipt:parent,checkAuthority:()=>checkBinding(caller,prior,'result')});
+            if(observed.assignmentStatus!=='complete'||!uuid.test(observed.completionTurnId??''))return result({status:'continuation_binding_mismatch',reason:'native_goal_not_complete'},true);
+            predecessorTurn=observed.completionTurnId;
+          }
           // Record the successor before submitting native work. A repeated
           // request is idempotent; concurrent distinct successors may not
           // advance the same predecessor independently.
@@ -254,7 +269,7 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
             const raced=await store.read(r.requestId);
             if(raced)return replay(raced);
             if(latest.nextRequestId!==r.requestId)await store.save({...latest,nextRequestId:r.requestId});
-            Object.assign(r,{binding:prior.binding,workerEvidence:structuredClone(parent.workerEvidence),continuation:{requestId:parent.requestId,threadId:parent.threadId,turnId:parent.turnId}});
+            Object.assign(r,{binding:prior.binding,workerEvidence:structuredClone(parent.workerEvidence),continuation:{requestId:parent.requestId,threadId:parent.threadId,turnId:predecessorTurn,...(parent.nativeGoal?{goalBinding:parent.goalBinding}:{})}});
             if(!await store.claim(r))return replay(await store.read(args.requestId));
           }finally{await release();}
         }else if(!await store.claim(r))return replay(await store.read(args.requestId));
