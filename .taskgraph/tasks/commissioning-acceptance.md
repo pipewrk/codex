@@ -370,3 +370,44 @@ perform authenticated live Goal acceptance; obtain the owner-approved Fedora
 Pocket ID resource URI/hostname/TLS binding and client grant before local
 receiver enrolment and allow/deny acceptance. Do not reuse the Atlas endpoint,
 the Fedora Access issuer or private credentials across hosts.
+
+## 20 December deployment and remaining Fedora enrollment
+
+Pushed adapter source `2771da33f25bbbdaf3efbb82064921d87395ab5a` on
+`federated-workers`. Its isolated stage against the current Atlas native
+0.178.0 binary passed 126/126 adapter tests and the native Goal smoke. Payload
+SHA-256 is
+`53429b20b05af46b5164eab39c6e725a7ba1ed9115d84a6bdfb2ee02577fd481`;
+native binary SHA-256 is
+`b1aa074ea8f77a6851455437270d59072f7005168123d7d9b2dcc99433a98978`.
+
+Installed the pinned shared release helper, `codex-release` publisher account,
+fixed hooks, sudoers allowlist and one-shot systemd template without changing
+the live selector. The first real promotion of `2fab01c7` failed its immediate
+external health check and returned the selector to `68a52ee0`; after rollback,
+all four adapter/session units were active and metadata/anonymous challenge
+readback passed. The revised `2771da33` health hook waits briefly for route
+readiness and emits final status. The same estate template then reported
+`Activated and verified 2771da33`. Live readback: `current` is 2771da33,
+`previous` is 68a52ee0, installed package digest matches the immutable
+receipt, all four services are active, metadata returns 200, and anonymous
+`/mcp` returns 401. Native App Server was not restarted. Authenticated
+connector runtime readback reports online, version 0.178.0, host atlas. Its
+cached tool catalogue still omits `nativeGoal` and host selection, so a real
+authenticated commissioning through the new schema is not yet evidenced.
+
+Strict host-key SSH through the existing `fedora` alias is available to
+`jasonjn`; direct use of Fedora's Tailscale IP correctly failed because that
+IP has no known strict host key, and was not bypassed. Fedora's
+`codex-remote.service` remains active with App Server 0.178.0. Inspection
+found no installed worker receiver or separately registered MCP ingress; its
+existing `fedora-codex-member` unit files in this repository are a private
+Atlas-to-Fedora transport candidate, not a direct client ingress. The shared
+resource `https://codex.realtasia.sg/mcp` still terminates on Atlas. Minimum
+owner action before Fedora enrollment: choose and approve Fedora's direct MCP
+resource URI/FQDN and TLS ingress binding, and grant the existing MCP client
+the corresponding Pocket ID resource permission. Then the worker can install
+the host-local ingress and member broker against `/srv/codex-remote`, its own
+root-owned policy, local receipts and existing App Server. Do not reuse Atlas'
+endpoint, Fedora Access issuer or credentials. No Fedora service or host
+configuration was changed in this turn.

@@ -12,16 +12,25 @@ and historical [findings register](federated-workers-remediation.md).
 | Item | Evidence |
 | --- | --- |
 | Last verified native distribution | Atlas and Fedora applied receipts both name `0.178.0-adee6e0d03922e50-79a3baba57a8`. Fedora's exact per-release JSON receipt agrees. Atlas ingress and Fedora `codex-remote.service` are active; Fedora's managed App Server reports 0.178.0. The current managed binaries on both hosts passed the synthetic native smoke below. |
-| Worker adapter | Atlas `atlas-codex-mcp.service` remains active on immutable adapter release `68a52ee04c2804096469a31256c1f2f260a24fa3` through `/srv/codex/current`; `/opt/codex/worker-mcp/current` is a compatibility selector. Qualified d2a74896 is installed inactive at `/srv/codex/releases/d2a74896006364af5e6fef3c2ee809ca9745fad5`; newer candidate d93eb0f9 is staged only in owner-private release state with a qualification receipt. Fedora has no worker receiver/ingress deployment. |
-| Candidate qualification | Source 58542fa0: 113/113 adapter tests pass. Installed native 0.178.0 synthetic-provider smoke exits 0 on Atlas and Fedora, including native Goal continuation/completion. Fedora skips TaskGraph/Pulse projection because its CLI contract is not installed. No real inference used. |
-| Production readback | Actual authenticated member activity reads for the original own-account dogfood. Prior catalogue refreshed to 30 operations; latest eventWaitMs and standalone shareTaskGraphEvidence arguments still absent in ChatGPT discovery on the 20 December audit. |
+| Worker adapter | Atlas `atlas-codex-mcp.service` is active on immutable release `2771da33f25bbbdaf3efbb82064921d87395ab5a`; `/srv/codex/previous` is `68a52ee04c2804096469a31256c1f2f260a24fa3`. The shared estate publisher and health hooks are installed. Fedora's existing `codex-remote.service` remains its independent native App Server; no Fedora worker MCP receiver or ingress is enrolled. |
+| Candidate qualification | Source 2771da33: 126/126 adapter tests pass. Installed native 0.178.0 synthetic-provider smoke exits 0 on Atlas and Fedora, including native Goal continuation/completion. Fedora skips TaskGraph/Pulse projection because its CLI contract is not installed. No real inference used. |
+| Production readback | Authenticated runtime status reports Atlas online on 0.178.0. The currently exposed ChatGPT connector catalogue still omits `nativeGoal` and explicit host selection, so direct Goal commissioning and Fedora consumer acceptance have not been exercised through that stale client schema. |
 | Evidence publication | Journal/export/import fixtures pass; production exporter at release returned no opted-in records. Coordinator release evidence in Pulse is not an automatically published worker attempt. |
 
-The 58542fa0 Goal and host-local routing source remains an unpromoted worker
-adapter candidate. Its isolated native smoke is qualification evidence, not a
-live production Goal acceptance or independent Fedora ingress. The current
-Atlas adapter's tool schema does not expose `nativeGoal` and its deployed
-member broker source has no native Goal lifecycle implementation.
+The 2771da33 Goal supervision, delegated Goal propagation and release
+publisher are deployed on Atlas. The independent host registry/receiver code
+is available in the source, but Fedora still has no separately registered
+worker MCP ingress or client resource.
+
+The first publisher attempt at 2fab01c7 exercised the real estate lifecycle
+but its immediate health probe failed after restart. The shared template
+restored the prior `68a52ee0` pointer; subsequent old-release health and all
+four units read active. The 2771da33 health hook now gives existing routes a
+brief readiness window and reports final status. The retry promoted through
+the same template and verified the new pointer, 200 resource metadata and
+anonymous 401 MCP challenge. Its qualification receipt records payload SHA-256
+`53429b20b05af46b5164eab39c6e725a7ba1ed9115d84a6bdfb2ee02577fd481`, which
+matches installed bytes. The managed native binary hash remains unchanged.
 
 ## Native package requalification — 20 December 2026
 
