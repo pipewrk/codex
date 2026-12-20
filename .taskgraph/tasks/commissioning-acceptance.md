@@ -105,6 +105,19 @@ continuation, restart/readback, TaskGraph projection, and bounded-goal phases.
 The test output includes synthetic fixtures; this is not a live independent
 member acceptance.
 
+Fedora's installed native CLI is version 0.178.0. The same smoke fixture was
+run against its managed package binary from an archived source bundle at
+commit 98e2d512; it exited 0 and exercised native direct/bound work,
+continuation, verified terminal hook, exact-turn activity, and bounded-goal
+phases. The first invocation through Fedora's interactive wrapper failed
+because the fixture's temporary CODEX_HOME made that wrapper resolve a
+nonexistent package under the fixture home. Rerunning against the service's
+actual immutable managed binary passed. TaskGraph/Pulse hook projection was
+explicitly skipped on Fedora because neither `/usr/local/bin/tg` nor
+`/opt/taskgraph/current` is installed there. The archived source/dependencies
+were removed from Fedora's cache after the run. Fedora's existing
+`codex-remote.service` remained active throughout.
+
 The receiver test now uses the real `createWorkerMcpHttp` listener and
 `createPocketIdAuthenticator`, with an ephemeral signed fixture token and
 UserInfo response. It verifies host transport forwards the original bearer,
@@ -113,12 +126,14 @@ the member tool is not invoked on denial. Host-route tests also preserve the
 deployed Atlas-local `atlas-local:<username>` receipt binding across the new
 generic local route representation. The protected production host-pin
 database was not opened: this Unix account received EACCES reading its parent
-directory. Compatibility is covered from the deployed bcf43ab0 source, not
+directory. Compatibility is covered from the deployed 907479b7 source, not
 from private receipt contents.
 
-Live inventory remains incomplete. Atlas currently serves immutable release
-`bcf43ab07825c10ddd0d7fc59c33bea2d1e08e41`; its ingress and Jason member
-broker are active. Fedora's `codex-remote.service` remains the existing native
+Live inventory remains incomplete. The first readback observed Atlas on
+`bcf43ab07825c10ddd0d7fc59c33bea2d1e08e41`; after subsequent committed
+native-profile work, the post-push readback observed the ingress and Jason
+member broker active on `907479b74895daac44cb4e98e7ce9b83150275b8`. Fedora's
+`codex-remote.service` remains the existing native
 user daemon. There is no Fedora worker release, root-owned identity policy,
 host route, member receiver unit, or independent MCP ingress. Atlas
 `/etc/atlas-codex/hosts.json` is absent. Termix reports one infrastructure
@@ -127,6 +142,14 @@ The enabled OPKSSH plugin is 1.0.4 with no CLI commands, and the native hosts
 CLI offers only password/key/credential/agent/none auth types. Therefore there
 is no commissioned Fedora connection ID to bind as `connectionRef`; do not
 reuse an Atlas connection or create an authType=none/key placeholder.
+The documented `termix hosts import` route (native `POST /host/bulk-import`)
+was tried with one secret-free `authType=opkssh` Fedora profile. Termix
+returned HTTP 307 and no connection was created; authenticated readback still
+shows exactly three Atlas records. The current CLI identity is an admin
+session. The logged-out browser UI showed the normal SSO login screen, so no
+interactive profile/certificate enrolment was performed. The plugin API root
+GET returned 404 and the installed plugin has no CLI commands. Do not follow
+an undocumented redirect or switch to the unsupported host-create auth types.
 
 Estate policy keeps the `codex.realtasia.sg` OAuth/TLS ingress on Atlas and
 the private wildcard on Atlas. No separately supported Fedora client endpoint
@@ -137,3 +160,11 @@ its local identity projection/member broker/hooks, and client endpoint/TLS
 remain deployment blockers pending a native Termix OPKSSH connection and
 supported existing ingress/resource binding. No runtime was changed in this
 qualification.
+
+The reviewed source is committed and pushed as
+`98e2d512e08d982fa8d64e40a6597546eee1f186`. After push, readback showed the
+Atlas MCP active on immutable release
+`907479b74895daac44cb4e98e7ce9b83150275b8`; the new source revision is not
+deployed. No rollback was needed. Keep `907479b7` as the current known-good
+release until Fedora registration and client-ingress binding are resolved and
+a quiescent adapter promotion is qualified.
