@@ -42,6 +42,8 @@ const jwt=(claims)=>[Buffer.from(JSON.stringify({alg:'none',typ:'JWT'})).toStrin
 const token=jwt({'https://api.openai.com/auth':{chatgpt_user_id:user,chatgpt_account_id:account,chatgpt_plan_type:'team'}});
 let allowed=true,usageReads=0,modelRequests=0,writeIssued=false,followIssued=false,collaborationIssued=false,collaborationWaitIssued=false;
 const seen=[],violations=[];
+let goalFixtureActive=false,goalModelRequests=0;
+const goalTriggers=[];
 const server=createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
     if(path.endsWith('/usage')&&req.method==='GET'){
@@ -58,6 +60,12 @@ const server=createServer(async(req,res)=>{
     }
     if(path.endsWith('/responses')&&req.method==='POST'){
         modelRequests++;
+        if(goalFixtureActive){
+            goalModelRequests++;
+            try{goalTriggers.push(JSON.parse(req.headers['x-codex-turn-metadata']??'{}').turn_trigger)}catch{}
+            // Independent fixture safety bound. No actual inference credentials.
+            if(goalModelRequests>4){violations.push('unexpected goal continuation beyond fixture bound');res.writeHead(400);return res.end('fixture continuation limit')}
+        }
         if(!allowed)violations.push('model request after exhaustion');
         if(req.headers.authorization!=='Bearer '+token||req.headers['chatgpt-account-id']!==account)violations.push('model identity mismatch');
         const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -77,7 +85,7 @@ const server=createServer(async(req,res)=>{
         const events=[
             {type:'response.created',response:{id}},
             {type:'response.output_item.done',item:shouldWrite||shouldFollow||shouldCollaborate||shouldCollaborateWait?{type:'function_call',name:'exec_command',call_id:shouldCollaborateWait?'fixture-collaboration-wait':shouldCollaborate?'fixture-collaboration':shouldFollow?'fixture-follow':'fixture-write',arguments:JSON.stringify({cmd:shouldCollaborateWait?'sleep 6; printf -- -verified >> collaboration.txt':shouldCollaborate?'printf collaboration > collaboration.txt':shouldFollow?'printf -- -continued >> delivered.txt':'printf delivery-verified > delivered.txt',workdir:cwd,login:false})}:{type:'message',role:'assistant',id:'msg-'+id,content:[{type:'output_text',text:'OK'}]}},
-            {type:'response.completed',response:{id,usage:{input_tokens:0,input_tokens_details:null,output_tokens:0,output_tokens_details:null,total_tokens:0}}}
+            {type:'response.completed',response:{id,usage:{input_tokens:goalFixtureActive?40:0,input_tokens_details:null,output_tokens:goalFixtureActive?20:0,output_tokens_details:null,total_tokens:goalFixtureActive?60:0}}}
         ];
         res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
         return res.end(events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''));
@@ -95,7 +103,7 @@ await writeFile(join(home,'config.toml'),[
     // Distinct loopback origins exercise the native independent destination
     // check after successful workspace discovery, without real backend traffic.
     'chatgpt_base_url = "'+url+'"','openai_base_url = "'+url.replace('127.0.0.1','localhost')+'/backend-api/codex"',
-    '[features]','runtime_agent_instances = false','hooks = true',''
+    '[features]','runtime_agent_instances = false','hooks = true','goals = true','[goals]','max_goal_token_budget = 100',''
 ].join('\n'),{mode:0o600});
 const app=spawn(binary,['app-server','--listen','stdio://'],{cwd,env:{
     PATH:'/usr/local/bin:/usr/bin:/bin',HOME:home,CODEX_HOME:home,LANG:'C.UTF-8',
@@ -363,6 +371,32 @@ try{
     await chmod(hints,0o700);
     assert.deepEqual(violations,[]);
     console.log('PASS native execution completes when the capture sink is unavailable');
+
+    // Native Goals, not an adapter retry loop. Work on the already
+    // materialised disposable thread, with a native configured ceiling.
+    const goalThread=failure.threadId;
+    const beforeGoalRequests=modelRequests;
+    await assert.rejects(rpc('thread/goal/set',{threadId:goalThread,objective:'Oversized fixture goal',status:'paused',tokenBudget:101}),/maximum allowed goal token budget/);
+    const paused=(await rpc('thread/goal/set',{threadId:goalThread,origin:'user',objective:'Bounded fixture goal: demonstrate native continuation through two responses.',status:'paused',tokenBudget:100})).goal;
+    assert.equal(paused.status,'paused');assert.equal(paused.tokenBudget,100);
+    assert.equal(modelRequests,beforeGoalRequests);
+    goalFixtureActive=true;
+    await rpc('thread/goal/set',{threadId:goalThread,origin:'user',status:'active'});
+    await wait(m=>m.method==='thread/goal/updated'&&m.params.goal?.threadId===goalThread&&m.params.goal?.status==='budgetLimited');
+    const finalGoal=(await rpc('thread/goal/get',{threadId:goalThread})).goal;
+    assert.equal(finalGoal.status,'budgetLimited');assert.equal(finalGoal.tokenBudget,100);
+    assert.ok(finalGoal.tokensUsed>=100);
+    assert.equal(goalModelRequests,2);
+    assert.deepEqual(goalTriggers,['goal','goal']);
+    const goalTurns=events.filter(m=>m.method==='turn/started'&&m.params.threadId===goalThread&&m.params.turn.id!==failure.turnId);
+    assert.equal(new Set(goalTurns.map(m=>m.params.turn.id)).size,2);
+    await wait(m=>m.method==='turn/completed'&&m.params.threadId===goalThread&&m.params.turn.id===goalTurns.at(-1).params.turn.id);
+    assert.equal((await rpc('thread/goal/get',{threadId:goalThread})).goal.status,'budgetLimited');
+    assert.equal((await rpc('thread/goal/clear',{threadId:goalThread})).cleared,true);
+    assert.equal((await rpc('thread/goal/get',{threadId:goalThread})).goal,null);
+    assert.deepEqual(violations,[]);
+    console.log('PASS native paused goal, two automatic continuation turns, enforced configured ceiling and budget-limited stop; accounted tokens '+finalGoal.tokensUsed);
+
 
 
 }catch(error){

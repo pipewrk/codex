@@ -21,7 +21,7 @@ async function startLockHolder(directory,requestId){
  }
  child.kill('SIGKILL');throw Error('lock holder did not acquire the kernel lock');
 }
-async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placement=false,lostReply=false,historyMode='match',nativePermissionProfile=':workspace'}={}){
+async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placement=false,lostReply=false,historyMode='match',nativePermissionProfile=':workspace',staleResumeProfile=false,denySettings=false}={}){
  const dir=await mkdtemp(join(tmpdir(),'member-work-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const store=createMemberReceiptStore(dir),threadId=randomUUID(),turnId=randomUUID(),calls=[];
  let identity='account-a',userId='user-a',entitled=allowed,submitted=null,profile=null,prompt=null,resumed=false;
@@ -34,8 +34,10 @@ async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placemen
    case 'account/rateLimits/read':if(params.threadId&&submitted&&!resumed)throw Error('thread not found: cold thread');return {accountId:identity,ordinaryUsageAllowed:entitled,rateLimits:{spendControlReached:false}};
    case 'project/list':return {data:[{id:'p',name:'Project',roots:[{path:roots[0]}]}]};
    case 'project/read':return {project:{id:'p',roots:[{path:roots[0]}]}};
+   case 'thread/goal/get':return {goal:null};
+   case 'thread/settings/update':if(denySettings)throw Error('managed policy denied');profile=params.permissions;staleResumeProfile=false;return {};
    case 'thread/resume':resumed=true;assert.equal(params.threadId,threadId);
-   case 'thread/start':profile=params.permissions;if(change)identity='account-b';return {thread:{id:threadId,projectId:'p'},cwd:roots[0],modelProvider:'openai',activePermissionProfile:{id:scopeMismatch?':read-only':profile},approvalPolicy:'never',sandbox:profile===':danger-full-access'?{type:'dangerFullAccess'}:profile===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:roots};
+   case 'thread/start':profile=resumed&&staleResumeProfile?':workspace':params.permissions;if(change)identity='account-b';return {thread:{id:threadId,projectId:'p'},cwd:roots[0],modelProvider:'openai',activePermissionProfile:{id:scopeMismatch?':read-only':profile},approvalPolicy:'never',sandbox:profile===':danger-full-access'?{type:'dangerFullAccess'}:profile===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:roots};
    case 'turn/start':{submitted=params.clientUserMessageId;prompt=params.input[0].text;const id=history.length?randomUUID():turnId;history.unshift({id,clientTurnId:submitted,status:'completed',items:[{type:'agentMessage',text:'audit result'},{type:'commandExecution',exitCode:0}]});if(lostReply)throw Error('lost submission response');return {turn:{id}};}
    case 'thread/read':return {thread:{id:threadId,projectId:'p',status:{type:'notLoaded'}}};
    case 'thread/turns/list':{
@@ -389,4 +391,22 @@ test('commission catalogue gives coordinators whole-outcome guidance without rol
  assert.match(commission.inputSchema.properties.executionMode.description,/not native permissions/);
  assert.match(tools.find(t=>t.name==='member_result').description,/not that the assignment is accepted/);
  assert.equal((await f.work.listTools({...caller,subject:'other'})).tools.length,0);
+});
+
+
+test('loaded continuation applies authorised native settings and verifies readback instead of falling back to stale sandbox',async t=>{
+ const f=await fixture(t,{nativePermissionProfile:':danger-full-access',staleResumeProfile:true});
+ const first=(await f.commission()).structuredContent;
+ const next=(await f.work.callTool(caller,{name:'member_commission',arguments:{...f.args,requestId:randomUUID(),continueFrom:f.args.requestId,brief:'Complete delivery'}})).structuredContent;
+ assert.equal(next.status,'accepted');assert.equal(next.threadId,first.threadId);
+ assert.equal(f.profile(),':danger-full-access');
+ assert.equal(f.calls.filter(c=>c==='thread/settings/update').length,1);
+ assert.equal(f.calls.filter(c=>c==='turn/start').length,2);
+});
+test('native settings denial preserves original thread and does not start an incorrectly scoped turn',async t=>{
+ const f=await fixture(t,{nativePermissionProfile:':danger-full-access',staleResumeProfile:true,denySettings:true});
+ await f.commission();
+ const next=(await f.work.callTool(caller,{name:'member_commission',arguments:{...f.args,requestId:randomUUID(),continueFrom:f.args.requestId,brief:'Complete delivery'}})).structuredContent;
+ assert.equal(next.status,'effective_scope_mismatch');
+ assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
 });
