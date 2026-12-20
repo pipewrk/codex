@@ -79,6 +79,14 @@ def create(build, digest):
         "qualified_at": datetime.now(timezone.utc).isoformat(),
         "checks": results,
     }
+    native_source = build / "native-build-source-revision"
+    if native_source.is_file():
+        original = native_source.read_text().strip()
+        reused = (build / "reused-receipt-sha256").read_text().strip()
+        retained = (build / "reused-package-sha256").read_text().strip()
+        require(COMMIT.fullmatch(original) and HEX.fullmatch(reused) and retained == digest,
+                "Invalid reused native package provenance")
+        data.update(native_build_source_revision=original, reused_receipt_sha256=reused)
     (build / "qualification.json").write_text(json.dumps(data, indent=2) + "\n")
 
 def verify(path, digest, profile):
@@ -91,6 +99,10 @@ def verify(path, digest, profile):
     if mode == "qualified":
         require(COMMIT.fullmatch(data.get("source_revision", "")), "Invalid source revision")
         require(HEX.fullmatch(data.get("qualification_fingerprint", "")), "Invalid qualification fingerprint")
+        if "native_build_source_revision" in data or "reused_receipt_sha256" in data:
+            require(COMMIT.fullmatch(data.get("native_build_source_revision", "")) and
+                    HEX.fullmatch(data.get("reused_receipt_sha256", "")),
+                    "Invalid reused native package provenance")
         required = CHECKS | GUARDIAN_CHECK if data["schema_version"] >= 2 else CHECKS
         if data["schema_version"] >= 3:
             required = required | WORKER_CHECK

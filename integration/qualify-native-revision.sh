@@ -40,15 +40,29 @@ if [[ $(cat "$state/last-qualified-source" 2>/dev/null || :) == "$fingerprint" &
     exit 0
 fi
 printf 'Qualifying merged revision %s\n' "$revision"
-# Use the same fast native development profile and cache for tests and the
-# candidate. Embed the final stripped bwrap digest as upstream release CI does.
-cargo build --locked --profile dev --bin bwrap
-out="$work/codex-rs/target/debug"
 build=$(mktemp -d "$state/builds-${revision:0:12}.XXXXXXXX")
 printf '%s\n' "$revision" > "$build/source-revision"
 printf '%s\n' "$fingerprint" > "$build/qualification-fingerprint"
 printf '%s\n' "$build_fingerprint" > "$build/build-inputs.txt"
 cp "$here/features.toml" "$build/features.toml"
+source "$here/package-manifest.sh"
+# Adapter/test changes must not manufacture a new native package or force
+# workers to checkpoint. Reuse only the exact retained, receipt-verified
+# package and native test evidence when native build inputs are unchanged.
+# Current adapter/transport tests and executable smokes still run below.
+if [[ ! -f "$state/real-account-qualification.request" ]] &&
+   python3 "$here/native-package-reuse.py" "$work" "$revision" "$state" "$build"; then
+    retained=$(realpath "$build/package")
+    expected=$(cat "$build/reused-package-sha256")
+    [[ $(package_sha256 "$retained") == "$expected" ]] || {
+        echo 'Retained native payload digest mismatch; refusing qualification' >&2; exit 1;
+    }
+    echo "Requalifying unchanged native package $expected"
+else
+# Use the same fast native development profile and cache for tests and the
+# candidate. Embed the final stripped bwrap digest as upstream release CI does.
+cargo build --locked --profile dev --bin bwrap
+out="$work/codex-rs/target/debug"
 cp "$out/bwrap" "$build/bwrap"
 strip --strip-debug --strip-unneeded "$build/bwrap"
 export CODEX_BWRAP_SHA256="$(sha256sum "$build/bwrap" | cut -d' ' -f1)"
@@ -100,6 +114,8 @@ python3 scripts/build_codex_package.py --target x86_64-unknown-linux-gnu --cargo
     --package-dir "$build/package" --entrypoint-bin "$out/codex" \
     --exec-server-bin "$out/codex-exec-server" --code-mode-host-bin "$out/codex-code-mode-host" \
     --bwrap-bin "$build/bwrap" --strip all --strip-tool /usr/bin/strip
+fi
+cd "$work"
 node "$here/tests/native-runtime-smoke.mjs" "$build/package/bin/codex" | tee "$build/package-smoke.log"
 test "$(grep -c '^PASS ' "$build/package-smoke.log")" = 6
 node "$here/tests/ordinary-worker-native-smoke.mjs" "$build/package/bin/codex" | tee "$build/ordinary-worker-native-smoke.log"
@@ -117,6 +133,11 @@ python3 "$here/audit-features.py" "$build/package/bin/codex" "$build/features.to
 # offline host must not delay publishing the verified Atlas candidate.
 source "$here/package-manifest.sh"
 digest=$(package_sha256 "$build/package")
+if [[ -f "$build/reused-package-sha256" ]]; then
+    [[ "$digest" == "$(cat "$build/reused-package-sha256")" ]] || {
+        echo 'Retained native payload changed during qualification' >&2; exit 1;
+    }
+fi
 python3 "$here/qualification-receipt.py" create "$build" "$digest"
 "$here/publish-native-package.sh" "$build/package" "$build/qualification.json"
 printf '%s\n' "$fingerprint" > "$state/last-qualified-source.new"
