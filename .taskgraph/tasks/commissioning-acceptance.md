@@ -260,3 +260,41 @@ DNS, TLS, OAuth, Access or Termix registrations speculatively. Atlas native
 Goal production acceptance also remains pending promotion of source 58542fa0
 as an immutable worker adapter release and a real authenticated owner request;
 the native 0.178.0 package qualification alone does not activate that code.
+
+20 December — Coordinator service-home handoff. Atlas migration completed
+without adapter or daemon restart. `/srv/codex/releases` is physical,
+`/srv/codex/current` is relative, all 36 prior releases and hook compatibility
+paths remain, and 13 custom units plus four drop-ins are authoritative under
+the service home. The four serving PIDs are unchanged; authenticated
+`runtime_status` is online and anonymous HTTP returns 401. Source commit
+[d2a74896](https://github.com/pipewrk/codex/commit/d2a74896006364af5e6fef3c2ee809ca9745fad5)
+aligns unit/hook paths and adds pinned isolated staging. Its immutable
+candidate is installed inactive at
+`/srv/codex/releases/d2a74896006364af5e6fef3c2ee809ca9745fad5`, with
+qualification receipt
+`/srv/codex/config/release-evidence/d2a74896006364af5e6fef3c2ee809ca9745fad5.json`.
+Coordinator evidence: 113/113 adapter tests, all nine native synthetic smoke
+checks, payload SHA-256
+`cefad1009f0cca0ac7a367c4d613baf2f2ca75b5a6c1ddac83fcf876783b665a`, and
+seven disposable estate-template promotion scenarios passed. Release
+`68a52ee0` remains serving. No activation was performed here.
+
+The remaining adapter delivery boundary is shared-template non-root deploy
+authority, trusted lifecycle/health hooks, cold-start and actual
+rollback/consumer qualification. Coordinate with the estate owner before
+overlapping activation; retain current serving release until those existing
+release norms qualify the candidate. A new maintenance checkpoint names Codex
+release `0.178.0-fb9f6950a0fff1fc-79a3baba57a8`; its post-update receipts and
+runtime state were not read back after that checkpoint, as directed. Do not
+restart or update Codex during that operation.
+
+Independent Fedora ingress and real Goal acceptance remain open. No approved
+direct Fedora OAuth resource/hostname/TLS mapping has been supplied; the
+existing Pocket ID resource remains Atlas-bound, and the shared Fedora Access
+issuer does not satisfy its bearer audience contract. The next owner action
+for Fedora is to approve the exact direct MCP resource URI and hostname/TLS
+binding plus its Pocket ID worker-scope client grant. Once provided, enroll
+the receiver under `/srv/codex-remote` without disturbing the personal daemon
+or creating a second App Server. Resume live authenticated Goal acceptance
+only after the qualified d2a74896 adapter candidate is safely promoted and
+read back.
