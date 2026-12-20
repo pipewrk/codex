@@ -14,7 +14,14 @@ await mkdir(directory,{mode:0o700});
 const path=join(homedir(),'.codex/hooks.json');
 const capture=await realpath(join(dirname(fileURLToPath(import.meta.url)),'native-hook-hint.mjs'));
 // Fixed installed release and member-owned path, no hook input controls command.
-if(!capture.startsWith('/opt/codex/worker-mcp/releases/')||!/^[a-f0-9]{40}$/.test(capture.split('/').at(-2))||capture.split('/').at(-1)!=='native-hook-hint.mjs')throw Error('immutable installed hook required');
+const releaseDirectory=dirname(capture),releaseRoot=dirname(releaseDirectory);
+// Existing hook commands retain their exact trusted spelling; new enrolments
+// may resolve to the canonical estate release directory after relocation.
+if(!['/srv/codex/releases','/srv/codex-remote/releases','/opt/codex/worker-mcp/releases'].includes(releaseRoot)||!/^[a-f0-9]{40}$/.test(releaseDirectory.split('/').at(-1))||capture.split('/').at(-1)!=='native-hook-hint.mjs')throw Error('immutable installed hook required');
+for(const path of [releaseRoot,releaseDirectory,capture]){
+ const entry=await lstat(path);
+ if(entry.uid!==0||entry.mode&0o022)throw Error('untrusted installed hook release');
+}
 const command='/usr/bin/node '+capture+' '+directory+' --tracked-only';
 const declaration={hooks:Object.fromEntries(['Stop','Interrupt'].map(event=>[event,[{hooks:[{type:'command',command,timeout:3,onFailure:'continue'}]}]]))};
 let created=false;

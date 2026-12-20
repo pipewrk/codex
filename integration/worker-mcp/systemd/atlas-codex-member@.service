@@ -6,7 +6,7 @@ After=atlas-codex-member@%i.socket
 [Service]
 Type=simple
 User=%i
-WorkingDirectory=/opt/codex/worker-mcp/current
+WorkingDirectory=/srv/codex/current
 ExecStart=/usr/bin/node estate-member.mjs
 NoNewPrivileges=yes
 ProtectSystem=strict
