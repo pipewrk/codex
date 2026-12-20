@@ -768,32 +768,51 @@ member's own hooks.json, retain private observations and reconcile its
 native trust state. Never remove unrelated hook entries.
 
 
-### Single-ingress host routing (Atlas and Fedora)
+### Host-local and cross-host routing (Atlas and Fedora)
 
-The public resource remains codex.realtasia.sg/mcp. Stable infrastructure
-hostId uses the same atlas/fedora naming as Termix; connectionRef is a
-separate opaque transport reference, not a numeric Termix connection ID or
-an additional identity grant. An owner-controlled hosts.json maps only
-explicitly enrolled Pocket ID subjects to fixed private receiving endpoints.
-The receiving host uses a root-owned projection of the identity policy with
-its actual Unix identity and independently verifies the original resource
-bearer. The initial Fedora receiver is direct owner work only; runner and
-cross-member grants are not forwarded. It listens only on its existing
-Tailscale IPv4 address, with the Atlas peer restricted at the socket and
-application layer; no external ingress or new SSH credential.
+Stable infrastructure `hostId` uses the same `atlas`/`fedora` naming as
+Termix. For remote routes, `connectionRef` carries the member's numeric
+Termix connection ID separately from the fixed private receiving address and
+port; a local route has no remote connection reference. This is not an
+additional identity grant. Each installed
+ingress defaults to its configured local infrastructure ID (Atlas remains the
+backward-compatible default). Its owner-controlled `hosts.json` maps only
+subjects in that host's root-owned identity policy to fixed private receiving
+endpoints. The receiving member broker independently verifies the original
+resource bearer and its local Unix identity. The candidate Fedora member
+receiver unit is restricted to Atlas's Tailnet address; that unit is not
+currently installed. Runner and cross-member grants are not forwarded.
 
-member_hosts reports registered hosts, not live health. Direct native tools
-accept optional hostId, defaulting to Atlas; member_projects selects the
-actual host catalogue. Commissioning durably pins the original request to
+The source supports a host-local ingress process when installed with
+`CODEX_INFRASTRUCTURE_ID=fedora`, its own identity policy, local member
+brokers, private state directory and route projection. This does not create a
+direct Fedora client endpoint. The deployed OAuth resource and TLS ingress
+remain `codex.realtasia.sg/mcp` on Atlas; no separate Fedora endpoint or
+supported failover ingress is currently commissioned. Fedora cannot currently
+serve client requests independently when Atlas is unavailable. Do not publish
+or advertise the Tailnet member-broker listener as a user MCP endpoint.
+
+`member_hosts` reports registered hosts, not live health. Direct native tools
+accept optional `hostId`, defaulting to the current ingress host (Atlas for
+the existing resource); `member_projects` selects the actual host catalogue.
+Commissioning durably pins the original request to
 its host and connection before dispatch. Subsequent result, resume, activity
 and continuation inherit the pin. Existing unindexed requests belong to
 Atlas; an explicit new remote commission reconciles that legacy namespace
 before placement. A conflicting host, changed connection, offline broker or
 lost response never switches execution. Workforce session routes remain
 local to Atlas. Caller-selected URLs or credentials are not supported.
+Atlas-local receipts retain the deployed `atlas-local:<username>` pin value
+for upgrade continuity; other local hosts use a stable host-local binding
+that is separate from numeric remote Termix connection records. The
+`host-receiver.test.mjs` test exercises the real MCP HTTP server, a signed
+fixture access token through the receiver's Pocket ID verifier, bad-token
+denial, and retained-pin recovery after reopening its SQLite database.
 
 The private receiver reuses the existing member broker and enrolment script.
 It is an immutable adapter release with host-local receipts and hook state.
-The service home on Fedora remains /srv/codex-remote; the unit files live in
-its systemd directory as links to the installed immutable release. Keep
-both native App Servers and the independent model account identities intact.
+If a Fedora worker service is commissioned, keep the existing /srv/codex-remote
+home and native App Server intact, and link candidate unit files there to the
+installed immutable release. No worker unit or Fedora identity-policy
+projection is currently installed. Keep the two hosts' native App Servers and
+independent model account identities intact.

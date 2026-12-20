@@ -16,7 +16,10 @@ const isCurrent=()=>currentIdentityPolicy(policy);
 const auth=createPocketIdAuthenticator({policy,isCurrent});
 const authority=new URL(resource);
 const local=createWorkforceRequests({databasePath:join(process.env.STATE_DIRECTORY,'work-requests.sqlite'),policy,isCurrent});
-const routes=loadHostRoutes(policy),pins=createHostPins(join(process.env.STATE_DIRECTORY,'host-pins.sqlite'));
+// Each installed host owns its own infrastructure identity and route projection.
+// Atlas is the backward-compatible default; no remote identity policy is shared.
+const localHostId=process.env.CODEX_INFRASTRUCTURE_ID??'atlas';
+const routes=loadHostRoutes(policy,undefined,{localHostId}),pins=createHostPins(join(process.env.STATE_DIRECTORY,'host-pins.sqlite'));
 const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate:auth,maxRequestBytes:1024*1024,
  validateRequest:req=>{
    if(req.headers.host!==authority.host&&req.headers.host!==authority.host+':443')return {status:404,error:'not_found'};
@@ -24,7 +27,7 @@ const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate:auth,maxRe
  },
  prepareTools:(caller,token)=>{
    const member=memberForSubject(policy,caller.subject);
-   return member?composeIngressTools(local,hostAwareBroker({caller,token,member,atlas:brokerTools({socketPath:brokerSocket(member),token}),routes,pins})):null;
+   return member?composeIngressTools(local,hostAwareBroker({caller,token,member,atlas:brokerTools({socketPath:brokerSocket(member),token}),routes,pins,localHostId})):null;
  }});
 server.requestTimeout=operations.requestTimeoutMs;
 server.headersTimeout=operations.headersTimeoutMs;

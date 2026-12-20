@@ -12,22 +12,22 @@ const host=/^[a-z][a-z0-9-]{0,63}$/;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const direct=new Set(['runtime_status','account_usage','member_projects','member_project_context','member_commission','member_resume','member_result','member_activity','member_steer']);
 const fail=(status,reason,hostId)=>({structuredContent:{status,reason,...(hostId?{hostId}:{})},content:[{type:'text',text:JSON.stringify({status,reason,...(hostId?{hostId}:{})})}],isError:true});
-export function parseHostRoutes(bytes,policy){
+export function parseHostRoutes(bytes,policy,{localHostId='atlas'}={}){
  const cfg=JSON.parse(bytes);
- if(cfg?.schemaVersion!==1||!Array.isArray(cfg.routes)||cfg.routes.length>128)throw Error('invalid host configuration');
+ if(!host.test(localHostId)||cfg?.schemaVersion!==1||!Array.isArray(cfg.routes)||cfg.routes.length>128)throw Error('invalid host configuration');
  const subjects=new Set(policy.members.map(m=>m.subject)),seen=new Set(),routes=[];
  for(const r of cfg.routes){
-  if(!r||Object.keys(r).sort().join(',')!=='address,connectionRef,hostId,port,subject'||!host.test(r.hostId)||r.hostId==='atlas'||!subjects.has(r.subject)||typeof r.connectionRef!=='string'||!/^[a-zA-Z0-9._:-]{1,128}$/.test(r.connectionRef)||isIP(r.address)!==4||!/^100\./.test(r.address)||Number(r.address.split('.')[1])<64||Number(r.address.split('.')[1])>127||!Number.isSafeInteger(r.port)||r.port<1024||r.port>65535)throw Error('invalid remote host route');
+  if(!r||Object.keys(r).sort().join(',')!=='address,connectionRef,hostId,port,subject'||!host.test(r.hostId)||r.hostId===localHostId||!subjects.has(r.subject)||!Number.isSafeInteger(r.connectionRef)||r.connectionRef<1||isIP(r.address)!==4||!/^100\./.test(r.address)||Number(r.address.split('.')[1])<64||Number(r.address.split('.')[1])>127||!Number.isSafeInteger(r.port)||r.port<1024||r.port>65535)throw Error('invalid remote host route');
   const key=r.subject+'\0'+r.hostId;
   if(seen.has(key))throw Error('ambiguous remote member route');seen.add(key);routes.push(Object.freeze({...r}));
  }
  return Object.freeze(routes);
 }
-export function loadHostRoutes(policy,path='/etc/atlas-codex/hosts.json'){
+export function loadHostRoutes(policy,path='/etc/atlas-codex/hosts.json',{localHostId='atlas'}={}){
  try{
   const d=lstatSync(dirname(path)),f=lstatSync(path);
   if(d.uid!==0||d.mode&0o022||!f.isFile()||f.uid!==0||f.mode&0o022||f.size>65536)throw Error('untrusted host configuration');
-  return parseHostRoutes(readFileSync(path),policy);
+  return parseHostRoutes(readFileSync(path),policy,{localHostId});
  }catch(e){if(e.code==='ENOENT')return [];throw e}
 }
 export function sendPrivateBroker({address,port}) {
@@ -53,14 +53,23 @@ export function createHostPins(databasePath){
   close:()=>db.close()
  };
 }
-export function hostAwareBroker({caller,token,member,atlas,routes,pins,sendFactory=sendPrivateBroker}){
+export function hostAwareBroker({caller,token,member,atlas,routes,pins,localHostId='atlas',sendFactory=sendPrivateBroker}){
+ if(!host.test(localHostId))throw Error('invalid local infrastructure host');
  const remote=routes.filter(r=>r.subject===caller.subject);
- const registry=createHostRegistry({hosts:[{hostId:'atlas',online:true},...remote.map(r=>({hostId:r.hostId,online:true}))],members:[{memberId:caller.subject,routes:[{hostId:'atlas',connectionRef:'atlas-local:'+member.username},...remote.map(r=>({hostId:r.hostId,connectionRef:r.connectionRef}))]}]});
+ if(remote.some(r=>r.hostId===localHostId))throw Error('local infrastructure host cannot be a remote route');
+ const registry=createHostRegistry({hosts:[{hostId:localHostId,online:true},...remote.map(r=>({hostId:r.hostId,online:true}))],members:[{memberId:caller.subject,routes:[{hostId:localHostId,connectionRef:null},...remote.map(r=>({hostId:r.hostId,connectionRef:r.connectionRef}))]}]});
  const select=hostId=>resolveHostRoute(registry,{memberId:caller.subject,hostId});
+ // Route registries model the local host without a Termix SSH connection ID.
+ // Retained pins still use a stable internal binding, preserving Atlas rows
+ // written by the earlier dispatcher and distinguishing each host's local OS
+ // identity from member-specific remote Termix connections.
+ const pinConnectionRef=route=>route.connectionRef===null
+  ?(localHostId==='atlas'?'atlas-local:':'host-local:'+localHostId+':')+member.username
+  :String(route.connectionRef);
  const getBroker=route=>{
-  if(route.hostId==='atlas')return atlas;
+  if(route.hostId===localHostId)return atlas;
   const target=remote.find(r=>r.hostId===route.hostId&&r.connectionRef===route.connectionRef);
-  if(!target)throw Error('remote route unavailable');
+   if(!target)throw Error('remote route unavailable');
   return createHostBrokerTools({route,bearerToken:token,send:sendFactory(target),timeoutMs:operations.upstreamTimeoutMs});
  };
  const hostTool={name:'member_hosts',description:'List infrastructure hosts available to your member identity. Stable hostId is not a Termix SSH connection ID. Registration is not a live health observation.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}};
@@ -68,7 +77,7 @@ export function hostAwareBroker({caller,token,member,atlas,routes,pins,sendFacto
   async listTools(c){
    const out=await atlas.listTools(c);
    if(c.runner||!Array.isArray(out.tools))return out;
-   return {tools:[...out.tools.map(t=>direct.has(t.name)?{...t,inputSchema:{...t.inputSchema,properties:{...t.inputSchema.properties,hostId:{type:'string',description:'Stable infrastructure host ID. Defaults to Atlas; retained requests inherit their original host.'}}}}:t),hostTool]};
+   return {tools:[...out.tools.map(t=>direct.has(t.name)?{...t,inputSchema:{...t.inputSchema,properties:{...t.inputSchema.properties,hostId:{type:'string',description:`Stable infrastructure host ID. Defaults to this ingress host (${localHostId}); retained requests inherit their original host.`}}}}:t),hostTool]};
   },
   async callTool(c,params){
    if(c.runner)return atlas.callTool(c,params);
@@ -84,22 +93,23 @@ export function hostAwareBroker({caller,token,member,atlas,routes,pins,sendFacto
    const id=args.requestId,parent=args.continueFrom;
    if(id!==undefined&&!uuid.test(id)||parent!==undefined&&!uuid.test(parent))return fail('invalid_request','invalid request identity');
    const retained=id?pins.read(c,id):null,previous=parent?pins.read(c,parent):null;
-   const selected=explicit??retained?.hostId??(parent?previous?.hostId??'atlas':undefined)??'atlas';
-   if(retained&&retained.hostId!==selected||parent&&(previous?.hostId??'atlas')!==selected)return fail('host_conflict','request or continuation belongs to original host',retained?.hostId??previous?.hostId??'atlas');
+   const selected=explicit??retained?.hostId??(parent?previous?.hostId??localHostId:undefined)??localHostId;
+   if(retained&&retained.hostId!==selected||parent&&(previous?.hostId??localHostId)!==selected)return fail('host_conflict','request or continuation belongs to original host',retained?.hostId??previous?.hostId??localHostId);
    const choice=select(selected);
    if(!choice.allowed)return fail('host_unavailable',choice.reason,selected);
    const route=choice.route;
-   if(retained&&retained.connectionRef!==String(route.connectionRef)||previous&&previous.connectionRef!==String(route.connectionRef))return fail('host_conflict','retained connection changed',selected);
+   const selectedConnectionRef=pinConnectionRef(route);
+   if(retained&&retained.connectionRef!==selectedConnectionRef||previous&&previous.connectionRef!==selectedConnectionRef)return fail('host_conflict','retained connection changed',selected);
    if(params.name==='member_commission'){
     if(!id)return fail('invalid_request','commission requires requestId',selected);
-    if(selected!=='atlas'&&!retained){
-     // Existing unindexed pre-host receipts belong to Atlas. Check before
-     // creating the remote pin, then CAS against concurrent placement.
+    if(selected!==localHostId&&!retained){
+     // Existing unindexed receipts belong to this ingress's local host.
+     // Check before remote placement; never infer a remote legacy receipt.
      const old=await atlas.callTool(c,{name:'member_result',arguments:{requestId:id}});
-     if(old.structuredContent?.status!=='not_found')return fail('host_conflict','existing Atlas receipt or unavailable legacy reconciliation',selected);
+     if(old.structuredContent?.status!=='not_found')return fail('host_conflict','existing local receipt or unavailable legacy reconciliation',selected);
     }
-    if(!pins.claim(c,id,route))return fail('host_conflict','request is pinned to another host',selected);
-   }else if(id&&!retained&&selected!=='atlas')return fail('host_conflict','no retained remote request route',selected);
+    if(!pins.claim(c,id,{hostId:route.hostId,connectionRef:selectedConnectionRef}))return fail('host_conflict','request is pinned to another host',selected);
+   }else if(id&&!retained&&selected!==localHostId)return fail('host_conflict','no retained remote request route',selected);
    try{
     const out=await getBroker(route).callTool(c,{...params,arguments:args});
     return {...out,structuredContent:{...out.structuredContent,hostId:selected},content:[...(out.content??[]),{type:'text',text:JSON.stringify({hostId:selected})}]};

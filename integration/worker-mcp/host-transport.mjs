@@ -17,7 +17,7 @@ const unavailable = () => ({
  */
 export function createHostBrokerTools({ route, bearerToken, send, timeoutMs = 15_000, maxRequestBytes = MAX_REQUEST_BYTES, maxResponseBytes = MAX_RESPONSE_BYTES }) {
   if (!route || !bounded(route.memberId) || !bounded(route.hostId) ||
-      !((Number.isSafeInteger(route.connectionRef) && route.connectionRef > 0) || (typeof route.connectionRef === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(route.connectionRef))))
+      !(Number.isSafeInteger(route.connectionRef) && route.connectionRef > 0))
     throw new Error('A validated fixed host route is required');
   if (typeof bearerToken !== 'string' || bearerToken.length === 0 || bearerToken.length > 16_384 || /[\r\n]/.test(bearerToken))
     throw new Error('Original end-user bearer is required');

@@ -6,7 +6,7 @@ const exact = (value, keys) => value && typeof value === 'object' && !Array.isAr
 const deny = reason => Object.freeze({ allowed: false, reason });
 
 function connectionRef(value) {
-  return (Number.isSafeInteger(value) && value > 0) || (typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value));
+  return value === null || (Number.isSafeInteger(value) && value > 0);
 }
 
 /** Validate and freeze an explicit host/member routing registry. */

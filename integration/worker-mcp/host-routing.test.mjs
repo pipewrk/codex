@@ -16,6 +16,7 @@ test('validates stable infrastructure IDs separately from Termix connection refe
     allowed: true, route: { memberId: 'jasonnathan', hostId: 'fedora', connectionRef: 4 },
   });
   assert.throws(() => createHostRegistry({ hosts: [{ hostId: 'atlas', online: true }, { hostId: 'atlas', online: true }], members: [] }), /duplicate infrastructure host/);
+  assert.throws(() => createHostRegistry({ hosts: [{ hostId: 'atlas', online: true }], members: [{ memberId: 'x', routes: [{ hostId: 'atlas', connectionRef: 'profile-x' }] }] }), /member host route/);
   assert.throws(() => createHostRegistry({ hosts: [{ hostId: 'atlas', online: true }], members: [{ memberId: 'x', routes: [{ hostId: 'unknown', connectionRef: 1 }] }] }), /member host route/);
 });
 

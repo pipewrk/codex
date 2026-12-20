@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createHostPins,hostAwareBroker,parseHostRoutes} from './host-dispatch.mjs';
 const caller={issuer:'fixture',subject:'member'},member={username:'owner',subject:'member'};
-const routes=parseHostRoutes(JSON.stringify({schemaVersion:1,routes:[{subject:caller.subject,hostId:'fedora',connectionRef:'fedora-tailnet-owner',address:'100.99.59.98',port:18847}]}),{members:[member]});
+const routes=parseHostRoutes(JSON.stringify({schemaVersion:1,routes:[{subject:caller.subject,hostId:'fedora',connectionRef:5,address:'100.99.59.98',port:18847}]}),{members:[member]});
 test('single ingress exposes host selection, pins remote requests and never moves a continuation',async t=>{
  const pins=createHostPins(':memory:');t.after(()=>pins.close());
  const requests=[],local=[];
@@ -35,4 +35,46 @@ test('legacy Atlas receipt prevents duplicate remote placement; other subjects c
  assert.equal(result.structuredContent.status,'host_conflict');
  const other={...caller,subject:'other'};
  assert.equal((await make(other).callTool(other,{name:'member_projects',arguments:{hostId:'fedora'}})).structuredContent.status,'host_unavailable');
+});
+
+test('host-local ingress defaults to itself and can select Atlas without changing the member',async t=>{
+ const pins=createHostPins(':memory:');t.after(()=>pins.close());
+ const atlasRoutes=parseHostRoutes(JSON.stringify({schemaVersion:1,routes:[{subject:caller.subject,hostId:'atlas',connectionRef:1,address:'100.98.11.88',port:18847}]}),{members:[member]},{localHostId:'fedora'});
+ const localCalls=[],remoteCalls=[];
+ const local={listTools:async()=>({tools:[{name:'member_projects',inputSchema:{type:'object',properties:{}}}]}),callTool:async(_c,p)=>{localCalls.push(p);return {structuredContent:{status:'accepted'}}}};
+ const tools=hostAwareBroker({caller,token:'original',member,atlas:local,routes:atlasRoutes,pins,localHostId:'fedora',sendFactory:target=>async({request})=>{
+   remoteCalls.push(target.hostId);
+   const rpc=JSON.parse(request.body);
+   return {statusCode:200,body:JSON.stringify({jsonrpc:'2.0',id:rpc.id,result:{structuredContent:{status:'accepted'}}})};
+ }});
+ const first=await tools.callTool(caller,{name:'member_projects',arguments:{}});
+ assert.equal(first.structuredContent.hostId,'fedora');
+ assert.equal(localCalls.length,1);
+ const second=await tools.callTool(caller,{name:'member_projects',arguments:{hostId:'atlas'}});
+ assert.equal(second.structuredContent.hostId,'atlas');
+  assert.deepEqual(remoteCalls,['atlas']);
+ assert.match((await tools.listTools(caller)).tools[0].inputSchema.properties.hostId.description,/Defaults to this ingress host \(fedora\)/);
+});
+
+test('route records require a numeric member-specific Termix connection ID',()=>{
+ assert.throws(()=>parseHostRoutes(JSON.stringify({schemaVersion:1,routes:[{subject:caller.subject,hostId:'fedora',connectionRef:'jasonjn-profile',address:'100.99.59.98',port:18847}]}),{members:[member]}),/invalid remote host route/);
+});
+
+test('local receipt pins keep the deployed Atlas connection binding across dispatcher revisions',async t=>{
+ const pins=createHostPins(':memory:');t.after(()=>pins.close());
+ const retainedId=randomUUID(),newId=randomUUID(),local=[];
+ const atlasMember={username:'jasonnathan',subject:caller.subject};
+ assert.equal(pins.claim(caller,retainedId,{hostId:'atlas',connectionRef:'atlas-local:jasonnathan'}),true);
+ const atlas={
+  listTools:async()=>({tools:[]}),
+  callTool:async(_c,p)=>{local.push(p);return {structuredContent:{status:p.name==='member_result'?'completed':'accepted'}}},
+ };
+ const tools=hostAwareBroker({caller,token:'original',member:atlasMember,atlas,routes,pins});
+ const retained=await tools.callTool(caller,{name:'member_result',arguments:{requestId:retainedId}});
+ assert.equal(retained.structuredContent.status,'completed');
+ assert.equal(retained.structuredContent.hostId,'atlas');
+ const created=await tools.callTool(caller,{name:'member_commission',arguments:{requestId:newId}});
+ assert.equal(created.structuredContent.status,'accepted');
+ assert.deepEqual(pins.read(caller,newId),{hostId:'atlas',connectionRef:'atlas-local:jasonnathan'});
+ assert.deepEqual(local.map(p=>p.name),['member_result','member_commission']);
 });
