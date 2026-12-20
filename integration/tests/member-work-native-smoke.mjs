@@ -63,8 +63,10 @@ const server=createServer(async(req,res)=>{
         if(goalFixtureActive){
             goalModelRequests++;
             try{goalTriggers.push(JSON.parse(req.headers['x-codex-turn-metadata']??'{}').turn_trigger)}catch{}
-            // Independent fixture safety bound. No actual inference credentials.
-            if(goalModelRequests>4){violations.push('unexpected goal continuation beyond fixture bound');res.writeHead(400);return res.end('fixture continuation limit')}
+            // This is the scripted synthetic provider, not an execution policy.
+            // Any unexpected request after the scripted goal completion fails
+            // the test; the native goal itself has no turn or token budget.
+            if(goalModelRequests>3){violations.push('unexpected inference after scripted completion');res.writeHead(400);return res.end('unexpected synthetic request')}
         }
         if(!allowed)violations.push('model request after exhaustion');
         if(req.headers.authorization!=='Bearer '+token||req.headers['chatgpt-account-id']!==account)violations.push('model identity mismatch');
@@ -84,7 +86,7 @@ const server=createServer(async(req,res)=>{
         const id='fixture-response-'+modelRequests;
         const events=[
             {type:'response.created',response:{id}},
-            {type:'response.output_item.done',item:shouldWrite||shouldFollow||shouldCollaborate||shouldCollaborateWait?{type:'function_call',name:'exec_command',call_id:shouldCollaborateWait?'fixture-collaboration-wait':shouldCollaborate?'fixture-collaboration':shouldFollow?'fixture-follow':'fixture-write',arguments:JSON.stringify({cmd:shouldCollaborateWait?'sleep 6; printf -- -verified >> collaboration.txt':shouldCollaborate?'printf collaboration > collaboration.txt':shouldFollow?'printf -- -continued >> delivered.txt':'printf delivery-verified > delivered.txt',workdir:cwd,login:false})}:{type:'message',role:'assistant',id:'msg-'+id,content:[{type:'output_text',text:'OK'}]}},
+            {type:'response.output_item.done',item:goalFixtureActive&&goalModelRequests===2?{type:'function_call',namespace:'goals',name:'update_goal',call_id:'fixture-goal-complete',arguments:JSON.stringify({status:'complete'})}:shouldWrite||shouldFollow||shouldCollaborate||shouldCollaborateWait?{type:'function_call',name:'exec_command',call_id:shouldCollaborateWait?'fixture-collaboration-wait':shouldCollaborate?'fixture-collaboration':shouldFollow?'fixture-follow':'fixture-write',arguments:JSON.stringify({cmd:shouldCollaborateWait?'sleep 6; printf -- -verified >> collaboration.txt':shouldCollaborate?'printf collaboration > collaboration.txt':shouldFollow?'printf -- -continued >> delivered.txt':'printf delivery-verified > delivered.txt',workdir:cwd,login:false})}:{type:'message',role:'assistant',id:'msg-'+id,content:[{type:'output_text',text:'OK'}]}},
             {type:'response.completed',response:{id,usage:{input_tokens:goalFixtureActive?40:0,input_tokens_details:null,output_tokens:goalFixtureActive?20:0,output_tokens_details:null,total_tokens:goalFixtureActive?60:0}}}
         ];
         res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
@@ -103,7 +105,7 @@ await writeFile(join(home,'config.toml'),[
     // Distinct loopback origins exercise the native independent destination
     // check after successful workspace discovery, without real backend traffic.
     'chatgpt_base_url = "'+url+'"','openai_base_url = "'+url.replace('127.0.0.1','localhost')+'/backend-api/codex"',
-    '[features]','runtime_agent_instances = false','hooks = true','goals = true','[goals]','max_goal_token_budget = 100',''
+    '[features]','runtime_agent_instances = false','hooks = true','goals = true',''
 ].join('\n'),{mode:0o600});
 const app=spawn(binary,['app-server','--listen','stdio://'],{cwd,env:{
     PATH:'/usr/local/bin:/usr/bin:/bin',HOME:home,CODEX_HOME:home,LANG:'C.UTF-8',
@@ -372,30 +374,40 @@ try{
     assert.deepEqual(violations,[]);
     console.log('PASS native execution completes when the capture sink is unavailable');
 
-    // Native Goals, not an adapter retry loop. Work on the already
-    // materialised disposable thread, with a native configured ceiling.
+    // Qualify the requested behaviour: continue natively until the objective
+    // is complete, with no imposed token budget or turn count.
     const goalThread=failure.threadId;
     const beforeGoalRequests=modelRequests;
-    await assert.rejects(rpc('thread/goal/set',{threadId:goalThread,objective:'Oversized fixture goal',status:'paused',tokenBudget:101}),/maximum allowed goal token budget/);
-    const paused=(await rpc('thread/goal/set',{threadId:goalThread,origin:'user',objective:'Bounded fixture goal: demonstrate native continuation through two responses.',status:'paused',tokenBudget:100})).goal;
-    assert.equal(paused.status,'paused');assert.equal(paused.tokenBudget,100);
+    const paused=(await rpc('thread/goal/set',{threadId:goalThread,origin:'user',objective:'Demonstrate continuation until the synthetic provider verifies completion.',status:'paused'})).goal;
+    assert.equal(paused.status,'paused');assert.equal(paused.tokenBudget,null);
     assert.equal(modelRequests,beforeGoalRequests);
     goalFixtureActive=true;
     await rpc('thread/goal/set',{threadId:goalThread,origin:'user',status:'active'});
-    await wait(m=>m.method==='thread/goal/updated'&&m.params.goal?.threadId===goalThread&&m.params.goal?.status==='budgetLimited');
-    const finalGoal=(await rpc('thread/goal/get',{threadId:goalThread})).goal;
-    assert.equal(finalGoal.status,'budgetLimited');assert.equal(finalGoal.tokenBudget,100);
-    assert.ok(finalGoal.tokensUsed>=100);
-    assert.equal(goalModelRequests,2);
-    assert.deepEqual(goalTriggers,['goal','goal']);
+    await wait(m=>m.method==='thread/goal/updated'&&m.params.goal?.threadId===goalThread&&m.params.goal?.status==='complete');
     const goalTurns=events.filter(m=>m.method==='turn/started'&&m.params.threadId===goalThread&&m.params.turn.id!==failure.turnId);
     assert.equal(new Set(goalTurns.map(m=>m.params.turn.id)).size,2);
     await wait(m=>m.method==='turn/completed'&&m.params.threadId===goalThread&&m.params.turn.id===goalTurns.at(-1).params.turn.id);
-    assert.equal((await rpc('thread/goal/get',{threadId:goalThread})).goal.status,'budgetLimited');
-    assert.equal((await rpc('thread/goal/clear',{threadId:goalThread})).cleared,true);
+    const finalGoal=(await rpc('thread/goal/get',{threadId:goalThread})).goal;
+    assert.equal(finalGoal.status,'complete');assert.equal(finalGoal.tokenBudget,null);
+    console.log('Native goal accounting readback:',JSON.stringify({tokensUsed:finalGoal.tokensUsed,timeUsedSeconds:finalGoal.timeUsedSeconds,tokenBudget:finalGoal.tokenBudget,goalModelRequests,goalTriggers}));
+    // The goal's native progress counter is separate from response usage.
+    // Observe rather than assume the provider's raw total is the goal
+    // accounting unit. Verify the authoritative per-response counters.
+    const goalRollout=(await rpc('thread/read',{threadId:goalThread,includeTurns:false})).thread.path;
+    const turnIds=new Set(goalTurns.map(m=>m.params.turn.id));
+    const usageRecords=(await readFile(goalRollout,'utf8')).split('\n').filter(line=>line.includes('"token_usage_record"')).flatMap(line=>{try{return [JSON.parse(line)]}catch{return []}}).filter(record=>record.type==='token_usage_record'&&record.payload?.thread_id===goalThread&&turnIds.has(record.payload.turn_id));
+    const usageByResponse=new Map(usageRecords.map(record=>[record.payload.response_id,record.payload.usage.total_tokens]));
+    console.log('Native goal response accounting:',JSON.stringify({responses:usageByResponse.size,tokens:[...usageByResponse.values()].reduce((a,b)=>a+b,0)}));
+    assert.equal(usageByResponse.size,3);
+    assert.equal([...usageByResponse.values()].reduce((a,b)=>a+b,0),180);
+    assert.ok(Number.isSafeInteger(finalGoal.tokensUsed)&&finalGoal.tokensUsed>=0);
+    assert.equal(goalModelRequests,3);
+    assert.deepEqual(goalTriggers,['goal','goal','goal']);
+    assert.equal((await rpc('thread/goal/clear',{threadId:goalThread,origin:'user'})).cleared,true);
     assert.equal((await rpc('thread/goal/get',{threadId:goalThread})).goal,null);
     assert.deepEqual(violations,[]);
-    console.log('PASS native paused goal, two automatic continuation turns, enforced configured ceiling and budget-limited stop; accounted tokens '+finalGoal.tokensUsed);
+    console.log('PASS native goal without a budget: automatic continuation, native completion tool, usage observed; accounted tokens '+finalGoal.tokensUsed);
+
 
 
 

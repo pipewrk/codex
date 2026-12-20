@@ -28,16 +28,21 @@ It does not rewrite the running turn or issue a replacement worker.
 
 ## Native Goals — capability research, not workload policy
 
-The installed Codex 0.178.0 fixture exercised a materialised disposable
-thread with the native max_goal_token_budget set to 100. Native rejected
-101, created a paused goal at 100 without inference, and activation
-started two automatic turns on the same thread, each with turn_trigger
-goal. Synthetic accounting of 60 tokens per response stopped at
-budgetLimited with 120 accounted tokens; the budget is a native
-accounting-boundary threshold, not an exact per-response hard cap.
-The fixture clears the goal and uses no actual account or credentials.
-The installed native implementation already supports paused, active,
-blocked, complete, usageLimited and budgetLimited.
+The installed Codex 0.178.0 fixture now exercises native goal
+completion without a token budget or turn-count restriction. A paused
+goal is created on an existing disposable thread with no tokenBudget
+parameter and no configured maximum. Activation produces automatic
+continuation. The synthetic provider finishes an intermediate turn,
+then calls the actual native goals.update_goal tool with status complete.
+The fixture verifies two native continuation turns, three provider
+responses, terminal goal state and tokenBudget null. The observed native
+goal progress counter was 120 while the three independently retained
+response records totalled 180 tokens. Goal accounting may be observed
+at a different boundary; use native response records for usage
+telemetry rather than inferring an execution budget. The earlier
+100-token fixture was historical mechanism research, not policy, and
+is superseded by this qualification. No live inference or real
+credentials are used.
 
 Production commissioning has NOT enabled goal continuation. The current
 receipt and hook observer establish an individual native turn, not an
@@ -54,6 +59,20 @@ human acceptance distinct. Do not publish the first Stop as the
 completed assignment when a goal is active. Preserve any explicitly
 chosen user budget and existing native policy; do not invent or silently
 change workload limits, objectives or workers.
+
+### Native owner defaults — 20 December 2026
+
+Both Atlas and Fedora were updated using the actual owner-local
+App Server config/batchWrite operation. Config readback verifies
+default_permissions :danger-full-access and approval_policy never.
+A new empty ephemeral thread on each host, without a permission
+override, independently verified the actual named profile, approval
+policy and dangerFullAccess sandbox. No model response was requested
+and neither native daemon was restarted. Existing active turns retain
+their native settings. Previous user config files were backed up in
+each owner's private config-backups directory. No colleague's
+configuration was altered. This aligns newly created CLI, remote and
+MCP owner work; explicit native or managed overrides still apply.
 
 ### Observed workload — 20 December 2026
 
