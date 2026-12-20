@@ -24,7 +24,7 @@ if(process.argv[2]==='--probe') {
   console.log(JSON.stringify(await readOwnRuntime()));
 }else{
   const verify=createPocketIdAuthenticator({policy,isCurrent:()=>currentIdentityPolicy(policy)});
-  const authenticate=async(token,context)=>{const c=await verify(token,context);return c?.subject===subject?c:null};
+  const authenticate=async(token,context)=>{const c=await verify(token,context);return c?.subject===subject&&(!process.env.CODEX_MEMBER_PEER||!c.runner)?c:null};
   const runtime=createRuntimeTools({subject,readInventory:readRuntimeInventory,mayReadInventory:caller=>currentIdentityPolicy(policy)&&policy.inventoryReaders.includes(caller.subject)});
   const store=process.env.STATE_DIRECTORY?createMemberReceiptStore(process.env.STATE_DIRECTORY):null;
   const isCurrent=()=>currentIdentityPolicy(policy);
@@ -44,13 +44,15 @@ if(process.argv[2]==='--probe') {
       const result=await (work&&['member_projects','member_project_context','member_commission','member_resume','member_result'].includes(request.name)?work.callTool(caller,request):runtime.callTool(caller,request));
       // Service governance is read under this member's own Unix identity, not
       // from ingress or another worker. Never append to unauthorised results.
-      if(!result.isError&&['runtime_status','member_projects'].includes(request.name)&&currentIdentityPolicy(policy)){
+      if(!process.env.CODEX_MEMBER_PEER&&!result.isError&&['runtime_status','member_projects'].includes(request.name)&&currentIdentityPolicy(policy)){
         const estateContext=await readNativeContext({root:'/srv/atlas-estate',authority:'atlas-estate'});
         return {...result,structuredContent:{...result.structuredContent,estateContext},content:[...(result.content??[]),{type:'text',text:JSON.stringify({estateContext})}]};
       }
       return result;}
   };
-  const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools});
+  const peer=process.env.CODEX_MEMBER_PEER;
+  const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,maxRequestBytes:1024*1024,
+    validateRequest:peer?req=>req.socket.remoteAddress!==peer&&req.socket.remoteAddress!=='::ffff:'+peer?{status:403,error:'peer_not_authorised'}:undefined:undefined});
   if(Number(process.env.LISTEN_FDS)!==1||Number(process.env.LISTEN_PID)!==process.pid)throw Error('systemd socket required');
   server.requestTimeout=operations.requestTimeoutMs;
   server.headersTimeout=operations.headersTimeoutMs;

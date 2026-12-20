@@ -1,0 +1,22 @@
+[Unit]
+Description=Fedora Codex private member broker
+Requires=fedora-codex-member.socket
+After=fedora-codex-member.socket
+
+[Service]
+Type=simple
+User=jasonjn
+WorkingDirectory=/opt/codex/worker-mcp/current
+ExecStart=/usr/bin/node estate-member.mjs
+Environment=CODEX_MEMBER_PEER=100.98.11.88
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateDevices=yes
+PrivateTmp=no
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StateDirectory=atlas-codex-members/jasonjn
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=2

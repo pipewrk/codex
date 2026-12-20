@@ -759,3 +759,34 @@ Do not replace another user's hook configuration. To disable this initial
 enrolment, remove only the exact installed hook declaration from the
 member's own hooks.json, retain private observations and reconcile its
 native trust state. Never remove unrelated hook entries.
+
+
+### Single-ingress host routing (Atlas and Fedora)
+
+The public resource remains codex.realtasia.sg/mcp. Stable infrastructure
+hostId uses the same atlas/fedora naming as Termix; connectionRef is a
+separate opaque transport reference, not a numeric Termix connection ID or
+an additional identity grant. An owner-controlled hosts.json maps only
+explicitly enrolled Pocket ID subjects to fixed private receiving endpoints.
+The receiving host uses a root-owned projection of the identity policy with
+its actual Unix identity and independently verifies the original resource
+bearer. The initial Fedora receiver is direct owner work only; runner and
+cross-member grants are not forwarded. It listens only on its existing
+Tailscale IPv4 address, with the Atlas peer restricted at the socket and
+application layer; no external ingress or new SSH credential.
+
+member_hosts reports registered hosts, not live health. Direct native tools
+accept optional hostId, defaulting to Atlas; member_projects selects the
+actual host catalogue. Commissioning durably pins the original request to
+its host and connection before dispatch. Subsequent result, resume, activity
+and continuation inherit the pin. Existing unindexed requests belong to
+Atlas; an explicit new remote commission reconciles that legacy namespace
+before placement. A conflicting host, changed connection, offline broker or
+lost response never switches execution. Workforce session routes remain
+local to Atlas. Caller-selected URLs or credentials are not supported.
+
+The private receiver reuses the existing member broker and enrolment script.
+It is an immutable adapter release with host-local receipts and hook state.
+The service home on Fedora remains /srv/codex-remote; the unit files live in
+its systemd directory as links to the installed immutable release. Keep
+both native App Servers and the independent model account identities intact.

@@ -114,3 +114,14 @@ file changes, needs_review. The authenticated result returned the same hook
 observation. This closes the first production owner-local Stop path; do not
 claim live Interrupt, independent colleague acceptance or automatic Pulse
 publication. Shared runtime/Pulse integration intentionally remains later.
+
+
+## Host-aware incumbent integration
+
+Keep stable infrastructure host IDs separate from Termix connection
+records and subject-to-local-Unix identity. The single ingress candidate
+now routes direct member operations with an explicit host selector and
+durable per-request host pin. Remote members independently verify the
+original resource token at the host-local broker. An offline host never
+substitutes another host. The initial Fedora owner receiving path is
+separate from delegated workforce and the future shared runtime merger.

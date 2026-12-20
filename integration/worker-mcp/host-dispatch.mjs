@@ -1,0 +1,109 @@
+// Single ingress, explicit infrastructure selection, original bearer and
+// member-local authority. Durable host pins are routing metadata, not grants.
+import {DatabaseSync} from 'node:sqlite';
+import {request} from 'node:http';
+import {lstatSync,readFileSync} from 'node:fs';
+import {dirname} from 'node:path';
+import {isIP} from 'node:net';
+import {createHostRegistry,resolveHostRoute} from './host-routing.mjs';
+import {createHostBrokerTools} from './host-transport.mjs';
+import {operations} from './operations.mjs';
+const host=/^[a-z][a-z0-9-]{0,63}$/;
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const direct=new Set(['runtime_status','account_usage','member_projects','member_project_context','member_commission','member_resume','member_result','member_activity','member_steer']);
+const fail=(status,reason,hostId)=>({structuredContent:{status,reason,...(hostId?{hostId}:{})},content:[{type:'text',text:JSON.stringify({status,reason,...(hostId?{hostId}:{})})}],isError:true});
+export function parseHostRoutes(bytes,policy){
+ const cfg=JSON.parse(bytes);
+ if(cfg?.schemaVersion!==1||!Array.isArray(cfg.routes)||cfg.routes.length>128)throw Error('invalid host configuration');
+ const subjects=new Set(policy.members.map(m=>m.subject)),seen=new Set(),routes=[];
+ for(const r of cfg.routes){
+  if(!r||Object.keys(r).sort().join(',')!=='address,connectionRef,hostId,port,subject'||!host.test(r.hostId)||r.hostId==='atlas'||!subjects.has(r.subject)||typeof r.connectionRef!=='string'||!/^[a-zA-Z0-9._:-]{1,128}$/.test(r.connectionRef)||isIP(r.address)!==4||!/^100\./.test(r.address)||Number(r.address.split('.')[1])<64||Number(r.address.split('.')[1])>127||!Number.isSafeInteger(r.port)||r.port<1024||r.port>65535)throw Error('invalid remote host route');
+  const key=r.subject+'\0'+r.hostId;
+  if(seen.has(key))throw Error('ambiguous remote member route');seen.add(key);routes.push(Object.freeze({...r}));
+ }
+ return Object.freeze(routes);
+}
+export function loadHostRoutes(policy,path='/etc/atlas-codex/hosts.json'){
+ try{
+  const d=lstatSync(dirname(path)),f=lstatSync(path);
+  if(d.uid!==0||d.mode&0o022||!f.isFile()||f.uid!==0||f.mode&0o022||f.size>65536)throw Error('untrusted host configuration');
+  return parseHostRoutes(readFileSync(path),policy);
+ }catch(e){if(e.code==='ENOENT')return [];throw e}
+}
+export function sendPrivateBroker({address,port}) {
+ return ({request:frame,timeoutMs,maxResponseBytes})=>new Promise((resolve,reject)=>{
+  const req=request({host:address,port,path:frame.path,method:frame.method,headers:frame.headers,agent:false},res=>{
+   const chunks=[];let size=0;
+   res.on('data',chunk=>{size+=chunk.length;if(size>maxResponseBytes)res.destroy(Error('broker response too large'));else chunks.push(chunk)});
+   res.on('error',reject);res.on('aborted',()=>reject(Error('broker aborted')));
+   res.on('end',()=>resolve({statusCode:res.statusCode,body:Buffer.concat(chunks).toString('utf8')}));
+  });
+  const timer=setTimeout(()=>req.destroy(Error('host deadline')),timeoutMs);
+  req.on('error',reject);req.on('close',()=>clearTimeout(timer));req.end(frame.body);
+ });
+}
+export function createHostPins(databasePath){
+ const db=new DatabaseSync(databasePath);
+ db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS host_pins(issuer TEXT NOT NULL,subject TEXT NOT NULL,request_id TEXT NOT NULL,host_id TEXT NOT NULL,connection_ref TEXT NOT NULL,PRIMARY KEY(issuer,subject,request_id));');
+ const get=db.prepare('SELECT host_id,connection_ref FROM host_pins WHERE issuer=? AND subject=? AND request_id=?');
+ const put=db.prepare('INSERT OR IGNORE INTO host_pins VALUES(?,?,?,?,?)');
+ return {
+  read(c,id){const r=get.get(c.issuer,c.subject,id);return r?{hostId:r.host_id,connectionRef:r.connection_ref}:null},
+  claim(c,id,route){put.run(c.issuer,c.subject,id,route.hostId,String(route.connectionRef));const r=get.get(c.issuer,c.subject,id);return r.host_id===route.hostId&&r.connection_ref===String(route.connectionRef)},
+  close:()=>db.close()
+ };
+}
+export function hostAwareBroker({caller,token,member,atlas,routes,pins,sendFactory=sendPrivateBroker}){
+ const remote=routes.filter(r=>r.subject===caller.subject);
+ const registry=createHostRegistry({hosts:[{hostId:'atlas',online:true},...remote.map(r=>({hostId:r.hostId,online:true}))],members:[{memberId:caller.subject,routes:[{hostId:'atlas',connectionRef:'atlas-local:'+member.username},...remote.map(r=>({hostId:r.hostId,connectionRef:r.connectionRef}))]}]});
+ const select=hostId=>resolveHostRoute(registry,{memberId:caller.subject,hostId});
+ const getBroker=route=>{
+  if(route.hostId==='atlas')return atlas;
+  const target=remote.find(r=>r.hostId===route.hostId&&r.connectionRef===route.connectionRef);
+  if(!target)throw Error('remote route unavailable');
+  return createHostBrokerTools({route,bearerToken:token,send:sendFactory(target),timeoutMs:operations.upstreamTimeoutMs});
+ };
+ const hostTool={name:'member_hosts',description:'List infrastructure hosts available to your member identity. Stable hostId is not a Termix SSH connection ID. Registration is not a live health observation.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}};
+ return {
+  async listTools(c){
+   const out=await atlas.listTools(c);
+   if(c.runner||!Array.isArray(out.tools))return out;
+   return {tools:[...out.tools.map(t=>direct.has(t.name)?{...t,inputSchema:{...t.inputSchema,properties:{...t.inputSchema.properties,hostId:{type:'string',description:'Stable infrastructure host ID. Defaults to Atlas; retained requests inherit their original host.'}}}}:t),hostTool]};
+  },
+  async callTool(c,params){
+   if(c.runner)return atlas.callTool(c,params);
+   if(params.name==='member_hosts'){
+    if(Object.keys(params.arguments??{}).length)return fail('invalid_request','member_hosts accepts no arguments');
+    const data={hosts:registry.hosts.map(h=>({hostId:h.hostId,reachability:'not_checked'}))};
+    return {structuredContent:data,content:[{type:'text',text:JSON.stringify(data)}]};
+   }
+   if(!direct.has(params.name))return atlas.callTool(c,params);
+   const a=params.arguments??{};
+   const {hostId:explicit,...args}=a;
+   if(explicit!==undefined&&!host.test(explicit))return fail('invalid_request','invalid infrastructure host');
+   const id=args.requestId,parent=args.continueFrom;
+   if(id!==undefined&&!uuid.test(id)||parent!==undefined&&!uuid.test(parent))return fail('invalid_request','invalid request identity');
+   const retained=id?pins.read(c,id):null,previous=parent?pins.read(c,parent):null;
+   const selected=explicit??retained?.hostId??(parent?previous?.hostId??'atlas':undefined)??'atlas';
+   if(retained&&retained.hostId!==selected||parent&&(previous?.hostId??'atlas')!==selected)return fail('host_conflict','request or continuation belongs to original host',retained?.hostId??previous?.hostId??'atlas');
+   const choice=select(selected);
+   if(!choice.allowed)return fail('host_unavailable',choice.reason,selected);
+   const route=choice.route;
+   if(retained&&retained.connectionRef!==String(route.connectionRef)||previous&&previous.connectionRef!==String(route.connectionRef))return fail('host_conflict','retained connection changed',selected);
+   if(params.name==='member_commission'){
+    if(!id)return fail('invalid_request','commission requires requestId',selected);
+    if(selected!=='atlas'&&!retained){
+     // Existing unindexed pre-host receipts belong to Atlas. Check before
+     // creating the remote pin, then CAS against concurrent placement.
+     const old=await atlas.callTool(c,{name:'member_result',arguments:{requestId:id}});
+     if(old.structuredContent?.status!=='not_found')return fail('host_conflict','existing Atlas receipt or unavailable legacy reconciliation',selected);
+    }
+    if(!pins.claim(c,id,route))return fail('host_conflict','request is pinned to another host',selected);
+   }else if(id&&!retained&&selected!=='atlas')return fail('host_conflict','no retained remote request route',selected);
+   try{
+    const out=await getBroker(route).callTool(c,{...params,arguments:args});
+    return {...out,structuredContent:{...out.structuredContent,hostId:selected},content:[...(out.content??[]),{type:'text',text:JSON.stringify({hostId:selected})}]};
+   }catch{return fail('host_unavailable','selected broker unavailable; reconcile original request before retry',selected)}
+  }
+ };
+}

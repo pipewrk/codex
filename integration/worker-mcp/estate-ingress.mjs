@@ -9,12 +9,14 @@ import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
 import {readIdentityPolicy,currentIdentityPolicy,memberForSubject,brokerSocket} from './identity-policy.mjs';
 import {createWorkforceRequests} from './workforce-requests.mjs';
 import {brokerTools,composeIngressTools} from './ingress-tools.mjs';
+import {loadHostRoutes,createHostPins,hostAwareBroker} from './host-dispatch.mjs';
 import {createWorkforceBrowser,createWorkforceHubAuthenticator} from './workforce-browser.mjs';
 const policy=readIdentityPolicy(),{resource,issuer,scopes}=policy;
 const isCurrent=()=>currentIdentityPolicy(policy);
 const auth=createPocketIdAuthenticator({policy,isCurrent});
 const authority=new URL(resource);
 const local=createWorkforceRequests({databasePath:join(process.env.STATE_DIRECTORY,'work-requests.sqlite'),policy,isCurrent});
+const routes=loadHostRoutes(policy),pins=createHostPins(join(process.env.STATE_DIRECTORY,'host-pins.sqlite'));
 const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate:auth,maxRequestBytes:1024*1024,
  validateRequest:req=>{
    if(req.headers.host!==authority.host&&req.headers.host!==authority.host+':443')return {status:404,error:'not_found'};
@@ -22,7 +24,7 @@ const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate:auth,maxRe
  },
  prepareTools:(caller,token)=>{
    const member=memberForSubject(policy,caller.subject);
-   return member?composeIngressTools(local,brokerTools({socketPath:brokerSocket(member),token})):null;
+   return member?composeIngressTools(local,hostAwareBroker({caller,token,member,atlas:brokerTools({socketPath:brokerSocket(member),token}),routes,pins})):null;
  }});
 server.requestTimeout=operations.requestTimeoutMs;
 server.headersTimeout=operations.headersTimeoutMs;

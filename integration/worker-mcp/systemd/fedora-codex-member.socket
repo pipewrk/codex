@@ -1,0 +1,14 @@
+[Unit]
+Description=Private Atlas-to-Fedora Codex member transport
+After=tailscaled.service
+Requires=tailscaled.service
+
+[Socket]
+ListenStream=100.99.59.98:18847
+FreeBind=yes
+IPAddressDeny=any
+IPAddressAllow=100.98.11.88/32
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
