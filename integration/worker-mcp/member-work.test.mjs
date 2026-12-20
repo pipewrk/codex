@@ -223,7 +223,7 @@ test('implementation mode is explicit, native workspace scoped, attributable and
  const accepted=(await f.commission()).structuredContent;
  assert.equal(accepted.status,'accepted');assert.equal(accepted.executionMode,'implement');assert.equal(accepted.executor.member,'fixture-member');
  assert.match(accepted.executor.accountRef,/^codex-[0-9a-f]{12}$/);assert.equal(accepted.executor.accountEvidence,'retained_native_dispatch');
- assert.equal(f.profile(),':workspace');assert.match(f.prompt(),/implementation, tests, repairs/);
+ assert.equal(f.profile(),':workspace');assert.match(f.prompt(),/Own the complete assigned outcome/);
  const observed=(await f.result()).structuredContent;
  assert.equal(observed.turnStatus,'completed');assert.equal(observed.deliveryStatus,'needs_review');assert.equal(observed.output,'audit result');
  assert.deepEqual(observed.executor,accepted.executor);
@@ -346,7 +346,7 @@ test('review and implementation use the same enrolled host profile; intent is in
  assert.equal(accepted.nativePermissionProfile,':danger-full-access');
  assert.equal((await f.store.read(f.args.requestId)).nativePermissionProfile,':danger-full-access');
  assert.equal(f.profile(),':danger-full-access');
- assert.match(f.prompt(),/canonical checkout/);assert.match(f.prompt(),/do not end the turn after a research finding/);
+ assert.match(f.prompt(),/canonical checkout/);assert.match(f.prompt(),/do not end the turn at an intermediate milestone/);
  const review={...f.args,requestId:randomUUID(),executionMode:'review'};
  assert.equal((await f.work.callTool(caller,{name:'member_commission',arguments:review})).structuredContent.nativePermissionProfile,':danger-full-access');
  assert.equal(f.profile(),':danger-full-access');
@@ -387,6 +387,8 @@ test('commission catalogue gives coordinators whole-outcome guidance without rol
  const commission=tools.find(t=>t.name==='member_commission');
  assert.match(commission.description,/Commission a complete outcome/);
  assert.match(commission.description,/do not impose a role sandbox/);
+ assert.match(commission.description,/Do not invent turn limits, token budgets/);
+ assert.doesNotMatch(commission.description,/engineering outcome/);
  assert.match(commission.inputSchema.properties.brief.description,/end-to-end completion/);
  assert.match(commission.inputSchema.properties.executionMode.description,/not native permissions/);
  assert.match(tools.find(t=>t.name==='member_result').description,/not that the assignment is accepted/);

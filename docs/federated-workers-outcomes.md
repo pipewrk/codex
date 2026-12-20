@@ -26,7 +26,7 @@ the exact original idle thread with current owner/project checks,
 an active-goal exclusion, native readback and denial preservation.
 It does not rewrite the running turn or issue a replacement worker.
 
-## Bounded native Goals
+## Native Goals — capability research, not workload policy
 
 The installed Codex 0.178.0 fixture exercised a materialised disposable
 thread with the native max_goal_token_budget set to 100. Native rejected
@@ -43,15 +43,70 @@ Production commissioning has NOT enabled goal continuation. The current
 receipt and hook observer establish an individual native turn, not an
 entire multi-turn goal. Before enabling Goals for commissioned work,
 retain one authorised assignment/host/member/project/thread binding,
-an explicit finite coordinator budget and objective (native limit 4000
-characters), exact native goal lifecycle and each continuation turn.
+the actual assignment objective (native limit 4000 characters), exact
+native goal lifecycle and each continuation turn. No mandatory budget
+or turn count has been approved. Do not infer a limit from this fixture.
 Check activation versus existing active work, pause/stop, account and
 managed-policy changes, duplicate/restart recovery and budget exhaustion.
 Use native lifecycle, not a second polling or automatic resubmission
 scheduler. Keep assignment evidence, goal completion and independent
 human acceptance distinct. Do not publish the first Stop as the
-completed assignment when a goal is active. Do not silently refill
-budgets, change the objective or switch workers.
+completed assignment when a goal is active. Preserve any explicitly
+chosen user budget and existing native policy; do not invent or silently
+change workload limits, objectives or workers.
+
+### Observed workload — 20 December 2026
+
+Read-only transcript accounting of the same six worker threads over
+06:28–08:28 SGT: 43 turns started, 40 completed. Mean 7.17 turns per
+thread, median 3.5, observed maximum 27. Completed turns consumed
+30,560,666 cumulative tokens (mean 764,017; median 539,174; nearest-rank
+p90 1,387,789; maximum 4,349,173). Input 30,459,429, of which
+29,906,882 cached; output 101,237. Including in-progress turns, the
+largest observed thread consumed 23,253,054 tokens. These are native
+usage counters, not billable tokens or a representative population
+of completed assignments. No counter resets or unattributed usage
+were observed in the sample. No production budget or turn limit is
+derived from these statistics. A workload policy requires research
+and owner direction; measurement does not authorise a constraint.
+The 100-token fixture was only a synthetic mechanism test.
+
+### Historical archive telemetry
+
+Read-only analysis of 741 qualified snapshots available through the
+existing Conversation History MCP and its backing native capture on
+Fedora. Deduplicate by native creator scope and thread ID, then by
+thread/turn/response ID. Use owned native token_usage_record usage,
+not indexed message chunks or sums of cumulative counters. Exclude
+inherited or foreign-thread records. At observation: 627 distinct
+threads, 114 repeated snapshots, zero parse errors or conflicting
+response usage records. These are archive coverage observations, not
+a complete estate census or evidence that every session is a worker.
+
+73 non-Guardian threads: 645 started turns, 548 completed with usage.
+Mean 8.8 starts/thread, median 4, maximum 76. Completed turns account
+for 4,098,587,135 cumulative tokens (mean 7,479,174; median 2,408,183;
+nearest-rank p90 19,500,844; maximum 197,112,665), including 4,002,161,580
+cached input tokens and 18,362,126 output tokens. The non-Guardian
+population includes interactive and commissioned sessions. A
+conservative candidate-worker subset (explicit commissioning marker,
+exec origin or named coordinator origin) has 20 threads, 45 started
+turns and 37 completed with usage. Seven threads have the explicit
+commissioner marker. These heuristics are not complete worker
+attribution and must not be used for admission decisions.
+
+554 distinct Guardian threads: 15,817 started turns, 15,806 completed,
+15,688 completed with native response usage. Guardian and worker
+consumption must be separately reported; approval reviews are not
+worker invocations. The searchable history collection preserves source
+references and normalized messages; the existing native archive
+preserves the actual per-response usage and lifecycle. The ThreadShelf
+native adapter already verifies snapshot identity, counts usage records
+and excludes raw reasoning from indexing. Reuse that capture boundary
+for telemetry instead of creating a second collector or treating
+search chunks as execution observations. The observations above do
+not derive any token budget, turn limit or execution policy.
+
 
 ## Coordinator wakeup
 

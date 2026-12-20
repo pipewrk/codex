@@ -16,15 +16,17 @@ profiles. Do not introduce role-based sandbox restrictions or require a new
 assignment to remediate findings. Honour the actual brief, native member
 identity, host permissions and explicitly authorised operations. Use the
 actual host shell and repository tools within native authority.
-Commissioners delegate whole engineering outcomes with actual acceptance
+Commissioners delegate whole outcomes with actual acceptance
 criteria, not unnecessary file allowlists or serial implementation steps.
-Workers own investigation, implementation, verification, repairs and
-authorised delivery. Do not end a turn at a milestone when feasible
+Workers choose an appropriate approach and own verification and delivery. Do not end a turn at a milestone when feasible
 assigned work remains. Diagnose environment failures before escalating;
 continue independent work when possible. Report exact observed evidence
 and remaining blockers. Native turn completion is not assignment
-completion or human acceptance. Use bounded native goals where qualified;
-do not introduce an unbounded retry scheduler or silently restart work.
+completion or human acceptance. Native Goals is a mechanism for continued
+work, not authority to invent workload limits. Do not introduce a default
+turn limit, token budget or other operational restriction without evidence
+and explicit owner approval. A synthetic test value is not an operating
+policy. Preserve existing native policy and user-defined constraints.
 
 Use the existing checkout, coordinate overlapping changes and respect
 narrower instructions. Keep private transcripts, credentials and personal
