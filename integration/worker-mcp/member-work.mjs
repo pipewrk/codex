@@ -48,7 +48,7 @@ const definitions=[
     {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000,description:'Complete delegated outcome, relevant context, actual constraints and acceptance evidence. Explicitly require end-to-end completion and continued independent work, not milestone-only reports. Trust the worker to choose an appropriate approach and resolve related issues.'},requestId:{type:'string',format:'uuid'},taskgraph:taskGraphSchema,executionMode:executionModeSchema,continueFrom:{type:'string',format:'uuid'},shareTaskGraphEvidence:{type:'boolean',description:'Opt this standalone TaskGraph attempt into private Project Pulse metadata publication; defaults to false.'}},['projectId','brief','requestId'],false),
   tool('member_resume','Resume a pending assignment on its original authorised worker after capacity returns. Never changes its worker or retries an uncertain native submission.',
     {requestId:{type:'string',format:'uuid'}},['requestId'],false),
-  tool('member_result','Retrieve the original native turn status and visible result. Completed means that turn ended, not that the assignment is accepted. Compare evidence against the entire brief; if work remains, steer the active worker or continue its original thread. Never treat partial output as completed delivery.',
+  tool('member_result','Retrieve the original native turn status, visible result and observed native usage telemetry when available. Completed means that turn ended, not that the assignment is accepted. Compare evidence against the entire brief; if work remains, steer the active worker or continue its original thread. Never treat partial output as completed delivery.',
     {requestId:{type:'string',format:'uuid'}},['requestId'],true)
 ];
 // Operation receipts, not a task ledger. Private state directory owned by
@@ -207,7 +207,7 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
           const deliveryStatus=output.turnStatus==='completed'?'needs_review':['failed','interrupted','cancelled'].includes(output.turnStatus)?'failed':'not_verified';
           let hookObservation;
           if(hookObserver)try{const h=await hookObserver.read(r.requestId);if(h?.threadId===observed.threadId&&h.turnId===observed.turnId)hookObservation=h}catch{}
-          return result({...safeReceipt(observed,memberName),...(hookObservation?{hookObservation}:{}),turnStatus:output.turnStatus,deliveryStatus,...(output.executionEvidence?{executionEvidence:output.executionEvidence}:{}),...(output.readback?{readback:output.readback}:{}),...(output.failureCode?{failureCode:output.failureCode}:{}),output:output.output});
+          return result({...safeReceipt(observed,memberName),...(hookObservation?{hookObservation}:{}),turnStatus:output.turnStatus,deliveryStatus,...(output.executionEvidence?{executionEvidence:output.executionEvidence}:{}),...(legacyBinding&&output.usageTelemetry?{usageTelemetry:output.usageTelemetry}:{}),...(output.readback?{readback:output.readback}:{}),...(output.failureCode?{failureCode:output.failureCode}:{}),output:output.output});
         }
         if(name==='member_resume'&&exact(args,['requestId'])&&uuid.test(args.requestId)){
           const release=await store.acquireResume(args.requestId);

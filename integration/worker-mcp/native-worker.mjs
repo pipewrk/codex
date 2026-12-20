@@ -1,5 +1,6 @@
 import {readNativeContext} from './native-context-reader.mjs';
 import {workerContext} from './worker-context.mjs';
+import {readNativeTurnUsage} from './native-usage.mjs';
 // Native Codex worker implementation. The workforce coordinator knows only
 // the worker's opaque binding and lifecycle interface, not its inference login.
 import {createHash} from 'node:crypto';
@@ -279,7 +280,10 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         const items=Array.isArray(turn.items)?turn.items:[];
         const commands=items.filter(i=>i.type==='commandExecution');
         const executionEvidence={commandCount:commands.length,successfulCommands:commands.filter(i=>i.exitCode===0).length,failedCommands:commands.filter(i=>Number.isInteger(i.exitCode)&&i.exitCode!==0).length,fileChangeCount:items.filter(i=>i.type==='fileChange').length};
-        return {turnId:turn.id,turnStatus:turn.status??'unknown',readback:'native_history_verified',executionEvidence,...(failureCode?{failureCode}:{}),output:turn.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
+        // Usage telemetry is best-effort readback, never an execution or
+        // delivery prerequisite. Only the direct owner receives these counters.
+        const usageTelemetry=r.binding?.id==='member-own'&&thread.path?await readNativeTurnUsage({path:thread.path,threadId:r.threadId,turnId:turn.id,ownerFingerprint:retainedOwner}):null;
+        return {turnId:turn.id,turnStatus:turn.status??'unknown',readback:'native_history_verified',executionEvidence,...(usageTelemetry?{usageTelemetry}:{}),...(failureCode?{failureCode}:{}),output:turn.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
       });
     }
   });

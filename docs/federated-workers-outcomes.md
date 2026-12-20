@@ -108,6 +108,25 @@ search chunks as execution observations. The observations above do
 not derive any token budget, turn limit or execution policy.
 
 
+### Operational telemetry
+
+Direct owner member_result and the existing owner-local hook observation
+now include best-effort usageTelemetry from the original native
+token_usage_record, using the exact retained thread and turn, native
+session owner, and latest complete usage record. The counters include
+input, cached input, cache write input, output, reasoning output and
+total. Thread totals are the cumulative counters at that response,
+not a sum of previously reported turns. The native history remains
+the source of truth for aggregate analytics. No additional capture
+daemon, model request, usage gate, goal budget or turn limit is
+introduced. Missing, legacy, inaccessible or changing telemetry is
+not an execution failure. It must not prevent result publication or
+completion. Raw transcript content, provider identity and tokens are
+not exported. Delegated sponsors receive no additional account-usage
+visibility. Observation uses the existing native read deadline only;
+it does not bound the worker. Historical reporting should build on
+qualified archive snapshots, not duplicate the archive importer.
+
 ## Coordinator wakeup
 
 Native Stop hooks already generate durable owner-local observations.

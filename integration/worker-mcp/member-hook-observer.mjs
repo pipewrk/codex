@@ -66,7 +66,7 @@ export async function createMemberHookObserver({directory,store,worker,issuer,su
      if(result.readback!=='native_history_verified'||result.turnId!==hint.turnId||!terminal.has(result.turnStatus))continue;
      const latest=await store.read(id);
      if(!authorised(latest)||latest.threadId!==hint.threadId||latest.turnId&&latest.turnId!==hint.turnId)break;
-     await atomic(join(observed,id+'.json'),{schemaVersion:1,requestId:id,threadId:hint.threadId,turnId:hint.turnId,turnStatus:result.turnStatus,readback:'native_history_verified',deliveryStatus:result.turnStatus==='completed'?'needs_review':'failed',boundary:hint.boundary,hintId:hint.id,hookObservedAt:hint.observedAt,verifiedAt:now()});
+     await atomic(join(observed,id+'.json'),{schemaVersion:1,requestId:id,threadId:hint.threadId,turnId:hint.turnId,turnStatus:result.turnStatus,readback:'native_history_verified',deliveryStatus:result.turnStatus==='completed'?'needs_review':'failed',...(result.usageTelemetry?{usageTelemetry:result.usageTelemetry}:{}),boundary:hint.boundary,hintId:hint.id,hookObservedAt:hint.observedAt,verifiedAt:now()});
      await remove(marker);verified=true;break;
     }catch{ /* read failure is not evidence of nonexecution */ }
    }

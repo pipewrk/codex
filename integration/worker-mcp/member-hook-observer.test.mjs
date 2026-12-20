@@ -15,7 +15,7 @@ const until=async f=>{for(let i=0;i<100;i++){const v=await f();if(v)return v;awa
 test('owner hook automatically verifies exact native receipt and stores only bounded metadata',async t=>{
  const directory=await mkdtemp(join(tmpdir(),'member-hook-observer-'));t.after(()=>rm(directory,{recursive:true,force:true}));
  let active=true,calls=0,r={...receipt,status:'submitting',turnId:null};
- const worker={async result({receipt,checkAuthority}){calls++;await checkAuthority();return {turnId,turnStatus:calls===1?'inProgress':'completed',readback:'native_history_verified',output:'PRIVATE'}}};
+ const worker={async result({receipt,checkAuthority}){calls++;await checkAuthority();return {turnId,turnStatus:calls===1?'inProgress':'completed',readback:'native_history_verified',usageTelemetry:{source:'native_token_usage_record',turn:{total_tokens:8367250}},output:'PRIVATE'}}};
  const options={directory,store:{read:async id=>id===requestId?r:null},worker,...caller,isCurrent:()=>active,delays:[0,20,100]};
  const observer=await createMemberHookObserver(options);t.after(()=>observer.close());
  assert.equal((await appendNativeHookHint(directory,hint,{trackedOnly:true})).status,'ignored');
@@ -27,6 +27,7 @@ test('owner hook automatically verifies exact native receipt and stores only bou
  const result=await until(()=>observer.read(requestId));
  assert.equal(result.turnStatus,'completed');assert.equal(result.deliveryStatus,'needs_review');
  assert.equal(result.threadId,threadId);assert.equal(result.turnId,turnId);
+ assert.equal(result.usageTelemetry.turn.total_tokens,8367250);
  assert.ok(!JSON.stringify(result).includes('PRIVATE'));
  await until(async()=>!(await readdir(directory)).some(n=>n.endsWith('.json')));
  assert.equal((await appendNativeHookHint(directory,hint,{trackedOnly:true})).status,'ignored');

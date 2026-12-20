@@ -412,3 +412,27 @@ test('native settings denial preserves original thread and does not start an inc
  assert.equal(next.status,'effective_scope_mismatch');
  assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
 });
+
+
+test('native usage telemetry observes exact owner/thread/turn cumulative usage without imposing limits',async t=>{
+ const {readNativeTurnUsage}=await import('./native-usage.mjs');
+ const {mkdir,writeFile}=await import('node:fs/promises');
+ const dir=await mkdtemp(join(tmpdir(),'native-usage-fixture-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const home=dir,root=join(dir,'sessions');await mkdir(root);
+ const threadId=randomUUID(),turnId=randomUUID(),otherTurn=randomUUID();
+ const path=join(root,'rollout-fixture-'+threadId+'.jsonl');
+ const ownerFingerprint=createHash('sha256').update(JSON.stringify(['fixture-user','fixture-account'])).digest('hex');
+ const meta={type:'session_meta',payload:{id:threadId,creator_user_id:'fixture-user',creator_account_id:'fixture-account'}};
+ const counters=n=>({input_tokens:n-3,cached_input_tokens:n-10,cache_write_input_tokens:0,output_tokens:3,reasoning_output_tokens:1,total_tokens:n});
+ const record=(thread,turn,n)=>({timestamp:'2026-12-20T00:00:00Z',type:'token_usage_record',payload:{thread_id:thread,turn_id:turn,response_id:randomUUID(),turn_token_usage:counters(n),thread_token_usage:counters(n+100)}});
+ const rows=[meta,record(threadId,turnId,1000),{type:'response_item',payload:{type:'message',text:'x'.repeat(160000)}},record(threadId,turnId,197112665),record(threadId,otherTurn,3000),record(randomUUID(),turnId,4000)];
+ await writeFile(path,rows.map(x=>JSON.stringify(x)).join('\n')+'\n'+JSON.stringify(record(threadId,turnId,9999)).slice(0,-3));
+ const params={path,threadId,turnId,ownerFingerprint,home};
+ const out=await readNativeTurnUsage(params);
+ assert.equal(out.turn.total_tokens,197112665);assert.equal(out.thread.total_tokens,197112765);
+ assert.equal(out.source,'native_token_usage_record');
+ assert.equal(await readNativeTurnUsage({...params,ownerFingerprint:'wrong'}),null);
+ assert.equal(await readNativeTurnUsage({...params,turnId:randomUUID()}),null);
+ assert.equal(await readNativeTurnUsage({...params,home:join(dir,'other')}),null);
+ const aborted=new AbortController();aborted.abort();assert.equal(await readNativeTurnUsage({...params,signal:aborted.signal}),null);
+});
