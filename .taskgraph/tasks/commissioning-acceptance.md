@@ -168,3 +168,40 @@ Atlas MCP active on immutable release
 deployed. No rollback was needed. Keep `907479b7` as the current known-good
 release until Fedora registration and client-ingress binding are resolved and
 a quiescent adapter promotion is qualified.
+
+20 December — Coordinator handover and current checkpoint. Exact source HEAD
+`58542fa0` is clean and pushed. The full adapter suite on that exact revision
+passed 113/113. The installed-binary smoke on Atlas exited 0 and exercised
+the native Goal lifecycle: original assignment turn, automatic Goal
+continuation, intermediate active observation, correlated final
+`goals.update_goal` completion and hook readback. Readback reported the same
+completion turn in native Goal and retained rollout lineage, no token budget,
+and 60 native-accounted Goal tokens versus 180 aggregate raw response tokens.
+No live account was used by the smoke.
+
+Current Atlas readback is newer than the previous release note above:
+`atlas-codex-mcp.service` is active with `current` pointing to immutable
+release `68a52ee04c2804096469a31256c1f2f260a24fa3`. This is not HEAD `58542fa0`.
+No service was restarted by this worker and no rollback was performed.
+
+New Fedora ingress discovery corrects the earlier “no existing direct
+ingress” statement. Fedora runs nginx and already has the shared
+`geekist-mcp-auth` Worker, Cloudflare Access, Tunnel and local Rust Gateway
+pattern for Geekist MCPs. That path authenticates with the shared Cloudflare
+Access OAuth issuer. It cannot directly satisfy the Codex receiver's existing
+Pocket ID issuer, exact Codex resource audience and original bearer checks.
+No Fedora worker policy, member receiver or Codex resource route is installed.
+Termix registration is unnecessary for a genuinely local Fedora ingress;
+its numeric connection record is needed only when another host, such as
+Atlas, dispatches to Fedora through a Termix-bound remote route.
+
+Remaining outcome: establish an already-supported Fedora TLS/OAuth route
+that preserves the existing Pocket ID Codex resource contract, then deploy
+and verify the Fedora-local ingress, member broker and hooks with Atlas absent
+from the request path. The current Geekist Access route is not an acceptable
+substitute. If no such existing resource/hostname binding is commissioned,
+the minimum owner action is to identify the approved Fedora Codex MCP
+hostname/resource and Pocket ID/TLS binding; do not change DNS, Access or
+Pocket ID configuration speculatively. The native Goals implementation still
+needs a live authenticated production acceptance after safe activation of the
+exact source release.
