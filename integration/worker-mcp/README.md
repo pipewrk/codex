@@ -442,7 +442,9 @@ Assignment intent (`executionMode`) guides instructions only. A review may
 lead to remediation when requested; honour explicit read-only instructions
 without using the label to select a sandbox. Both direct and delegated
 native work use the member's host execution profile, defaulting to
-`:danger-full-access` under the actual enrolled Unix identity. Managed
+Codex's native Approve for me preset (`:workspace`, `on-request`,
+`auto_review`) under the actual enrolled Unix identity. Necessary host
+operations use native reviewed escalation, not a custom adapter gate. Managed
 native policy, OS access and independently accepted assignment authority
 remain in force. `CODEX_MEMBER_EXECUTION_PROFILE` can reflect an existing
 native host policy independently of role. Do not manufacture restrictions

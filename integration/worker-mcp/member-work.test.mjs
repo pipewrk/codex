@@ -37,7 +37,7 @@ async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placemen
    case 'thread/goal/get':return {goal:null};
    case 'thread/settings/update':if(denySettings)throw Error('managed policy denied');profile=params.permissions;staleResumeProfile=false;return {};
    case 'thread/resume':resumed=true;assert.equal(params.threadId,threadId);
-   case 'thread/start':profile=resumed&&staleResumeProfile?':workspace':params.permissions;if(change)identity='account-b';return {thread:{id:threadId,projectId:'p'},cwd:roots[0],modelProvider:'openai',activePermissionProfile:{id:scopeMismatch?':read-only':profile},approvalPolicy:'never',sandbox:profile===':danger-full-access'?{type:'dangerFullAccess'}:profile===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:roots};
+   case 'thread/start':assert.equal(params.approvalsReviewer,'auto_review');assert.equal(params.approvalPolicy,params.permissions===':workspace'?'on-request':'never');profile=resumed&&staleResumeProfile?':workspace':params.permissions;if(change)identity='account-b';return {thread:{id:threadId,projectId:'p'},cwd:roots[0],modelProvider:'openai',activePermissionProfile:{id:scopeMismatch?':read-only':profile},approvalPolicy:params.approvalPolicy,approvalsReviewer:params.approvalsReviewer,sandbox:profile===':danger-full-access'?{type:'dangerFullAccess'}:profile===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:roots};
    case 'turn/start':{submitted=params.clientUserMessageId;prompt=params.input[0].text;const id=history.length?randomUUID():turnId;history.unshift({id,clientTurnId:submitted,status:'completed',items:[{type:'agentMessage',text:'audit result'},{type:'commandExecution',exitCode:0}]});if(lostReply)throw Error('lost submission response');return {turn:{id}};}
    case 'thread/read':return {thread:{id:threadId,projectId:'p',status:{type:'notLoaded'}}};
    case 'thread/turns/list':{
@@ -361,7 +361,7 @@ test('pending receipt keeps its original scoped permission across a policy updat
   if(method==='account/read')return {account:{type:'chatgpt'},userId:'user-a'};
   if(method==='account/rateLimits/read')return {accountId:'account-a',ordinaryUsageAllowed:true,rateLimits:{spendControlReached:false}};
   if(method==='project/read')return {project:{id:'p',roots:[{path:'/fixture/project'}]}};
-  if(method==='thread/start'){assert.equal(params.permissions,':workspace');return {thread:{id:f.threadId,projectId:'p'},cwd:'/fixture/project',modelProvider:'openai',activePermissionProfile:{id:params.permissions},approvalPolicy:'never',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:['/fixture/project']},runtimeWorkspaceRoots:['/fixture/project']}}
+  if(method==='thread/start'){assert.equal(params.permissions,':workspace');return {thread:{id:f.threadId,projectId:'p'},cwd:'/fixture/project',modelProvider:'openai',activePermissionProfile:{id:params.permissions},approvalPolicy:params.approvalPolicy,approvalsReviewer:params.approvalsReviewer,sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:['/fixture/project']},runtimeWorkspaceRoots:['/fixture/project']}}
   if(method==='turn/start')return {turn:{id:f.turnId}};
   throw Error(method);
  }),resolveRoots:async()=>['/fixture/project']});

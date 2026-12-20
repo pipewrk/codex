@@ -18,7 +18,8 @@ const hash=v=>createHash('sha256').update(v).digest('hex');
 const accountFingerprint=(account,usage)=>account?.account?.type==='chatgpt'&&typeof account.userId==='string'&&account.userId&&typeof usage?.accountId==='string'&&usage.accountId?hash(JSON.stringify([account.userId,usage.accountId])):null;
 export const validExecutionMode=v=>v==='review'||v==='implement';
 export const nativeExecutionProfiles=Object.freeze([':read-only',':workspace',':danger-full-access']);
-export const defaultNativeExecutionProfile=':danger-full-access';
+export const defaultNativeExecutionProfile=':workspace';
+const nativeApprovalSettings=permission=>({approvalPolicy:permission===':workspace'?'on-request':'never',approvalsReviewer:'auto_review'});
 export const executionModeSchema={type:'string',enum:['review','implement'],description:'Assignment intent only. Review and implement guide the brief, not native permissions. Remediation may follow review without changing authority. Both use the configured host execution profile. Defaults to review for compatibility.'};
 const projectId=v=>typeof v==='string'&&v.length>0&&v.length<=128;
 export function openOwnRpc({respondToApprovals=true}={}) {
@@ -161,6 +162,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         // originally selected; newly commissioned work records this profile.
         const permission=r.nativePermissionProfile??(mode==='implement'?':workspace':':read-only');
         const hostAccess=permission===':danger-full-access';
+        const approvals=nativeApprovalSettings(permission);
         if(!nativeExecutionProfiles.includes(permission)||hostAccess&&nativePermissionProfile!==permission){
           await persist('effective_scope_mismatch');return;
         }
@@ -192,20 +194,20 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           try{state=await previousTurn()}catch{state='native_thread_unavailable'}
           if(state!=='ready'){await persist('pending',{pendingReason:state,workerEvidence,...graphEvidence});return;}
           await checkAuthority();
-          try{t=await rpc('thread/resume',{threadId:r.continuation.threadId,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,approvalPolicy:'never',excludeTurns:true});}
+          try{t=await rpc('thread/resume',{threadId:r.continuation.threadId,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,...approvals,excludeTurns:true});}
           catch{await persist('pending',{pendingReason:'native_thread_unavailable',workerEvidence,...graphEvidence});return;}
           threadId=t?.thread?.id;
           if(threadId!==r.continuation.threadId){await persist('effective_scope_mismatch');return;}
         }else{
           await persist('creating',{workerEvidence,...graphEvidence});
           await checkAuthority();
-          t=await rpc('thread/start',{projectId:project.id,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,approvalPolicy:'never',ephemeral:false});
+          t=await rpc('thread/start',{projectId:project.id,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,...approvals,ephemeral:false});
           if(!uuid.test(t?.thread?.id??''))throw Error('native thread unavailable');
           threadId=t.thread.id;
           await persist('thread_created',{threadId});
         }
         const sameNativeProject=v=>v?.thread?.id===threadId&&v.thread.projectId===project.id&&v.cwd===roots[0]&&v.modelProvider==='openai'&&JSON.stringify(v.runtimeWorkspaceRoots)===JSON.stringify(roots);
-        const sameNativeProfile=v=>v.activePermissionProfile?.id===permission&&v.approvalPolicy==='never'&&v.sandbox?.type===(hostAccess?'dangerFullAccess':permission===':workspace'?'workspaceWrite':'readOnly')&&(hostAccess||v.sandbox?.networkAccess===false)&&
+        const sameNativeProfile=v=>v.activePermissionProfile?.id===permission&&v.approvalPolicy===approvals.approvalPolicy&&v.approvalsReviewer===approvals.approvalsReviewer&&v.sandbox?.type===(hostAccess?'dangerFullAccess':permission===':workspace'?'workspaceWrite':'readOnly')&&(hostAccess||v.sandbox?.networkAccess===false)&&
           (permission!==':workspace'||(Array.isArray(v.sandbox.writableRoots)&&v.sandbox.writableRoots.every(root=>typeof root==='string'&&roots.some(projectRoot=>root===projectRoot||root.startsWith(projectRoot+'/')))));
         // Resume attaches to an already-loaded thread; its saved settings
         // may win over resume parameters. Apply the current authorised
@@ -215,8 +217,8 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           try{
             if(await previousTurn()!=='ready'||(await rpc('thread/goal/get',{threadId})).goal?.status==='active'||(await observe(threadId)).identity!==first.identity)throw Error('thread changed');
             await checkAuthority();
-            await rpc('thread/settings/update',{threadId,permissions:permission,approvalPolicy:'never'});
-            t=await rpc('thread/resume',{threadId,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,approvalPolicy:'never',excludeTurns:true});
+            await rpc('thread/settings/update',{threadId,permissions:permission,...approvals});
+            t=await rpc('thread/resume',{threadId,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,...approvals,excludeTurns:true});
           }catch{await persist('effective_scope_mismatch',{workerEvidence});return;}
         }
         if(!sameNativeProject(t)||!sameNativeProfile(t)){

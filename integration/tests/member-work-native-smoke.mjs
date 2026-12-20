@@ -169,7 +169,7 @@ try{
     const {project}=await rpc('project/create',{name:'Native commissioning fixture',roots:[{path:cwd}],idempotencyKey:randomUUID()});
     const caller={issuer:'fixture',subject:'fixture-member'};
     hookObserver=await createMemberHookObserver({directory:trackedHints,store:createMemberReceiptStore(receipts),worker:createNativeWorker({withRpc:fn=>fn(rpc),readGoalTrace:args=>readNativeGoalTrace({...args,home})}),...caller,isCurrent:()=>true});
-    const work=createDirectMemberWork({...caller,hookObserver,withRpc:fn=>fn(async(m,p)=>{const r=await rpc(m,p);if(m==='thread/start')console.log('effective',JSON.stringify({projectId:r.thread.projectId,cwd:r.cwd,provider:r.modelProvider,permission:r.activePermissionProfile,approval:r.approvalPolicy,sandbox:r.sandbox,roots:r.runtimeWorkspaceRoots}));return r}),store:createMemberReceiptStore(receipts),isCurrent:()=>true});
+    const work=createDirectMemberWork({...caller,hookObserver,withRpc:fn=>fn(async(m,p)=>{const r=await rpc(m,p);if(m==='thread/start'){assert.equal(r.activePermissionProfile?.id,':workspace');assert.equal(r.approvalPolicy,'on-request');assert.equal(r.approvalsReviewer,'auto_review');console.log('effective',JSON.stringify({projectId:r.thread.projectId,cwd:r.cwd,provider:r.modelProvider,permission:r.activePermissionProfile,approval:r.approvalPolicy,reviewer:r.approvalsReviewer,sandbox:r.sandbox,roots:r.runtimeWorkspaceRoots}));}return r}),store:createMemberReceiptStore(receipts),isCurrent:()=>true});
     const requestId=randomUUID();
     const args={requestId,projectId:project.id,brief:'Reply with exactly OK.'};
     const submitted=await work.callTool(caller,{name:'member_commission',arguments:args});

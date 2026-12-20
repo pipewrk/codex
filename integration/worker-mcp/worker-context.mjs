@@ -21,7 +21,7 @@ async function hostTools(){
  }))).filter(Boolean);
 }
 
-export async function workerContext({mode,roots,nativePermissionProfile=':danger-full-access',taskgraph,continuation,brief},{
+export async function workerContext({mode,roots,nativePermissionProfile=':workspace',taskgraph,continuation,brief},{
  identity=()=>({host:hostname(),user:userInfo().username,platform:platform()}),
  context=readNativeContext,exists=p=>access(p).then(()=>true,()=>false),tools=hostTools
 }={}){
@@ -34,7 +34,7 @@ export async function workerContext({mode,roots,nativePermissionProfile=':danger
  return [
   outcomeGuidance,
   'Native execution context: '+JSON.stringify({host:actual.host,user:actual.user,platform:actual.platform,cwd:root,workspaceRoots:roots,mode,nativePermissionProfile}),
-  nativePermissionProfile===':danger-full-access'?'Your native shell runs directly as the enrolled host Unix user in the canonical checkout, with networking and native host tools available subject to real OS and managed policy. Use the actual host tools appropriate to the assignment. No routine sandbox escalation is necessary.':'Your native shell runs on the actual host in the checkout under the configured native permission profile. Honour real native denials. Confirm the effective environment before diagnosing a host capability as unavailable.',
+  nativePermissionProfile===':danger-full-access'?'Your native shell runs directly as the enrolled host Unix user in the canonical checkout, with networking and native host tools available subject to real OS and managed policy. Use the actual host tools appropriate to the assignment. No routine sandbox escalation is necessary.':nativePermissionProfile===':workspace'?'Use native exec_command in the actual host checkout. For necessary host operations outside the workspace sandbox, request native reviewed execution using sandbox_permissions: require_escalated and a specific justification. The native auto-review decision remains authoritative; this is not root elevation. Do not substitute a remote shell connector.':'Use native shell in the configured host profile; respect actual native policy.',
   available.length?'Tools observed in the executing broker PATH: '+available.map(t=>t.name+' ('+t.path+')').join(', ')+'. Check availability and version in your native shell when relevant; broker visibility is not a guarantee of sandbox behaviour.':'',
   'Consult applicable project instructions and relevant materials. Project instruction discovery: '+project.contextOutcome+(sourcePaths.length?'; sources: '+sourcePaths.join(', '):'')+'.',
   estate?'Read /srv/atlas-estate/ATLAS-RUNTIME-OPERATIONS.md for the actual estate execution and coordination procedures.':'',
