@@ -12,7 +12,7 @@ and historical [findings register](federated-workers-remediation.md).
 | Item | Evidence |
 | --- | --- |
 | Native distribution | Release `0.178.0-5a8efac068fa7fef-79a3baba57a8` has applied receipts on Atlas and Fedora. Both installed CLIs report 0.178.0; Fedora `codex-remote.service` is active. |
-| Worker adapter | Atlas `atlas-codex-mcp.service` is active on immutable adapter release `68a52ee04c2804096469a31256c1f2f260a24fa3`. Source candidate [58542fa0](https://github.com/pipewrk/codex/commit/58542fa05ac41dbbb0bb97f01e39975f7e7ca5b1) is not selected. Fedora has no worker receiver/ingress deployment. |
+| Worker adapter | Atlas `atlas-codex-mcp.service` is active on immutable adapter release `68a52ee04c2804096469a31256c1f2f260a24fa3` through `/srv/codex/current`; the `/opt/codex/worker-mcp/current` compatibility selector resolves there. Source candidate [58542fa0](https://github.com/pipewrk/codex/commit/58542fa05ac41dbbb0bb97f01e39975f7e7ca5b1) is not selected. Fedora has no worker receiver/ingress deployment. |
 | Candidate qualification | Source 58542fa0: 113/113 adapter tests pass. Installed native 0.178.0 synthetic-provider smoke exits 0 on Atlas and Fedora, including native Goal continuation/completion. Fedora skips TaskGraph/Pulse projection because its CLI contract is not installed. No real inference used. |
 | Production readback | Actual authenticated member activity reads for the original own-account dogfood. Prior catalogue refreshed to 30 operations; latest eventWaitMs and standalone shareTaskGraphEvidence arguments still absent in ChatGPT discovery on the 20 December audit. |
 | Evidence publication | Journal/export/import fixtures pass; production exporter at release returned no opted-in records. Coordinator release evidence in Pulse is not an automatically published worker attempt. |
@@ -22,6 +22,12 @@ adapter candidate. Its isolated native smoke is qualification evidence, not a
 live production Goal acceptance or independent Fedora ingress. The current
 Atlas adapter's tool schema does not expose `nativeGoal` and its deployed
 member broker source has no native Goal lifecycle implementation.
+
+The coordinator's service-home migration changed the Atlas selector to
+`/srv/codex/current -> releases/68a52ee04c2804096469a31256c1f2f260a24fa3`.
+Systemd now names `/srv/codex/current` as its working directory. The four
+ingress/member/session-runner units remained active with their prior PIDs
+after the path change; this worker did not alter the units or selector.
 
 ## Capability and evidence matrix
 
