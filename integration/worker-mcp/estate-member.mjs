@@ -4,7 +4,7 @@ import {operations} from './operations.mjs';
 // systemd socket activation; no shared access to either private native socket.
 import {userInfo} from 'node:os';
 import {join} from 'node:path';
-import {createNativeWorker,openOwnRpc} from './native-worker.mjs';
+import {createNativeWorker,openOwnRpc,defaultNativeExecutionProfile} from './native-worker.mjs';
 import {createMemberHookObserver} from './member-hook-observer.mjs';
 import {createWorkerMcpHttp} from './http.mjs';
 import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
@@ -33,8 +33,10 @@ if(process.argv[2]==='--probe') {
     hookObserver=await createMemberHookObserver({directory:join(process.env.STATE_DIRECTORY,'native-hook-hints'),store,worker:createNativeWorker({withRpc:openOwnRpc({respondToApprovals:false})}),issuer,subject,isCurrent,onError:message=>console.warn(message)});
     console.log('Native hook observer ready');
   }catch(e){if(e.code!=='ENOENT')console.warn('Native hook observer unavailable')}
-  const work=store?createDirectMemberWork({issuer,subject,memberName:member.username,isCurrent,store,hookObserver}):null;
-  const runner=process.env.STATE_DIRECTORY?createMemberSessionRunner({issuer,subject,memberName:member.username,directory:process.env.STATE_DIRECTORY,isCurrent:()=>currentIdentityPolicy(policy)}):null;
+  const nativePermissionProfile=process.env.CODEX_MEMBER_EXECUTION_PROFILE??defaultNativeExecutionProfile;
+  const work=store?createDirectMemberWork({issuer,subject,memberName:member.username,isCurrent,store,hookObserver,nativePermissionProfile}):null;
+  console.log('Native member execution profile: '+nativePermissionProfile);
+  const runner=process.env.STATE_DIRECTORY?createMemberSessionRunner({issuer,subject,memberName:member.username,directory:process.env.STATE_DIRECTORY,nativePermissionProfile,isCurrent:()=>currentIdentityPolicy(policy)}):null;
   const activity=process.env.STATE_DIRECTORY?createMemberActivity({issuer,subject,memberName:member.username,store:createMemberReceiptStore(process.env.STATE_DIRECTORY),isCurrent:()=>currentIdentityPolicy(policy)}):null;
   const tools={
     async listTools(caller){if(caller.runner)return {tools:[]};return {tools:[...(await runtime.listTools(caller)).tools,...(work?(await work.listTools(caller)).tools:[]),...(activity?(await activity.listTools(caller)).tools:[])]}},

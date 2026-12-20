@@ -11,7 +11,11 @@ is a proposal for cross-examination, not an accepted migration.
 Preserve native account, project and thread ownership, effective permissions,
 and original-worker continuity. TaskGraph is optional for standalone native
 work; task status, provider completion and human acceptance are distinct.
-Use the actual host shell and repository tools within native authority.
+Review and implementation are instructional intent, not execution permission
+profiles. Do not introduce role-based sandbox restrictions or require a new
+assignment to remediate findings. Honour the actual brief, native member
+identity, host permissions and explicitly authorised operations. Use the
+actual host shell and repository tools within native authority.
 Implementation assignments own actual changes, tests and repair; diagnose
 environment failures before escalating and continue independent work when
 possible. Report exact observed evidence and remaining blockers.

@@ -203,8 +203,8 @@ events remain in the ledger. Only the session invitation, decision, one
 pending alert and terminal session events are sent to Communications.
 Pocket ID authentication remains independently validated; session consent
 survives sign-in/token renewal but never bypasses it. The objective is a
-human-agreed scope; native project admission and read-only execution enforce
-the technical boundary.
+human-agreed instructional scope; the recipient native identity, existing
+host permissions and project binding remain authoritative.
 
 ### Accepted-session queue and native admission
 
@@ -255,7 +255,7 @@ for the explicitly approved session. The private member broker pins the
 native owner and project-root fingerprint in its own state. These values
 never leave that broker. Account changes or project-root changes fail
 closed. Activation is denied if manual execution has already started.
-The accepted recipient explicitly agrees to share read-only job output.
+The accepted recipient explicitly agrees to share job output.
 
 A tick observes outstanding native work before dispatching new work. It
 refreshes admission when the observation is stale, with backoff after
@@ -338,7 +338,7 @@ using the installed CLI. It verifies the project, exact task bytes and
 Git HEAD, checks lifecycle and causal blockers before native thread
 creation, and rechecks before turn submission. HEAD identifies the
 observed source revision, not a frozen or certified clean worktree.
-The task key and revision are included in the read-only native brief.
+The task key and revision are included in the native brief.
 A blocked or unavailable graph leaves the job pending without denying
 other independent jobs. A changed revision before thread creation
 fails that attempt without submitting a turn. A change after thread
@@ -438,15 +438,22 @@ recipient and their native project reference; the recipient independently
 accepts once. Do not infer an inference account from a task ID, commissioner
 identity or worker name alone.
 
-Select `executionMode: "implement"` to commission actual workspace engineering
-or `"review"` for read-only investigation. The latter remains the default for
-existing consumers and retained receipts. Native `:workspace` and
-`:read-only` profiles enforce the selected project's existing scope. Native
-OS and managed policies remain authoritative; no new elevation is requested.
-A delegated implementation mode is part of the original accepted session brief,
-not a per-job permission gate. It cannot be changed by replaying the same offer.
-The worker owns implementation, verification and repair within the assignment;
-a recommendation is not delivery.
+Assignment intent (`executionMode`) guides instructions only. A review may
+lead to remediation when requested; honour explicit read-only instructions
+without using the label to select a sandbox. Both direct and delegated
+native work use the member's host execution profile, defaulting to
+`:danger-full-access` under the actual enrolled Unix identity. Managed
+native policy, OS access and independently accepted assignment authority
+remain in force. `CODEX_MEMBER_EXECUTION_PROFILE` can reflect an existing
+native host policy independently of role. Do not manufacture restrictions
+based on assignment intent or require a new role to remediate.
+
+New receipts record the selected native profile. Historical receipts
+retain their original observation; a subsequent authorised turn may change
+intent while preserving project, thread and owner identity. Pending
+receipts retain their previously selected profile; no uncertain work is
+resubmitted. No additional OS elevation or account substitution is granted.
+The worker owns implementation, verification and repair as assigned.
 
 Commission and result receipts include executor member and a redacted provider
 account reference derived from the native retained owner fingerprint when

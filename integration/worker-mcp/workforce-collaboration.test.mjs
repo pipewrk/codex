@@ -29,7 +29,7 @@ async function fixture(t,{shared=true}={}){
    case 'account/read':return {account:{type:'chatgpt'},userId:'recipient-user'};
    case 'account/rateLimits/read':return {accountId:account,ordinaryUsageAllowed:true,rateLimits:{spendControlReached:false}};
    case 'project/read':return {project:{id:nativeProject,roots:roots.map(path=>({path}))}};
-   case 'thread/start':starts++;return {thread:{id:threadId,projectId:nativeProject},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:':workspace'},approvalPolicy:'never',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:roots}};
+   case 'thread/start':starts++;return {thread:{id:threadId,projectId:nativeProject},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:p.permissions},approvalPolicy:'never',sandbox:{type:'dangerFullAccess'}};
    case 'turn/start':return {turn:{id:turnId}};
    case 'thread/read':return {thread:{id:threadId,projectId:nativeProject,status:active?{type:'active',activeFlags:[]}:{type:'notLoaded'}}};
    case 'thread/turns/list':if(p.itemsView==='full')observations++;return {data:[{id:turnId,status:active?'inProgress':'completed',items:history}]};

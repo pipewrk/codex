@@ -24,7 +24,7 @@ test('session jobs preserve task revision, block duplicate live attempts, use re
    case 'account/read':return {account:{type:'chatgpt'},userId:'fixture-recipient'};
    case 'account/rateLimits/read':return {accountId:'fixture-own-account',ordinaryUsageAllowed:true,rateLimits:{spendControlReached:false}};
    case 'project/read':return {project:{id:'native-project',roots:roots.map(path=>({path}))}};
-   case 'thread/start':starts++;if(driftOnStart)graphState='taskgraph_revision_changed';return {thread:{id:threadId,projectId:'native-project'},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:':read-only'},approvalPolicy:'never',sandbox:{type:'readOnly',networkAccess:false}};
+   case 'thread/start':starts++;if(driftOnStart)graphState='taskgraph_revision_changed';return {thread:{id:threadId,projectId:'native-project'},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:p.permissions},approvalPolicy:'never',sandbox:{type:'dangerFullAccess'}};
    case 'turn/start':turns++;assert.match(p.input[0].text,/TaskGraph task: fixture\/task/);return {turn:{id:turnId}};
    case 'thread/read':return {thread:{id:threadId,projectId:'native-project',status:{type:'notLoaded'}}};
    case 'thread/turns/list':return {data:[{id:turnId,status:'completed',items:[{type:'agentMessage',text:'Verified result'}]}]};
@@ -152,8 +152,8 @@ test('accepted recipient session delivers and continues original thread without 
    case 'account/read':return {account:{type:'chatgpt'},userId:'recipient-b'};
    case 'account/rateLimits/read':return {accountId:'recipient-b-account',ordinaryUsageAllowed:true,rateLimits:{spendControlReached:false}};
    case 'project/read':return {project:{id:'native-project',roots:roots.map(path=>({path}))}};
-   case 'thread/start':starts++;return {thread:{id:threadId,projectId:'native-project'},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:':workspace'},approvalPolicy:'never',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:roots}};
-   case 'thread/resume':resumes++;assert.equal(p.threadId,threadId);return {thread:{id:threadId,projectId:'native-project'},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:':workspace'},approvalPolicy:'never',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:roots}};
+   case 'thread/start':starts++;return {thread:{id:threadId,projectId:'native-project'},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:p.permissions},approvalPolicy:'never',sandbox:{type:'dangerFullAccess'}};
+   case 'thread/resume':resumes++;assert.equal(p.threadId,threadId);return {thread:{id:threadId,projectId:'native-project'},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:p.permissions},approvalPolicy:'never',sandbox:{type:'dangerFullAccess'}};
    case 'thread/read':return {thread:{id:threadId,projectId:'native-project',status:{type:'notLoaded'}}};
    case 'thread/turns/list':return {data:turns.slice(0,p.limit),nextCursor:null};
    case 'turn/start':{const turn={id:randomUUID(),clientTurnId:p.clientUserMessageId,status:'completed',items:[{type:'commandExecution',exitCode:0},{type:'agentMessage',text:'Verified fixture delivery'}]};turns.unshift(turn);return {turn};}

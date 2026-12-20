@@ -117,3 +117,20 @@ unresolved hints on restart/new wakeup; it does not promise complete
 unattended recovery for every failure. Shared Pulse evidence forwarding,
 cross-member hook enrolment, upstream integration and continuous streaming
 remain distinct work. The Fedora importer remains on 5b8d0e0d.
+
+
+## Assignment intent and native host execution
+
+Owner direction: review and implementation are instructions, not permission
+gates. The worker uses the real checkout and host tooling as its enrolled
+native Unix identity. The adapter no longer derives sandbox restrictions
+from executionMode, and a same-thread continuation can change intent.
+The default native profile for new work is :danger-full-access for both
+direct and recipient-accepted work. Explicit read-only briefs must still
+be honoured; native managed policy, OS identity and assignment authority
+are not bypassed. The receipt records actual selected native profile.
+Historical in-flight/pending receipts are preserved; no mutation of active
+turn permissions or uncertain replay. Existing binaries qualified with
+the isolated native fixture, including review, delegated engineering,
+same-thread continuation and automatic hook observations. No model or
+account switch.

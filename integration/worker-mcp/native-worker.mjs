@@ -15,7 +15,9 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const accountFingerprint=(account,usage)=>account?.account?.type==='chatgpt'&&typeof account.userId==='string'&&account.userId&&typeof usage?.accountId==='string'&&usage.accountId?hash(JSON.stringify([account.userId,usage.accountId])):null;
 export const validExecutionMode=v=>v==='review'||v==='implement';
-export const executionModeSchema={type:'string',enum:['review','implement'],description:'Review is read-only; implement uses the selected native project workspace-write profile without additional elevation. Defaults to review for existing consumers.'};
+export const nativeExecutionProfiles=Object.freeze([':read-only',':workspace',':danger-full-access']);
+export const defaultNativeExecutionProfile=':danger-full-access';
+export const executionModeSchema={type:'string',enum:['review','implement'],description:'Assignment intent only. Review or implement guides instructions; neither selects a sandbox or grants authority. Defaults to review for compatibility.'};
 const projectId=v=>typeof v==='string'&&v.length>0&&v.length<=128;
 export function openOwnRpc({respondToApprovals=true}={}) {
   const user=userInfo(),home=join(user.homedir,'.codex');
@@ -99,7 +101,7 @@ export async function resolveNativeProject(rpc,ref,{resolveRoots=validRoots,read
   if(await readKey(roots[0])!==key)throw Error('canonical project changed');
   return {project,roots};
 }
-export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null,expectedProject=null,readTaskGraph=inspectTaskGraph,readKey=readProjectKey,now=Date.now}={}) {
+export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null,expectedProject=null,readTaskGraph=inspectTaskGraph,readKey=readProjectKey,now=Date.now,nativePermissionProfile=defaultNativeExecutionProfile}={}) {
   const resolveProject=(rpc,ref)=>resolveNativeProject(rpc,ref,{resolveRoots,readKey});
   return Object.freeze({
     async listProjects(){return withRpc(async rpc=>{
@@ -152,7 +154,14 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         const projectFingerprint=hash(JSON.stringify({projectId:project.id,roots}));
         if((expectedProject!==null&&expectedProject!==projectFingerprint)||(r.workerEvidence?.projectFingerprint&&r.workerEvidence.projectFingerprint!==projectFingerprint)){await persist('effective_scope_mismatch');return}
         const mode=r.executionMode??'review';
-        const permission=mode==='implement'?':workspace':':read-only';
+        // The host member's native execution profile is independent of
+        // assignment intent. Old receipts retain the effective profile they
+        // originally selected; newly commissioned work records this profile.
+        const permission=r.nativePermissionProfile??(mode==='implement'?':workspace':':read-only');
+        const hostAccess=permission===':danger-full-access';
+        if(!nativeExecutionProfiles.includes(permission)||hostAccess&&nativePermissionProfile!==permission){
+          await persist('effective_scope_mismatch');return;
+        }
         const workerEvidence={ownerFingerprint:first.identity,projectFingerprint,nativeProjectId:project.id,provider:'chatgpt',accountObservedAt:now()};
         const graphCheck=()=>r.taskgraph?readTaskGraph(roots[0],r.taskgraph):Promise.resolve('ready');
         await checkAuthority();
@@ -194,8 +203,8 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           await persist('thread_created',{threadId});
         }
         if(t.thread.projectId!==project.id||t.cwd!==roots[0]||t.modelProvider!=='openai'||
-          t.activePermissionProfile?.id!==permission||t.approvalPolicy!=='never'||t.sandbox?.type!==(mode==='implement'?'workspaceWrite':'readOnly')||t.sandbox?.networkAccess!==false||
-          (mode==='implement'&&(!Array.isArray(t.sandbox.writableRoots)||t.sandbox.writableRoots.some(root=>typeof root!=='string'||!roots.some(projectRoot=>root===projectRoot||root.startsWith(projectRoot+'/')))))||
+          t.activePermissionProfile?.id!==permission||t.approvalPolicy!=='never'||t.sandbox?.type!==(hostAccess?'dangerFullAccess':permission===':workspace'?'workspaceWrite':'readOnly')||(!hostAccess&&t.sandbox?.networkAccess!==false)||
+          (permission===':workspace'&&(!Array.isArray(t.sandbox.writableRoots)||t.sandbox.writableRoots.some(root=>typeof root!=='string'||!roots.some(projectRoot=>root===projectRoot||root.startsWith(projectRoot+'/')))))||
           JSON.stringify(t.runtimeWorkspaceRoots)!==JSON.stringify(roots)){
           await persist('effective_scope_mismatch');return;
         }
@@ -210,7 +219,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           const state=await previousTurn().catch(()=> 'native_thread_unavailable');
           if(state!=='ready'){await persist('pending',{pendingReason:state,workerEvidence,...graphEvidence});return;}
         }
-        const prompt=await workerContext({mode,roots,taskgraph:r.taskgraph,continuation:r.continuation,brief});
+        const prompt=await workerContext({mode,roots,nativePermissionProfile:permission,taskgraph:r.taskgraph,continuation:r.continuation,brief});
         await persist('submitting',r.continuation?{threadId}:{});
         await checkAuthority();
         const turn=await rpc('turn/start',{threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:prompt}]});

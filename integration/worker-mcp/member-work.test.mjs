@@ -21,7 +21,7 @@ async function startLockHolder(directory,requestId){
  }
  child.kill('SIGKILL');throw Error('lock holder did not acquire the kernel lock');
 }
-async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placement=false,lostReply=false,historyMode='match'}={}){
+async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placement=false,lostReply=false,historyMode='match',nativePermissionProfile=':workspace'}={}){
  const dir=await mkdtemp(join(tmpdir(),'member-work-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const store=createMemberReceiptStore(dir),threadId=randomUUID(),turnId=randomUUID(),calls=[];
  let identity='account-a',userId='user-a',entitled=allowed,submitted=null,profile=null,prompt=null,resumed=false;
@@ -35,7 +35,7 @@ async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placemen
    case 'project/list':return {data:[{id:'p',name:'Project',roots:[{path:roots[0]}]}]};
    case 'project/read':return {project:{id:'p',roots:[{path:roots[0]}]}};
    case 'thread/resume':resumed=true;assert.equal(params.threadId,threadId);
-   case 'thread/start':profile=params.permissions;if(change)identity='account-b';return {thread:{id:threadId,projectId:'p'},cwd:roots[0],modelProvider:'openai',activePermissionProfile:{id:scopeMismatch?':workspace':profile},approvalPolicy:'never',sandbox:profile===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:roots};
+   case 'thread/start':profile=params.permissions;if(change)identity='account-b';return {thread:{id:threadId,projectId:'p'},cwd:roots[0],modelProvider:'openai',activePermissionProfile:{id:scopeMismatch?':read-only':profile},approvalPolicy:'never',sandbox:profile===':danger-full-access'?{type:'dangerFullAccess'}:profile===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:roots};
    case 'turn/start':{submitted=params.clientUserMessageId;prompt=params.input[0].text;const id=history.length?randomUUID():turnId;history.unshift({id,clientTurnId:submitted,status:'completed',items:[{type:'agentMessage',text:'audit result'},{type:'commandExecution',exitCode:0}]});if(lostReply)throw Error('lost submission response');return {turn:{id}};}
    case 'thread/read':return {thread:{id:threadId,projectId:'p',status:{type:'notLoaded'}}};
    case 'thread/turns/list':{
@@ -55,7 +55,7 @@ async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placemen
  const resolver=createWorkforceBindingResolver({now:()=>1000,claimAssignment:async(c,r)=>{
    placements++;const g={...c,projectId:r.projectId,requestId:r.requestId,briefDigest:r.briefDigest,workerId:selected,revision:'grant-1',ownerRef:'fixture-worker-owner',expiresAt:2000};bound.set(r.requestId,g);return g;
  },readAssignment:async(c,r)=>revoked?null:bound.get(r.requestId),resolveWorker:async(g)=>({workerId:g.workerId,ownerRef:g.ownerRef,assignmentScoped:true,worker:createNativeWorker({expectedOwner:fingerprint,resolveRoots:async()=>roots,withRpc:fn=>{routes.push(g.workerId);return fn(rpc)}})})});
- const createWork=store=>placement?createMemberWork({...caller,store,isCurrent:()=>true,resolveBinding:resolver}):createDirectMemberWork({...caller,memberName:'fixture-member',store,withRpc:fn=>fn(rpc),isCurrent:()=>true,resolveRoots:async()=>roots});
+ const createWork=store=>placement?createMemberWork({...caller,store,isCurrent:()=>true,resolveBinding:resolver}):createDirectMemberWork({...caller,memberName:'fixture-member',store,nativePermissionProfile,withRpc:fn=>fn(rpc),isCurrent:()=>true,resolveRoots:async()=>roots});
  const work=createWork(store);
  const args={projectId:'p',brief:'Audit the project',requestId:randomUUID()};
  const commission=()=>work.callTool(caller,{name:'member_commission',arguments:args});
@@ -315,7 +315,7 @@ test('continue same native thread with inherited account and mode, pending capac
  const original=(await f.commission()).structuredContent;
  const args={projectId:f.args.projectId,requestId:randomUUID(),continueFrom:f.args.requestId,brief:'Finish the actual implementation'};
  const invoke=(a)=>f.work.callTool(caller,{name:'member_commission',arguments:a});
- assert.equal((await invoke({...args,executionMode:'review'})).structuredContent.status,'continuation_binding_mismatch');
+
  f.expireAllowance();
  const pending=(await invoke(args)).structuredContent;assert.equal(pending.status,'pending');assert.equal(pending.reason,'ordinary_blocked');assert.equal(pending.continueFrom,f.args.requestId);
  assert.equal((await invoke({...args,requestId:randomUUID()})).structuredContent.status,'continuation_exists');
@@ -333,4 +333,47 @@ test('continuation does not use a changed owner',async t=>{
  const f=await fixture(t);const prior=(await f.commission()).structuredContent;
  f.changeIdentity();const next=await f.work.callTool(caller,{name:'member_commission',arguments:{projectId:f.args.projectId,requestId:randomUUID(),brief:'Continue',continueFrom:prior.requestId}});
  assert.equal(next.structuredContent.status,'pending');assert.equal(next.structuredContent.reason,'account_mismatch');assert.equal(f.calls.filter(c=>c==='turn/start').length,1);
+});
+
+
+test('review and implementation use the same enrolled host profile; intent is instructional',async t=>{
+ const f=await fixture(t,{nativePermissionProfile:':danger-full-access'});
+ f.args.executionMode='implement';
+ const accepted=(await f.commission()).structuredContent;
+ assert.equal(accepted.status,'accepted');
+ assert.equal(accepted.nativePermissionProfile,':danger-full-access');
+ assert.equal((await f.store.read(f.args.requestId)).nativePermissionProfile,':danger-full-access');
+ assert.equal(f.profile(),':danger-full-access');
+ assert.match(f.prompt(),/canonical checkout/);
+ const review={...f.args,requestId:randomUUID(),executionMode:'review'};
+ assert.equal((await f.work.callTool(caller,{name:'member_commission',arguments:review})).structuredContent.nativePermissionProfile,':danger-full-access');
+ assert.equal(f.profile(),':danger-full-access');
+ // The fixture reuses a completed native thread; instructional review text is tested separately.
+});
+test('pending receipt keeps its original scoped permission across a policy update',async t=>{
+ const f=await fixture(t,{allowed:false});
+ f.args.executionMode='implement';
+ assert.equal((await f.commission()).structuredContent.nativePermissionProfile,':workspace');
+ // A later service configuration cannot elevate an already-pending receipt.
+ const worker=createNativeWorker({nativePermissionProfile:':danger-full-access',withRpc:fn=>fn(async(method,params)=>{
+  if(method==='account/read')return {account:{type:'chatgpt'},userId:'user-a'};
+  if(method==='account/rateLimits/read')return {accountId:'account-a',ordinaryUsageAllowed:true,rateLimits:{spendControlReached:false}};
+  if(method==='project/read')return {project:{id:'p',roots:[{path:'/fixture/project'}]}};
+  if(method==='thread/start'){assert.equal(params.permissions,':workspace');return {thread:{id:f.threadId,projectId:'p'},cwd:'/fixture/project',modelProvider:'openai',activePermissionProfile:{id:params.permissions},approvalPolicy:'never',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:['/fixture/project']},runtimeWorkspaceRoots:['/fixture/project']}}
+  if(method==='turn/start')return {turn:{id:f.turnId}};
+  throw Error(method);
+ }),resolveRoots:async()=>['/fixture/project']});
+ const upgraded=createDirectMemberWork({...caller,store:f.store,isCurrent:()=>true,nativePermissionProfile:':danger-full-access',worker});
+ const resumed=(await upgraded.callTool(caller,{name:'member_resume',arguments:{requestId:f.args.requestId}})).structuredContent;
+ assert.equal(resumed.status,'accepted');assert.equal(resumed.nativePermissionProfile,':workspace');
+});
+
+
+test('review can continue into remediation on the same native thread, without changing authority',async t=>{
+ const f=await fixture(t,{nativePermissionProfile:':danger-full-access'});
+ const original=(await f.commission()).structuredContent;
+ const next=(await f.work.callTool(caller,{name:'member_commission',arguments:{...f.args,requestId:randomUUID(),continueFrom:f.args.requestId,executionMode:'implement',brief:'Remediate the findings'}})).structuredContent;
+ assert.equal(next.status,'accepted');assert.equal(next.threadId,original.threadId);
+ assert.equal(next.nativePermissionProfile,original.nativePermissionProfile);
+ assert.equal(next.executionMode,'implement');assert.deepEqual(next.executor,original.executor);
 });

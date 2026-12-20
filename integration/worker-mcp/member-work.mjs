@@ -7,7 +7,7 @@ import {open,readdir,readFile,rename} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {pulseBinding} from './pulse-projects.mjs';
 import {validTaskGraph,canonicalTaskGraph,sameTaskGraph,taskGraphSchema} from './taskgraph-binding.mjs';
-import {createNativeWorker,validExecutionMode,executionModeSchema} from './native-worker.mjs';
+import {createNativeWorker,validExecutionMode,executionModeSchema,nativeExecutionProfiles,defaultNativeExecutionProfile} from './native-worker.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
@@ -43,7 +43,7 @@ const definitions=[
   tool('member_projects','List native project identifiers and names in your own authenticated runtime. Use member_project_context for applicable instructions before planning project work.',{},[],true),
   tool('member_project_context','Resolve complete governing instruction ancestry for a project in your own native runtime before deciding engineering work. Select a root index for a multi-root project; optional path is relative to that selected root. This is not permission to make changes.',
     {projectId:{type:'string'},rootIndex:{type:'integer',minimum:0,maximum:31},path:{type:'string',minLength:1,maxLength:4096}},['projectId'],true),
-  tool('member_commission','Commission an engineering task in an authorised native project. Use a native project ID or taskgraph:<canonical project ID> resolved in your own catalogue. Select implement for actual workspace delivery or review for read-only investigation. Establish its applicable instructions with member_project_context before deciding the brief. If the assigned worker is temporarily unavailable before execution, retain the assignment as pending. Retain requestId for status and result retrieval. To continue an existing completed turn, use a new requestId and continueFrom set to its original requestId; inherit its project, executor and mode. Set shareTaskGraphEvidence for standalone Atlas/Codex TaskGraph metadata publication on observed execution; no private output is published.',
+  tool('member_commission','Commission an engineering task in an authorised native project. Use a native project ID or taskgraph:<canonical project ID> resolved in your own catalogue. Select an assignment intent; its instructions determine whether to inspect, implement or remediate. Both use the configured native member execution profile. Establish its applicable instructions with member_project_context before deciding the brief. If the assigned worker is temporarily unavailable before execution, retain the assignment as pending. Retain requestId for status and result retrieval. To continue an existing completed turn, use a new requestId and continueFrom set to its original requestId; inherit its project and executor. A new turn can change assignment intent without changing authority. Newly commissioned work uses the configured native execution profile; pending or repeated requests keep their recorded profile. Set shareTaskGraphEvidence for standalone Atlas/Codex TaskGraph metadata publication on observed execution; no private output is published.',
     {projectId:{type:'string'},brief:{type:'string',minLength:1,maxLength:16000},requestId:{type:'string',format:'uuid'},taskgraph:taskGraphSchema,executionMode:executionModeSchema,continueFrom:{type:'string',format:'uuid'},shareTaskGraphEvidence:{type:'boolean',description:'Opt this standalone TaskGraph attempt into private Project Pulse metadata publication; defaults to false.'}},['projectId','brief','requestId'],false),
   tool('member_resume','Resume a pending assignment on its original authorised worker after capacity returns. Never changes its worker or retries an uncertain native submission.',
     {requestId:{type:'string',format:'uuid'}},['requestId'],false),
@@ -58,7 +58,7 @@ export function createMemberReceiptStore(directory,{flockPath='/usr/bin/flock'}=
   const validCandidate=(current,candidate,id)=>{
     if(!current||!candidate||candidate.requestId!==id||!['thread_created','submitting','reconciliation_required','accepted'].includes(candidate.status)||
       !uuid.test(candidate.threadId??''))return false;
-    for(const key of ['issuer','subject','projectId','briefDigest','executionMode','taskgraph','continuation','binding','accountFingerprint','shareTaskGraphEvidence'])
+    for(const key of ['issuer','subject','projectId','briefDigest','executionMode','nativePermissionProfile','taskgraph','continuation','binding','accountFingerprint','shareTaskGraphEvidence'])
       if(!same(current[key],candidate[key]))return false;
     for(const key of ['ownerFingerprint','projectFingerprint','nativeProjectId'])
       if(!same(current.workerEvidence?.[key],candidate.workerEvidence?.[key]))return false;
@@ -107,18 +107,20 @@ export function createMemberReceiptStore(directory,{flockPath='/usr/bin/flock'}=
   };
 }
 const receiptOwner=r=>r.workerEvidence?.ownerFingerprint??r.accountFingerprint;
-const safeReceipt=(r,memberName)=>({...(r.shareTaskGraphEvidence===true&&r.binding?.id==='member-own'?{shareTaskGraphEvidence:true}:{}),executionMode:r.executionMode??'review',executor:{member:memberName??'unlabelled',...(typeof receiptOwner(r)==='string'&&/^[a-f0-9]{64}$/.test(receiptOwner(r))?{provider:'chatgpt',accountRef:'codex-'+receiptOwner(r).slice(0,12),accountEvidence:r.turnId?'retained_native_dispatch':'native_owner_observed'}:{accountEvidence:'not_observed'})},requestId:r.requestId,...(r.continuation?{continueFrom:r.continuation.requestId}:{}),...(r.nextRequestId?{nextRequestId:r.nextRequestId}:{}),projectId:r.projectId,...(r.workerEvidence?.nativeProjectId?{nativeProjectId:r.workerEvidence.nativeProjectId}:{}),threadId:r.threadId??null,turnId:r.turnId??null,status:r.status,...(r.taskgraph?{taskgraph:r.taskgraph,...(Number.isSafeInteger(r.taskgraphVerifiedAt)?{taskgraphVerifiedAt:r.taskgraphVerifiedAt}:{})}:{}),...(r.status==='pending'?{reason:r.pendingReason,resumable:true}: {})});
+const safeReceipt=(r,memberName)=>({...(r.shareTaskGraphEvidence===true&&r.binding?.id==='member-own'?{shareTaskGraphEvidence:true}:{}),executionMode:r.executionMode??'review',nativePermissionProfile:r.nativePermissionProfile??(r.executionMode==='implement'?':workspace':':read-only'),executor:{member:memberName??'unlabelled',...(typeof receiptOwner(r)==='string'&&/^[a-f0-9]{64}$/.test(receiptOwner(r))?{provider:'chatgpt',accountRef:'codex-'+receiptOwner(r).slice(0,12),accountEvidence:r.turnId?'retained_native_dispatch':'native_owner_observed'}:{accountEvidence:'not_observed'})},requestId:r.requestId,...(r.continuation?{continueFrom:r.continuation.requestId}:{}),...(r.nextRequestId?{nextRequestId:r.nextRequestId}:{}),projectId:r.projectId,...(r.workerEvidence?.nativeProjectId?{nativeProjectId:r.workerEvidence.nativeProjectId}:{}),threadId:r.threadId??null,turnId:r.turnId??null,status:r.status,...(r.taskgraph?{taskgraph:r.taskgraph,...(Number.isSafeInteger(r.taskgraphVerifiedAt)?{taskgraphVerifiedAt:r.taskgraphVerifiedAt}:{})}:{}),...(r.status==='pending'?{reason:r.pendingReason,resumable:true}: {})});
 
 const validWorker=w=>w&&typeof w.execute==='function'&&typeof w.result==='function';
 const validBinding=b=>b&&typeof b.id==='string'&&b.id.length>0&&b.id.length<=128&&typeof b.revision==='string'&&b.revision.length>0&&validWorker(b.worker)&&(b.ownerRef===null||typeof b.ownerRef==='string'&&b.ownerRef.length>0&&b.ownerRef.length<=256);
 const bindingRecord=b=>({id:b.id,revision:b.revision,ownerRef:b.ownerRef});
 const normaliseBinding=b=>b?{id:b.id,revision:b.revision,ownerRef:Object.hasOwn(b,'ownerRef')?b.ownerRef:b.accountFingerprint??null}:null;
 const sameBinding=(a,b)=>validBinding(b)&&a?.id===b.id&&a.revision===b.revision&&a.ownerRef===b.ownerRef;
-export function createDirectMemberWork({issuer,subject,memberName,store,withRpc,isCurrent=()=>false,resolveRoots,hookObserver=null,worker=createNativeWorker({withRpc,resolveRoots})}){
+export function createDirectMemberWork({issuer,subject,memberName,store,withRpc,isCurrent=()=>false,resolveRoots,hookObserver=null,nativePermissionProfile=defaultNativeExecutionProfile,worker=createNativeWorker({withRpc,resolveRoots,nativePermissionProfile})}){
+  if(!nativeExecutionProfiles.includes(nativePermissionProfile))throw Error('invalid native execution profile');
   const binding={id:'member-own',revision:'1',ownerRef:null,worker};
-  return createMemberWork({issuer,subject,memberName,store,isCurrent,worker,hookObserver,legacyBinding:binding,resolveBinding:async(_caller,request)=>!request.binding||sameBinding(request.binding,binding)?binding:null});
+  return createMemberWork({issuer,subject,memberName,store,isCurrent,worker,hookObserver,nativePermissionProfile,legacyBinding:binding,resolveBinding:async(_caller,request)=>!request.binding||sameBinding(request.binding,binding)?binding:null});
 }
-export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>false,resolveBinding,worker,legacyBinding=null,hookObserver=null}){
+export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>false,resolveBinding,worker,legacyBinding=null,hookObserver=null,nativePermissionProfile=defaultNativeExecutionProfile}){
+  if(!nativeExecutionProfiles.includes(nativePermissionProfile))throw Error('invalid native execution profile');
   const receiptResult=r=>result(safeReceipt(r,memberName),!['accepted','pending'].includes(r.status));
   if(typeof resolveBinding!=='function')throw Error('explicit worker authority required');
   const allowed=c=>c?.issuer===issuer&&c.subject===subject&&isCurrent();
@@ -226,10 +228,10 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
         const replay=p=>p&&p.issuer===issuer&&p.subject===subject&&p.projectId===args.projectId&&p.briefDigest===briefDigest&&(p.executionMode??'review')===mode&&sameTaskGraph(p.taskgraph,args.taskgraph)&&Boolean(p.shareTaskGraphEvidence)===Boolean(args.shareTaskGraphEvidence)&&(p.continuation?.requestId??null)===(args.continueFrom??null)
           ?receiptResult(p):result({status:'request_conflict'},true);
         if(previous)return replay(previous);
-        const r={issuer,subject,requestId:args.requestId,projectId:args.projectId,briefDigest,executionMode:mode,...(args.shareTaskGraphEvidence===true?{shareTaskGraphEvidence:true}:{}),...(args.taskgraph?{taskgraph:canonicalTaskGraph(args.taskgraph)}:{}),status:'checking',threadId:null,turnId:null};
+        const r={issuer,subject,requestId:args.requestId,projectId:args.projectId,briefDigest,executionMode:mode,nativePermissionProfile,...(args.shareTaskGraphEvidence===true?{shareTaskGraphEvidence:true}:{}),...(args.taskgraph?{taskgraph:canonicalTaskGraph(args.taskgraph)}:{}),status:'checking',threadId:null,turnId:null};
         if(args.continueFrom){
           if(!parent||parent.issuer!==issuer||parent.subject!==subject||parent.projectId!==r.projectId||parent.status!=='accepted'||!parent.threadId||!parent.turnId||!receiptOwner(parent)||!parent.workerEvidence?.projectFingerprint||
-            mode!==(parent.executionMode??'review')||Boolean(parent.taskgraph)!==Boolean(r.taskgraph)||parent.taskgraph&&(parent.taskgraph.projectId!==r.taskgraph.projectId||parent.taskgraph.taskId!==r.taskgraph.taskId))
+            Boolean(parent.taskgraph)!==Boolean(r.taskgraph)||parent.taskgraph&&(parent.taskgraph.projectId!==r.taskgraph.projectId||parent.taskgraph.taskId!==r.taskgraph.taskId))
             return result({status:'continuation_binding_mismatch'},true);
           // Existing participant/native binding remains authoritative.
           const prior={...parent,binding:normaliseBinding(parent.binding)??(legacyBinding?bindingRecord(legacyBinding):null)};

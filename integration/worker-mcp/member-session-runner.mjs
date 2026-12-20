@@ -3,7 +3,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {join} from 'node:path';
 import {validTaskGraph} from './taskgraph-binding.mjs';
-import {createNativeWorker,validExecutionMode} from './native-worker.mjs';
+import {createNativeWorker,validExecutionMode,defaultNativeExecutionProfile} from './native-worker.mjs';
 import {createMemberActivity} from './member-activity.mjs';
 import {createMemberWork,createMemberReceiptStore} from './member-work.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -11,7 +11,7 @@ const fingerprint=/^[0-9a-f]{64}$/;
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const result=(v,isError=false)=>({structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}],isError});
 export const runnerNativeOps=new Set(['member_runner_pin','member_runner_admission','member_runner_commission','member_runner_resume','member_runner_result','member_runner_activity','member_runner_steer']);
-export function createMemberSessionRunner({issuer,subject,memberName,directory,isCurrent,workerFactory=options=>createNativeWorker(options),activityFactory=options=>createMemberActivity(options),store=createMemberReceiptStore(directory),database=join(directory,'session-pins.sqlite')}){
+export function createMemberSessionRunner({issuer,subject,memberName,directory,isCurrent,nativePermissionProfile=defaultNativeExecutionProfile,workerFactory=options=>createNativeWorker(options),activityFactory=options=>createMemberActivity(options),store=createMemberReceiptStore(directory),database=join(directory,'session-pins.sqlite')}){
  const db=new DatabaseSync(database);
  db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS pins(session_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, owner_fp TEXT NOT NULL, project_fp TEXT NOT NULL);');
  const read=db.prepare('SELECT * FROM pins WHERE session_id=?');
@@ -52,9 +52,9 @@ export function createMemberSessionRunner({issuer,subject,memberName,directory,i
    if(!row||commission&&row.project_id!==a.projectId)return denied();
    // No alternate native login is selected. Existing member receipt
    // idempotency also prevents a manually commissioned job being replayed.
-   const worker=workerFactory({expectedOwner:row.owner_fp,expectedProject:row.project_fp});
+   const worker=workerFactory({expectedOwner:row.owner_fp,expectedProject:row.project_fp,nativePermissionProfile});
    const binding={id:'session-'+a.sessionId,revision:'1',ownerRef:row.owner_fp,worker};
-   const work=createMemberWork({issuer,subject,memberName,store,isCurrent,worker,resolveBinding:async(caller,r)=>{
+   const work=createMemberWork({issuer,subject,memberName,store,isCurrent,worker,nativePermissionProfile,resolveBinding:async(caller,r)=>{
     const current=read.get(a.sessionId);
     return allowed(caller)&&current?.owner_fp===row.owner_fp&&current?.project_fp===row.project_fp&&r.projectId===row.project_id&&(!r.binding||r.binding.id===binding.id&&r.binding.revision===binding.revision&&r.binding.ownerRef===binding.ownerRef)?binding:null;
    }});
