@@ -205,3 +205,58 @@ hostname/resource and Pocket ID/TLS binding; do not change DNS, Access or
 Pocket ID configuration speculatively. The native Goals implementation still
 needs a live authenticated production acceptance after safe activation of the
 exact source release.
+
+20 December — Resumed after owner-authorised Codex maintenance release
+`0.178.0-5a8efac068fa7fef-79a3baba57a8`. Applied receipts exist for both
+Atlas and Fedora. Both native CLIs report 0.178.0; Fedora's existing
+`codex-remote.service` is active. This release update did not change the
+worker adapter selector: Atlas remains on immutable worker release
+`68a52ee04c2804096469a31256c1f2f260a24fa3`, whose installed member broker
+does not contain the 58542fa0 Goal lifecycle. No service was restarted
+during this continuation.
+
+Requalified exact candidate source 58542fa0 in the canonical checkout:
+`npm test` passed 113/113 (0 failures). The installed Atlas Codex 0.178.0
+native smoke exited 0. A temporary source/dependency bundle was streamed to
+Fedora's owner cache and run against its immutable managed Codex 0.178.0
+binary; that smoke also exited 0 and the bundle was removed afterwards.
+Both smokes used only synthetic provider credentials. On both hosts the
+native Goal reached an active intermediate observation and then completed
+through `goals.update_goal`; final completion turn matched retained lineage.
+Goal accounting reported 60 tokens, no token budget, and three synthetic
+model responses totalling 180 raw response tokens. Fedora explicitly skipped
+TaskGraph/Pulse projection because the installed CLI contract was absent.
+Fedora's existing daemon was read back active after the test. These are
+native fixture checks, not live authenticated Goal commissioning.
+
+Read-only identity/ingress reconciliation found one Pocket ID Codex API
+resource, `https://codex.realtasia.sg/mcp`, with worker and session-runner
+permissions. No separately registered Fedora Codex resource or approved
+Fedora hostname/TLS route exists in the current estate inventory. The shared
+Fedora `geekist-mcp-auth` Access/Tunnel route uses a different Access OAuth
+issuer and cannot preserve the receiver's Pocket ID audience and original
+bearer verification contract. The candidate host-local adapter and receiver
+HTTP/Unix tests pass, but no Fedora worker policy, local broker, ingress,
+native hook enrolment or user-facing OAuth endpoint is installed. Termix's
+numeric SSH connection record is not needed for a Fedora-local service.
+
+The independent service-home coordination is active. Fedora's existing
+`/srv/codex-remote` remains the personal native daemon home and owner of its
+user unit and private package store. No systemd, source, package or state path
+was changed here while the coordinator audits service-home/release-template
+conformance. Any receiver enrollment must be linked from that established
+home and must reuse its native Codex package, never create a second App Server
+or move user-native state.
+
+Remaining owner-bound action for independent Fedora client access is a
+resource/host binding decision: name an approved direct Fedora MCP resource
+URI/hostname with a valid Fedora TLS termination path and its authorised
+Pocket ID client grant while preserving the existing worker scope. Existing
+Atlas resource registration does not supply an independent direct route.
+Once that binding is supplied, the existing host-local receiver source can
+be enrolled under `/srv/codex-remote`, with local identity policy, native
+hooks and live authenticated allow/deny acceptance. Until then, do not create
+DNS, TLS, OAuth, Access or Termix registrations speculatively. Atlas native
+Goal production acceptance also remains pending promotion of source 58542fa0
+as an immutable worker adapter release and a real authenticated owner request;
+the native 0.178.0 package qualification alone does not activate that code.

@@ -6,13 +6,22 @@ and historical [findings register](federated-workers-remediation.md).
 
 ## Verified baseline
 
+20 December 2026 resume after Codex maintenance release
+`0.178.0-5a8efac068fa7fef-79a3baba57a8`:
+
 | Item | Evidence |
 | --- | --- |
-| Native distribution | Installed Codex CLI 0.178.0. Native release tag `rust-v0.178.0` = `fa33ba54c77c5b3075b8502471d26b9d95896309`. |
-| Adapter | [5b8d0e0d](https://github.com/pipewrk/codex/commit/5b8d0e0df7ed9d0b4b3be0d931f02c3f596837ce), selected on Atlas; Fedora Pulse importer uses the same source revision. |
-| Qualification | 84/84 integration tests, installed native binary synthetic-provider smoke, six checked Atlas services active, Fedora importer successful with retained cursor. |
+| Native distribution | Release `0.178.0-5a8efac068fa7fef-79a3baba57a8` has applied receipts on Atlas and Fedora. Both installed CLIs report 0.178.0; Fedora `codex-remote.service` is active. |
+| Worker adapter | Atlas `atlas-codex-mcp.service` is active on immutable adapter release `68a52ee04c2804096469a31256c1f2f260a24fa3`. Source candidate [58542fa0](https://github.com/pipewrk/codex/commit/58542fa05ac41dbbb0bb97f01e39975f7e7ca5b1) is not selected. Fedora has no worker receiver/ingress deployment. |
+| Candidate qualification | Source 58542fa0: 113/113 adapter tests pass. Installed native 0.178.0 synthetic-provider smoke exits 0 on Atlas and Fedora, including native Goal continuation/completion. Fedora skips TaskGraph/Pulse projection because its CLI contract is not installed. No real inference used. |
 | Production readback | Actual authenticated member activity reads for the original own-account dogfood. Prior catalogue refreshed to 30 operations; latest eventWaitMs and standalone shareTaskGraphEvidence arguments still absent in ChatGPT discovery on the 20 December audit. |
 | Evidence publication | Journal/export/import fixtures pass; production exporter at release returned no opted-in records. Coordinator release evidence in Pulse is not an automatically published worker attempt. |
+
+The 58542fa0 Goal and host-local routing source remains an unpromoted worker
+adapter candidate. Its isolated native smoke is qualification evidence, not a
+live production Goal acceptance or independent Fedora ingress. The current
+Atlas adapter's tool schema does not expose `nativeGoal` and its deployed
+member broker source has no native Goal lifecycle implementation.
 
 ## Capability and evidence matrix
 
