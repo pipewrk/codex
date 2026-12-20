@@ -15,6 +15,14 @@ const policy={issuer,members:[a,b,c].map(v=>({username:v.subject,subject:v.subje
 const binding={projectId:'fixture',taskId:'fixture/task',taskRevision:'a'.repeat(64),repositoryRevision:'b'.repeat(40)};
 const nativeLibrary='/opt/taskgraph/current/dist/src/empirical-work/public.js';
 const installed=await access(nativeLibrary).then(()=>true,()=>false);
+test('completed native Goal evidence binds optional TaskGraph run to its correlated completion turn',async()=>{
+ const completionTurnId=randomUUID();let emitted=[];
+ const receipt={taskgraph:binding,taskgraphVerifiedAt:100,threadId:randomUUID(),turnId:randomUUID(),firstTurnObservedAt:110,nativeGoal:true,assignmentStatus:'complete',completionTurnId};
+ const result=await taskGraphEvidence(binding,receipt,'goal-request',{sourceId:'fixture',load:async()=>({createWorkLedger:async r=>r,appendWorkEvents:async(_l,e)=>(emitted=e,{events:e}),createTaskGraphRunReference:async(_l,v)=>v})});
+ assert.equal(result.status,'bound');assert.equal(result.runReference.runId,receipt.threadId+'/'+completionTurnId);
+ assert.equal(result.runReference.attempt.completionTurnId,completionTurnId);
+ assert.equal(emitted.find(e=>e.kind==='run.bound').data.runId,result.runReference.runId);
+});
 test('session jobs preserve task revision, block duplicate live attempts, use recipient broker and export actual receipt binding',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'tg-wire-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  let graphState='taskgraph_blocked',checks=0,starts=0,turns=0,driftOnStart=false;

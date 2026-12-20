@@ -46,13 +46,14 @@ export async function taskGraphEvidence(binding,receipt,requestId,{load=()=>impo
  if(!sameTaskGraph(binding,receipt?.taskgraph)||!Number.isSafeInteger(receipt?.taskgraphVerifiedAt))return {status:'unverified',taskgraph:binding};
  const {createWorkLedger,appendWorkEvents,createTaskGraphRunReference}=await load();
  const repository={projectId:binding.projectId,revision:binding.repositoryRevision};
- const attempt={repository,taskId:binding.taskId,taskRevision:binding.taskRevision,attemptId:requestId};
+ const completedGoal=receipt?.nativeGoal===true&&receipt.assignmentStatus==='complete'&&typeof receipt.completionTurnId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(receipt.completionTurnId);
+ const attempt={repository,taskId:binding.taskId,taskRevision:binding.taskRevision,attemptId:requestId,...(receipt?.nativeGoal===true?{nativeGoal:true,...(completedGoal?{completionTurnId:receipt.completionTurnId}:{})}:{})};
  const ref={kind:'protected-reference',value:'protected:'+(sourceId==='atlas-codex-standalone'?'codex-standalone-':'codex-workforce-')+requestId};
  const event=(kind,id,at,data)=>({schemaVersion:1,id,occurredAt:new Date(at).toISOString(),recordedAt:new Date(at).toISOString(),source:{provenance:'observed',sourceId,evidence:[ref]},kind,data});
  const events=[event('attempt.recorded',requestId+':attempt',receipt.taskgraphVerifiedAt,{attempt})];
  let runId=null;
  if(receipt.threadId&&receipt.turnId&&Number.isSafeInteger(receipt.firstTurnObservedAt)){
-  runId=receipt.threadId+'/'+receipt.turnId;
+  runId=receipt.threadId+'/'+(completedGoal?receipt.completionTurnId:receipt.turnId);
   events.push(event('run.annotated',requestId+':run-observed',receipt.firstTurnObservedAt,{runId,operatorId:null,role:'unknown',phase:null,assignedBy:null,annotationSource:{provenance:'observed',sourceId,evidence:[ref]}}));
   events.push(event('run.bound',requestId+':run',receipt.firstTurnObservedAt,{attempt,runId}));
  }

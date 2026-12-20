@@ -19,7 +19,7 @@ const owner='a'.repeat(64),projectFingerprint='b'.repeat(64);
 test('two participant service journey: own PKCE delegation, persistent pin, silent execution, observation, report and close',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'session-runner-'));
  t.after(()=>rm(dir,{recursive:true,force:true}));
- let clock=1000000,usage='ordinary_allowed',ownerId=owner,dispatches=0,reads=0,admissions=0,refreshes=0,turnStatus='completed',failureCode=null,rejectGrant=false,recoveryTransportAvailable=true,recoveryPosts=0;
+ let clock=1000000,usage='ordinary_allowed',ownerId=owner,dispatches=0,reads=0,admissions=0,refreshes=0,turnStatus='completed',failureCode=null,rejectGrant=false,recoveryTransportAvailable=true,recoveryPosts=0,goalFlags=[];
  const now=()=>clock;
  const w=createWorkforceRequests({databasePath:join(dir,'work.sqlite'),policy,isCurrent:()=>true,now});
  const recoverySocket=join(dir,'recovery.sock');
@@ -32,7 +32,7 @@ test('two participant service journey: own PKCE delegation, persistent pin, sile
     assert.equal(opts.expectedOwner,owner);assert.equal(opts.expectedProject,projectFingerprint);
     await checkAuthority();dispatches++;
     if(ownerId!==owner){await persist('account_mismatch');return;}
-    assert.equal(receipt.projectId,'project-b');assert.match(brief,/Review/);
+    assert.equal(receipt.projectId,'project-b');assert.match(brief,/Review/);goalFlags.push(receipt.nativeGoal===true);
     await persist('creating');await persist('thread_created',{threadId:randomUUID()});await persist('submitting');await persist('accepted',{turnId:randomUUID(),workerEvidence:{ownerFingerprint:owner,projectFingerprint}});
    },
    async result({checkAuthority}){await checkAuthority();reads++;return {turnStatus,output:'Independent native report',...(failureCode?{failureCode}:{})};}
@@ -69,8 +69,9 @@ test('two participant service journey: own PKCE delegation, persistent pin, sile
   assert.equal(store.get(sessionId).status,'active');
   assert.equal(admissions,1,'activation pin is the first admission; do not probe twice');
   for(const e of w.pendingNotifications())w.acknowledgeNotification(e);
-  assert.equal((await call(w,a,'workforce_session_job',{sessionId,requestId:jobId,brief:'Review file A'})).structuredContent.status,'accepted');
+  assert.equal((await call(w,a,'workforce_session_job',{sessionId,requestId:jobId,brief:'Review file A',nativeGoal:true})).structuredContent.status,'accepted');
   await svc.runOnce();assert.equal(dispatches,1);
+  assert.deepEqual(goalFlags,[true]);
   await svc.runOnce();assert.equal(dispatches,1);
   assert.equal((await call(w,b,'workforce_session_admission',{sessionId})).isError,true);
   clock+=30001;
@@ -86,6 +87,7 @@ test('two participant service journey: own PKCE delegation, persistent pin, sile
   const second=randomUUID();
   assert.equal((await call(w,a,'workforce_session_job',{sessionId,requestId:second,brief:'Review file B'})).structuredContent.status,'accepted');
   clock+=30001;await svc.runOnce();assert.equal(dispatches,2);
+  assert.deepEqual(goalFlags,[true,false]);
   turnStatus='failed';failureCode='usageLimitExceeded';
   clock+=30001;await svc.runOnce();
   assert.equal((await call(w,a,'workforce_read',{requestId:second})).structuredContent.status,'failed');

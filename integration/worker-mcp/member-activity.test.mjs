@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {createMemberActivity} from './member-activity.mjs';
 import {workerContext} from './worker-context.mjs';
+import {goalDigest} from './native-goal.mjs';
 const caller={issuer:'issuer',subject:'member'};
 const threadId=randomUUID(),turnId=randomUUID(),requestId=randomUUID(),otherTurn=randomUUID();
 function fixture(){
- let current=true,active=true,approval=false,account='owner',threadAccount='owner',uncertain=false,latest=turnId;
+ let current=true,active=true,approval=false,account='owner',threadAccount='owner',uncertain=false,latest=turnId,goal=null;
  const calls=[];
  const fp=createHash('sha256').update(JSON.stringify(['user','owner'])).digest('hex');
  const receipt={issuer:caller.issuer,subject:caller.subject,threadId,turnId,projectId:'p',workerEvidence:{ownerFingerprint:fp,nativeProjectId:'p'}};
@@ -17,6 +18,7 @@ function fixture(){
    case 'account/rateLimits/read':return {accountId:p.threadId?threadAccount:account};
    case 'thread/read':return {thread:{id:threadId,projectId:'p',status:active?{type:'active',activeFlags:approval?['waitingOnApproval']:[]}:{type:'notLoaded'}}};
    case 'thread/turns/list':return {data:[{id:latest,status:active?'inProgress':'completed'}]};
+   case 'thread/goal/get':return {goal};
    case 'thread/items/list':return {data:[
     {turnId:p.turnId,item:{id:'1',type:'agentMessage',text:'Implementing the fix'}},
     {turnId:p.turnId,item:{id:'2',type:'commandExecution',command:'npm test',cwd:'/work',status:'completed',exitCode:0,aggregatedOutput:'test output'}},
@@ -29,7 +31,7 @@ function fixture(){
  };
  const tools=createMemberActivity({...caller,memberName:'member',store:{read:async id=>id===requestId?receipt:null},isCurrent:()=>current,withRpc:fn=>fn(rpc),resolveProject:async(_r,id)=>({project:{id}})});
  const call=(name,args,c=caller)=>tools.callTool(c,{name,arguments:args});
- return {tools,call,calls,setActive:v=>active=v,setApproval:v=>approval=v,setAccount:v=>account=v,setThreadAccount:v=>threadAccount=v,setCurrent:v=>current=v,setLatest:v=>latest=v,setUncertain:v=>uncertain=v};
+ return {tools,call,calls,receipt,setGoal:v=>goal=v,setActive:v=>active=v,setApproval:v=>approval=v,setAccount:v=>account=v,setThreadAccount:v=>threadAccount=v,setCurrent:v=>current=v,setLatest:v=>latest=v,setUncertain:v=>uncertain=v};
 }
 test('owner-scoped native transcript includes visible work and paginates, never private reasoning',async()=>{
  const f=fixture();
@@ -89,4 +91,18 @@ test('activity accepts matching receipt selectors and follow without a supplied 
  assert.equal((await f.call('member_activity',{requestId,waitMs:1,cursor:'old'})).structuredContent.status,'invalid_request');
  assert.match((await f.call('member_activity',{requestId,limit:31})).structuredContent.reason,/limit/);
  assert.ok(!f.calls.some(x=>['thread/start','turn/start','turn/steer'].includes(x.method)));
+});
+
+test('native Goal activity is lineage-bound and steering stops when the Goal is not active',async()=>{
+ const f=fixture(),objective='private native objective';
+ f.receipt.nativeGoal=true;f.receipt.goalBinding={objectiveDigest:goalDigest(objective),createdAt:1};
+ const goal={threadId,objective,status:'active',createdAt:1,updatedAt:2,tokensUsed:17,timeUsedSeconds:4};f.setGoal(goal);
+ const activity=(await f.call('member_activity',{requestId})).structuredContent;
+ assert.deepEqual(activity.nativeGoal,{status:'active',tokensUsed:17,timeUsedSeconds:4,tokenBudget:null,createdAt:1,updatedAt:2});
+ assert.ok(!JSON.stringify(activity).includes(objective));
+ const steer={requestId,expectedTurnId:turnId,message:'Please verify the integration result',messageId:randomUUID()};
+ assert.equal((await f.call('member_steer',steer)).structuredContent.accepted,true);
+ f.setGoal({...goal,status:'complete'});
+ assert.equal((await f.call('member_steer',steer)).structuredContent.status,'goal_not_active');
+ assert.equal(f.calls.filter(c=>c.method==='turn/steer').length,1);
 });

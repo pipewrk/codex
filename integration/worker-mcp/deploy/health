@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 2 && $1 == /srv/codex && $2 =~ ^[a-f0-9]{40}$ ]] || exit 2
+root=$1; id=$2
+[[ $(readlink "$root/current") == "releases/$id" ]]
+for unit in atlas-codex-mcp.service atlas-codex-member@jasonnathan.service atlas-codex-member@chris.service atlas-codex-session-runner.service; do
+ [[ $(/usr/bin/systemctl is-active "$unit") == active ]]
+done
+# The public resource metadata and anonymous challenge prove the existing
+# Pocket ID ingress contract is reachable without using or forwarding a token.
+[[ $(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 https://codex.realtasia.sg/.well-known/oauth-protected-resource/mcp) == 200 ]]
+[[ $(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 https://codex.realtasia.sg/mcp) == 401 ]]

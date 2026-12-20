@@ -1,0 +1,1 @@
+codex-release ALL=(root) NOPASSWD: /usr/bin/systemctl restart atlas-codex-mcp.service atlas-codex-member@jasonnathan.service atlas-codex-member@chris.service atlas-codex-session-runner.service, /usr/bin/systemctl stop atlas-codex-mcp.service atlas-codex-member@jasonnathan.service atlas-codex-member@chris.service atlas-codex-session-runner.service

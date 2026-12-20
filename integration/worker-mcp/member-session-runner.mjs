@@ -47,7 +47,7 @@ export function createMemberSessionRunner({issuer,subject,memberName,directory,i
     return activity.callTool(c,{name:observe?'member_activity':'member_steer',arguments:observe?{requestId:a.requestId,limit:20,eventWaitMs:500}:{requestId:a.requestId,expectedTurnId:a.expectedTurnId,messageId:a.messageId,message:a.message}});
    }
    const commission=name==='member_runner_commission';
-   if(!(commission?['sessionId','requestId','projectId','brief'].every(k=>Object.hasOwn(a,k))&&!Object.keys(a).some(k=>!['sessionId','requestId','projectId','brief','taskgraph','executionMode','continueFrom'].includes(k))&&(!Object.hasOwn(a,'taskgraph')||validTaskGraph(a.taskgraph))&&(!Object.hasOwn(a,'executionMode')||validExecutionMode(a.executionMode))&&(!Object.hasOwn(a,'continueFrom')||uuid.test(a.continueFrom)):exact(a,['sessionId','requestId']))||!uuid.test(a.requestId??''))return denied();
+   if(!(commission?['sessionId','requestId','projectId','brief'].every(k=>Object.hasOwn(a,k))&&!Object.keys(a).some(k=>!['sessionId','requestId','projectId','brief','taskgraph','executionMode','continueFrom','nativeGoal'].includes(k))&&(!Object.hasOwn(a,'taskgraph')||validTaskGraph(a.taskgraph))&&(!Object.hasOwn(a,'executionMode')||validExecutionMode(a.executionMode))&&(!Object.hasOwn(a,'continueFrom')||uuid.test(a.continueFrom))&&(!Object.hasOwn(a,'nativeGoal')||typeof a.nativeGoal==='boolean'):exact(a,['sessionId','requestId']))||!uuid.test(a.requestId??''))return denied();
    const row=read.get(a.sessionId);
    if(!row||commission&&row.project_id!==a.projectId)return denied();
    // No alternate native login is selected. Existing member receipt

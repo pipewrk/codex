@@ -306,8 +306,8 @@ test('accepted jobs queue without a separate admission gate, cache probes and pr
   clock+=30001;status='ordinary_allowed';await admit(w,b,sessionId,own);
   assert.equal(probes,2);
   assert.equal((await call(a,'workforce_session_job',job)).structuredContent.status,'accepted');
-  const native={callTool:async()=>({structuredContent:{requestId,projectId:projectRef,status:'accepted',threadId:'t',turnId:'u'}})};
-  assert.equal((await w.callTool(b,{name:'workforce_execute',arguments:{requestId}},native)).isError,false);
+  let dispatched;const native={callTool:async(_c,req)=>{dispatched=req;return {structuredContent:{requestId,projectId:projectRef,status:'accepted',threadId:'t',turnId:'u'}};}};
+  const executed=await w.callTool(b,{name:'workforce_execute',arguments:{requestId}},native);assert.equal(executed.isError,false,JSON.stringify({result:executed.structuredContent,dispatched}));
   const failure={callTool:async()=>({structuredContent:{requestId,projectId:projectRef,status:'accepted',threadId:'t',turnId:'u',turnStatus:'failed',failureCode:'usageLimitExceeded'}})};
   assert.equal((await w.callTool(b,{name:'workforce_execution',arguments:{requestId}},failure)).isError,true);
   assert.equal((await call(a,'workforce_session_read',{sessionId})).structuredContent.admission.reason,'usageLimitExceeded');
@@ -333,5 +333,29 @@ test('implementation consent is session-bound and forwards native mode and origi
   const own={callTool:async(c,req)=>{assert.equal(c.subject,b.subject);assert.equal(req.arguments.executionMode,'implement');return {structuredContent:{requestId,projectId:'native-project',status:'accepted',executionMode:'implement',executor:{member:'b',provider:'chatgpt',accountRef:'codex-123456789abc'},threadId:'thread',turnId:'turn'}}}};
   const accepted=(await w.callTool(b,{name:'workforce_execute',arguments:{requestId}},own)).structuredContent;
   assert.equal(accepted.executor.member,'b');assert.equal(accepted.executor.accountRef,'codex-123456789abc');
+ }finally{w.close()}
+});
+
+test('accepted delegated Goal reaches only the recipient broker and retains completion lineage',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'workforce-native-goal-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const w=createWorkforceRequests({databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true});
+ const requestId=randomUUID(),jobId=randomUUID(),threadId=randomUUID(),turnId=randomUUID(),completionTurnId=randomUUID();
+ const calls=[];
+ const own={callTool:async(_caller,request)=>{
+  calls.push(request);const args=request.arguments;
+  if(request.name==='member_commission')return {structuredContent:{requestId:jobId,projectId:'project/task',status:'accepted',nativeProjectId:'native-project',nativeGoal:true,goalStatus:'complete',assignmentStatus:'complete',completionTurnId,goalTurnIds:[turnId,completionTurnId],threadId,turnId}};
+  if(request.name==='member_result')return {structuredContent:{requestId:jobId,projectId:'project/task',status:'accepted',nativeProjectId:'native-project',nativeGoal:true,goalStatus:'complete',assignmentStatus:'complete',completionTurnId,goalTurnIds:[turnId,completionTurnId],threadId,turnId}};
+  throw Error('unexpected broker tool '+request.name);
+ }};
+ try{
+  await w.callTool(a,{name:'workforce_request',arguments:{requestId,recipient:'b',projectRef:'project/task',brief:'Implement and verify the delegated change.'}});
+  await w.callTool(b,{name:'workforce_accept',arguments:{requestId,decision:'accept'}});
+  await w.callTool(a,{name:'workforce_session_job',arguments:{sessionId:requestId,requestId:jobId,brief:'Finish the exact accepted change.'}});
+  const result=await w.callTool(b,{name:'workforce_execute',arguments:{requestId:jobId,nativeGoal:true}},own);
+  assert.equal(result.structuredContent.status,'accepted');assert.equal(result.structuredContent.nativeGoal,true);
+  assert.equal(result.structuredContent.assignmentStatus,'complete');assert.equal(result.structuredContent.completionTurnId,completionTurnId);
+  assert.deepEqual(result.structuredContent.goalTurnIds,[turnId,completionTurnId]);
+  assert.equal(calls[0].name,'member_commission');assert.equal(calls[0].arguments.nativeGoal,true);
+  assert.equal(calls[0].arguments.projectId,'project/task');
  }finally{w.close()}
 });

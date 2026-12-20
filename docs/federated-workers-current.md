@@ -11,7 +11,7 @@ and historical [findings register](federated-workers-remediation.md).
 
 | Item | Evidence |
 | --- | --- |
-| Last verified native distribution | Release `0.178.0-fb9f6950a0fff1fc-79a3baba57a8` had applied receipts on Atlas and coordinator state for Fedora. Both native App Servers reported running 0.178.0. A later maintenance checkpoint names `0.178.0-adee6e0d03922e50-79a3baba57a8`; its post-update host receipts have not been read back in this turn. |
+| Last verified native distribution | Atlas and Fedora applied receipts both name `0.178.0-adee6e0d03922e50-79a3baba57a8`. Fedora's exact per-release JSON receipt agrees. Atlas ingress and Fedora `codex-remote.service` are active; Fedora's managed App Server reports 0.178.0. The current managed binaries on both hosts passed the synthetic native smoke below. |
 | Worker adapter | Atlas `atlas-codex-mcp.service` remains active on immutable adapter release `68a52ee04c2804096469a31256c1f2f260a24fa3` through `/srv/codex/current`; `/opt/codex/worker-mcp/current` is a compatibility selector. Qualified d2a74896 is installed inactive at `/srv/codex/releases/d2a74896006364af5e6fef3c2ee809ca9745fad5`; newer candidate d93eb0f9 is staged only in owner-private release state with a qualification receipt. Fedora has no worker receiver/ingress deployment. |
 | Candidate qualification | Source 58542fa0: 113/113 adapter tests pass. Installed native 0.178.0 synthetic-provider smoke exits 0 on Atlas and Fedora, including native Goal continuation/completion. Fedora skips TaskGraph/Pulse projection because its CLI contract is not installed. No real inference used. |
 | Production readback | Actual authenticated member activity reads for the original own-account dogfood. Prior catalogue refreshed to 30 operations; latest eventWaitMs and standalone shareTaskGraphEvidence arguments still absent in ChatGPT discovery on the 20 December audit. |
@@ -22,6 +22,28 @@ adapter candidate. Its isolated native smoke is qualification evidence, not a
 live production Goal acceptance or independent Fedora ingress. The current
 Atlas adapter's tool schema does not expose `nativeGoal` and its deployed
 member broker source has no native Goal lifecycle implementation.
+
+## Native package requalification — 20 December 2026
+
+After maintenance release `0.178.0-adee6e0d03922e50-79a3baba57a8`, Atlas
+and Fedora applied markers both read that exact release; Fedora's per-release
+receipt agrees. The installed managed 0.178.0 binaries on both hosts passed
+`integration/tests/member-work-native-smoke.mjs` against synthetic providers.
+Both completed owner-hook verification, native workspace write, same-thread
+continuation, direct and bound commissioning, recipient activity and native
+Goal completion. The Goal was observed active before completion, the native
+completion tool was called, and final readback correlated the completion turn
+to retained lineage. Atlas accounted 60 Goal tokens and Fedora 120; each
+reported no token budget and three synthetic responses totalling 180 raw
+response tokens. Fedora skipped optional TaskGraph/Pulse projection because
+that CLI contract is not installed there. The Fedora daemon remained active
+after the smoke.
+
+This qualifies native package compatibility only. Atlas still serves adapter
+release `68a52ee0` (system unit active, main PID 4181574 at readback); the
+`58542fa0` Goal lifecycle is not installed there. Fedora still has no worker
+receiver or Pocket ID client endpoint. No production Goal request, adapter
+promotion, identity/ingress configuration, or service restart occurred.
 
 The coordinator's service-home migration changed the Atlas selector to
 `/srv/codex/current -> releases/68a52ee04c2804096469a31256c1f2f260a24fa3`.

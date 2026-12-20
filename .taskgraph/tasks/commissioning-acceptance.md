@@ -334,3 +334,39 @@ complete real authenticated Goal acceptance, and obtain the exact approved
 Fedora Pocket ID resource/hostname/TLS binding before independent receiver
 enrolment and allow/deny acceptance. Keep the personal Fedora daemon and
 native state intact; do not invent an OAuth resource or route.
+
+20 December — Resumed after maintenance release
+`0.178.0-adee6e0d03922e50-79a3baba57a8`. Reconciled the release on both
+hosts: Atlas and Fedora applied markers name that exact release, and Fedora's
+per-release receipt agrees. Atlas `atlas-codex-mcp.service` is active under
+the system manager with PID 4181574 and selector `/srv/codex/current` still
+resolves to immutable adapter release `68a52ee0`. Fedora's existing
+`codex-remote.service` remains active and its managed App Server reports
+0.178.0. No adapter or native service was restarted.
+
+Ran the exact candidate checkout's native smoke against the current managed
+0.178.0 binary on both Atlas and Fedora; both exited 0 with synthetic
+providers. Each exercised owner-hook verification, workspace write,
+continuation, direct and bound commission, recipient activity and native Goal
+continuation/completion. Both observed an active intermediate Goal and
+correlated final completion to retained turn lineage. Atlas accounted 60
+Goal tokens; Fedora accounted 120; neither used a token budget, and each had
+three synthetic responses totalling 180 raw response tokens. Fedora skipped
+optional TaskGraph/Pulse projection because that CLI contract is absent.
+These are package fixture results, not live authenticated production Goal
+acceptance. The source remains unpromoted; no Fedora receiver or approved
+direct Pocket ID endpoint exists.
+
+Re-ran the full adapter suite from `integration/worker-mcp` using its declared
+`npm test` entry point: 119/119 passed (0 failed). A root-directory `npm test`
+has no corresponding package script and was not treated as suite evidence.
+
+The user-manager query for `atlas-codex-mcp.service` returned inactive because
+the serving unit belongs to the system manager. A system-manager readback
+confirmed it active; the unit was not changed. The remaining actions are
+unchanged: use the trusted shared release lifecycle and authorised deploy
+identity for adapter promotion and consumer/rollback qualification, then
+perform authenticated live Goal acceptance; obtain the owner-approved Fedora
+Pocket ID resource URI/hostname/TLS binding and client grant before local
+receiver enrolment and allow/deny acceptance. Do not reuse the Atlas endpoint,
+the Fedora Access issuer or private credentials across hosts.

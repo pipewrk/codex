@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 2 && $1 == /srv/codex && $2 =~ ^[a-f0-9]{40}$ ]] || exit 2
+sudo -n /usr/bin/systemctl restart atlas-codex-mcp.service atlas-codex-member@jasonnathan.service atlas-codex-member@chris.service atlas-codex-session-runner.service

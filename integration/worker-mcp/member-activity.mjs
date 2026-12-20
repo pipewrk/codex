@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {captureNativeWindow} from './native-events.mjs';
 import {openOwnRpc,resolveNativeProject} from './native-worker.mjs';
+import {goalMetrics,matchingGoal} from './native-goal.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const str=(s,n)=>typeof s==='string'&&s.length>0&&s.length<=n;
 const cut=(s,n)=>typeof s==='string'?s.slice(0,n):undefined;
@@ -58,12 +59,14 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
   }
   const {thread}=await rpc('thread/read',{threadId,includeTurns:false});
   if(thread?.id!==threadId||thread.projectId!==projectId)throw Error('native binding mismatch');
+  const nativeGoal=r?.nativeGoal? (await rpc('thread/goal/get',{threadId})).goal:null;
+  if(r?.nativeGoal&&!matchingGoal(nativeGoal,r.goalBinding,threadId))throw Error('native Goal binding mismatch');
   if(thread.status?.type==='active'){
     if(await identity(rpc,threadId)!==current)throw Error('active owner mismatch');
   }else if(!r)throw Error('unattested historical thread');
   const latest=(await rpc('thread/turns/list',{threadId,limit:1,sortDirection:'desc',itemsView:'summary'})).data?.[0];
   if(!allowed(c)||await identity(rpc)!==current)throw Error('owner changed');
-  return {thread,threadId,projectId,retainedTurn,latest,current,receipt:r};
+  return {thread,threadId,projectId,retainedTurn,latest,current,receipt:r,nativeGoal};
  }
  return {
   async listTools(c){return {tools:allowed(c)?definitions:[]}},
@@ -86,7 +89,7 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
    try{return await withRpc(async (rpc,notifications)=>{
     const t=await target(c,rpc,a);
     if(t.selectorConflict)return fail('invalid_request',t.selectorConflict);
-    const base={threadId:t.threadId,nativeProjectId:t.projectId,executor:{member:memberName,accountRef:'codex-'+t.current.slice(0,12)},threadStatus:t.thread.status,latestTurnId:t.latest?.id??null,latestTurnStatus:t.latest?.status??null};
+    const base={threadId:t.threadId,nativeProjectId:t.projectId,executor:{member:memberName,accountRef:'codex-'+t.current.slice(0,12)},threadStatus:t.thread.status,latestTurnId:t.latest?.id??null,latestTurnStatus:t.latest?.status??null,...(t.nativeGoal?{nativeGoal:goalMetrics(t.nativeGoal)}:{})};
     if(observe){
      const turnId=a.turnId??t.retainedTurn??t.latest?.id;
      // A receipt authorises only its own turn, not adjacent assignments.
@@ -121,6 +124,7 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
      if(!allowed(c)||await identity(rpc)!==t.current||page.threadStatus?.type==='active'&&await identity(rpc,t.threadId)!==t.current)return fail('not_authorised');
      return result({...page,...(capture?{nativeEvents:capture.events,eventWindow:{status:capture.status,truncated:capture.truncated,requestedMs:a.eventWaitMs}}:{}),changed:baseline!==page.snapshot,observedAt:new Date().toISOString()});
     }
+    if(t.nativeGoal?.status!=='active'&&t.receipt?.nativeGoal)return fail('goal_not_active');
     if(t.thread.status?.type!=='active'||t.thread.status.activeFlags?.includes('waitingOnApproval')||t.latest?.id!==a.expectedTurnId||t.latest?.status!=='inProgress'||t.receipt&&t.retainedTurn!==a.expectedTurnId)return fail('turn_not_steerable');
     if(!allowed(c)||await identity(rpc,t.threadId)!==t.current)return fail('not_authorised');
     submitted=true;

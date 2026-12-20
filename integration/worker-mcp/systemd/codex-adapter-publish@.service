@@ -1,0 +1,24 @@
+[Unit]
+Description=Promote qualified Codex worker adapter release %i
+After=local-fs.target
+ConditionPathIsDirectory=/srv/codex/incoming/%i
+
+[Service]
+Type=oneshot
+User=codex-release
+Group=codex-release
+SupplementaryGroups=jasonnathan
+UMask=0027
+WorkingDirectory=/srv/codex
+Environment=CODEX_RELEASE_ROOT=/srv/codex
+Environment=CODEX_RELEASE_TEMPLATE=/usr/local/libexec/estate-release-template/promote
+Environment=CODEX_RELEASE_HOOKS=/usr/local/libexec/codex-worker-release
+Environment=CODEX_RELEASE_MANIFEST=/usr/local/libexec/codex-worker-release/package-manifest.sh
+ExecStart=/usr/local/libexec/codex-worker-release/publish-release.sh %i
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/srv/codex
+RestrictAddressFamilies=AF_UNIX AF_INET
+LockPersonality=true
+MemoryDenyWriteExecute=true

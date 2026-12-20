@@ -87,6 +87,57 @@ actual installed lifecycle has been qualified. Native CLI/App Server
 updates continue through the existing separately qualified native
 installer and its per-member drain/restore contract.
 
+### Adapter publisher integration
+
+`publish-release.sh` validates the staging receipt, both evidence-log hashes,
+the source branch/revision and full `package_sha256` before copying the
+release. It rejects escaping or broken symlinks and refuses an existing
+release whose bytes differ. It invokes the shared template's
+`bin/promote ROOT RELEASE_ID RESTART HEALTH STOP`, so pointer serialization,
+atomic activation and rollback remain owned by the common lifecycle.
+Qualification evidence is retained in the service home's separate
+`release-evidence/<sha>.json`; copying the receipt does not alter the tested
+adapter payload.
+
+The project system unit is
+`systemd/codex-adapter-publish@.service`. It runs as the dedicated non-login
+`codex-release` user and accepts a 40-character source revision only. The
+restart and stop hooks use exact `sudoers` entries for the four existing
+adapter/session units. The health hook checks their active state, selected
+pointer, the existing MCP protected-resource metadata and the anonymous 401
+challenge without sending a credential. The system unit does not start the
+native App Server or change host routing.
+
+The template checkout used for this integration qualifies at
+`ceb168a5565348c875aae004bbad9e8810875053`; its `bin/promote` SHA-256 is
+`ce8e63402d707fb39a5e9e683f8d739dbb2d4853b8aa1672b7a5c30fac0d4dac`.
+`install-authority.sh` verifies and installs that exact helper, the fixed
+hooks, the narrow restart/stop `sudoers` policy, and the non-login account.
+It leaves the candidate unpromoted. Installation preserves the root-owned
+`config/` and `systemd/` trees. It sets sticky group-write permissions on the
+service-home parent and release directory, while only the `current` and
+`previous` pointers are owned by `codex-release`; the template can then
+replace only its own pointer entries. The publisher account reads staged
+candidate bytes from `incoming/` and cannot modify root-owned configuration.
+
+After staging a published commit, copy the complete stage directory to
+`/srv/codex/incoming/<sha>` and remove group/other write access from that copy.
+Then invoke the root manager's exact one-shot instance:
+
+```sh
+sudo systemctl start codex-adapter-publish@<40-character-sha>.service
+```
+
+The root manager starts only the fixed publisher unit; its process drops to
+`codex-release`. The publisher verifies the incoming evidence and calls the
+shared template. The existing adapter/session units are restarted only by the
+installed hooks after the pointer changes; native App Servers are not touched.
+
+Focused tests exercise the real shared helper with disposable service homes,
+including receipt/payload tampering and a failed health hook that restores the
+previous pointer. They do not replace live external resource or recipient
+acceptance.
+
 Readback commands:
 
 ```sh

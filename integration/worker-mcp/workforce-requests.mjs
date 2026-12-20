@@ -34,7 +34,7 @@ const definitions=[
  tool('workforce_session_admission','Refresh availability for your own accepted session using your own authenticated native broker. Shares only the session admission outcome, not account usage or credentials.',{sessionId:id},['sessionId']),
  tool('workforce_task_withdraw','Withdraw a TaskGraph job that has never crossed the native dispatch boundary. Either participant may withdraw. Uncertain native work requires reconciliation.',{requestId:id},['requestId']),
  tool('workforce_task_evidence','Read TaskGraph-native attempt and run binding evidence from an existing participant-visible job. Does not mark the task done or grant authority.',{requestId:id},['requestId'],true),
- tool('workforce_session_job','Record a silent end-to-end assignment in an accepted session. Do not split an outcome into unnecessary isolated edits or end at a milestone. Trust the recipient worker to choose an appropriate approach, resolve related issues, verify and complete the agreed outcome. Availability and recovery affect dispatch, not recording the work. Retain the request ID; only the original authorised recipient can execute. Follow incomplete work on its original native thread using continueFrom; review the whole outcome.',{requestId:id,sessionId:id,brief:str(16000),taskgraph:taskGraphSchema,continueFrom:id},['requestId','sessionId','brief']),
+ tool('workforce_session_job','Record a silent end-to-end assignment in an accepted session. Do not split an outcome into unnecessary isolated edits or end at a milestone. Trust the recipient worker to choose an appropriate approach, resolve related issues, verify and complete the agreed outcome. Availability and recovery affect dispatch, not recording the work. Retain the request ID; only the original authorised recipient can execute. Follow incomplete work on its original native thread using continueFrom; set nativeGoal only when this job should use the native Goal lifecycle.',{requestId:id,sessionId:id,brief:str(16000),taskgraph:taskGraphSchema,continueFrom:id,nativeGoal:{type:'boolean'}},['requestId','sessionId','brief']),
  tool('workforce_activity','Read the latest recipient-published native worker activity and coordinator message receipts for a collaboration-enabled session job. A cached observation, not a live private socket.',{requestId:id},['requestId'],true),
  tool('workforce_steer','Queue context for the exact active turn of a collaboration-enabled job. The original recipient runner delivers it using existing accepted session authority. Retain messageId; no account switch or native replay.',{requestId:id,expectedTurnId:id,messageId:id,message:str(8000)},['requestId','expectedTurnId','messageId','message']),
  tool('workforce_session_read','Read a participant-visible work session and its job summaries, paginated.',{sessionId:id,offset:{type:'integer',minimum:0,maximum:1000000}},['sessionId'],true),
@@ -42,7 +42,7 @@ const definitions=[
  tool('workforce_inbox','List your own work sessions and legacy requests, newest first. Use workforce_session_read for child jobs.',{},[],true),
  tool('workforce_read','Read a work request you sent or received, including voluntarily shared results.',{requestId:id},['requestId'],true),
  tool('workforce_accept','Personally accept or decline a work session addressed to you after confirming its objective and project permissions. Child jobs inherit session acceptance, not native access.',{requestId:id,decision:{type:'string',enum:['accept','decline']}},['requestId','decision']),
- tool('workforce_execute','As the accepting recipient, personally commission the exact accepted brief in your own authorised native project. No other member can execute it and no account is selected or switched.',{requestId:id},['requestId']),
+ tool('workforce_execute','As the accepting recipient, personally commission the exact accepted brief in your own authorised native project. No other member can execute it and no account is selected or switched. Set nativeGoal only when this accepted job should continue through the native Goal lifecycle.',{requestId:id,nativeGoal:{type:'boolean'}},['requestId']),
  tool('workforce_execution','As the accepting recipient, retrieve the original native execution status and output. Only status and native receipt identifiers are shared with the request sender.',{requestId:id},['requestId'],true),
  tool('workforce_resume','As the accepting recipient, resume your own previously pending native execution. The original project, brief and worker remain fixed.',{requestId:id},['requestId']),
  tool('workforce_report','As the accepting colleague, publish a terminal result or failure for your own accepted work. This is your report, not a native execution receipt. No reassignment.',{requestId:id,outcome:{type:'string',enum:['completed','failed']},report:str(16000)},['requestId','outcome','report']),
@@ -87,6 +87,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
  );
  CREATE TABLE IF NOT EXISTS work_session_closure(session_id TEXT PRIMARY KEY, requested_at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS work_session_jobs(request_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS work_session_job_options(request_id TEXT PRIMARY KEY,native_goal INTEGER NOT NULL DEFAULT 0 CHECK(native_goal IN (0,1)));
  CREATE TABLE IF NOT EXISTS work_job_continuations(request_id TEXT PRIMARY KEY, predecessor_id TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS work_job_predecessors ON work_job_continuations(predecessor_id);
  CREATE TABLE IF NOT EXISTS work_taskgraph_bindings(request_id TEXT PRIMARY KEY, binding TEXT NOT NULL);
@@ -283,7 +284,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      return result({sessionId:root.request_id,admission:admissionFor(root.request_id)},status!=='available');
    }finally{admissionBusy.delete(root.request_id);}
  }
- async function executeOwn(c,r,name,own){
+ async function executeOwn(c,r,name,own,nativeGoal=false){
    if(!allowed(c)||r.recipient!==c.subject||!['accepted','completed','failed'].includes(r.status)||!own?.callTool)return err('not_authorised');
    if(isSession(r))return err('session_requires_job');
    const sessionId=sessionOf(r),session=sessionId?find(c,sessionId):null;
@@ -307,7 +308,8 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      const binding=graphFor(r);
      const mode=session?sessionMode(sessionId):'review';
      const predecessor=continuationFor(r.request_id);
-     const args=op==='member_commission'?{requestId:r.request_id,projectId:r.project_ref,brief:r.brief,...(predecessor?{continueFrom:predecessor}:{}),...(mode==='implement'?{executionMode:mode}:{}),...(binding?{taskgraph:binding}:{})}:{requestId:r.request_id};
+     const goalSelected=nativeGoal||Boolean(db.prepare('SELECT native_goal FROM work_session_job_options WHERE request_id=?').get(r.request_id)?.native_goal);
+     const args=op==='member_commission'?{requestId:r.request_id,projectId:r.project_ref,brief:r.brief,...(goalSelected?{nativeGoal:true}:{}),...(predecessor?{continueFrom:predecessor}:{}),...(mode==='implement'?{executionMode:mode}:{}),...(binding?{taskgraph:binding}:{})}:{requestId:r.request_id};
      if(!allowed(c))return err('not_authorised');
      if(sessionId&&name!=='workforce_execution'&&find(c,sessionId)?.status!=='accepted')return err('session_not_active');
      if(binding&&name!=='workforce_execution'){
@@ -334,7 +336,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      if(previous?.executor?.accountRef&&executor.accountRef!==previous.executor.accountRef)return err('native_executor_conflict');
      const evidence=n.executionEvidence;
      const executionEvidence=evidence&&['commandCount','successfulCommands','failedCommands','fileChangeCount'].every(k=>Number.isSafeInteger(evidence[k])&&evidence[k]>=0)?Object.fromEntries(['commandCount','successfulCommands','failedCommands','fileChangeCount'].map(k=>[k,evidence[k]])):null;
-     const receipt={requestId:n.requestId,...(predecessor?{continueFrom:predecessor}:{}),...(executionEvidence?{executionEvidence}:{}),projectId:n.projectId,...(typeof n.nativeProjectId==='string'&&n.nativeProjectId.length<=128?{nativeProjectId:n.nativeProjectId}:{}),status:n.status,executionMode:mode,executor,...(n.turnStatus==='completed'?{deliveryStatus:'needs_review'}:{}),...(typeof n.readback==='string'?{readback:n.readback}:{}),threadId:n.threadId??null,turnId:n.turnId??null,...(typeof n.turnStatus==='string'?{turnStatus:n.turnStatus}:{}),...(blockedReasons.has(n.failureCode)?{failureCode:n.failureCode}:{}),...(n.status==='pending'?{reason:n.reason??null,resumable:n.resumable===true}:{})};
+     const receipt={requestId:n.requestId,...(predecessor?{continueFrom:predecessor}:{}),...(executionEvidence?{executionEvidence}:{}),projectId:n.projectId,...(typeof n.nativeProjectId==='string'&&n.nativeProjectId.length<=128?{nativeProjectId:n.nativeProjectId}:{}),status:n.status,executionMode:mode,executor,...(n.nativeGoal===true?{nativeGoal:true}:{}),...(typeof n.goalStatus==='string'?{goalStatus:n.goalStatus}:{}),...(typeof n.assignmentStatus==='string'?{assignmentStatus:n.assignmentStatus}:{}),...(typeof n.completionTurnId==='string'?{completionTurnId:n.completionTurnId}:{}),...(Array.isArray(n.goalTurnIds)&&n.goalTurnIds.every(x=>typeof x==='string')?{goalTurnIds:n.goalTurnIds.slice(0,128)}:{}),...(n.assignmentStatus==='complete'?{deliveryStatus:'needs_review'}:n.turnStatus==='completed'?{deliveryStatus:'needs_review'}:{}),...(typeof n.readback==='string'?{readback:n.readback}:{}),threadId:n.threadId??null,turnId:n.turnId??null,...(typeof n.turnStatus==='string'?{turnStatus:n.turnStatus}:{}),...(blockedReasons.has(n.failureCode)?{failureCode:n.failureCode}:{}),...(n.status==='pending'?{reason:n.reason??null,resumable:n.resumable===true}:{})};
      if(previous?.nativeProjectId&&receipt.nativeProjectId!==previous.nativeProjectId)return err('native_project_binding_conflict');
      if(previous?.threadId&&receipt.threadId!==previous.threadId||previous?.turnId&&receipt.turnId!==previous.turnId)return err('native_receipt_conflict');
      if(binding){
@@ -344,13 +346,13 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
        if(n.turnId&&Number.isSafeInteger(receipt.taskgraphVerifiedAt))receipt.firstTurnObservedAt=previous?.firstTurnObservedAt??now();
      }
      if(binding) {
-       const sameObservation=previous&&['status','threadId','turnId','turnStatus','reason','failureCode','resumable','taskgraphVerifiedAt'].every(k=>receipt[k]===previous[k]);
+       const sameObservation=previous&&['status','threadId','turnId','turnStatus','reason','failureCode','resumable','taskgraphVerifiedAt','goalStatus','assignmentStatus','completionTurnId'].every(k=>receipt[k]===previous[k])&&JSON.stringify(receipt.goalTurnIds??[])===JSON.stringify(previous.goalTurnIds??[]);
        receipt.observedAt=sameObservation&&Number.isSafeInteger(previous.observedAt)?previous.observedAt:now();
      }
      db.exec('BEGIN IMMEDIATE');
      try{
        executionWrite.run(r.request_id,JSON.stringify(receipt));
-       if(binding&&(receipt.turnId&&graphTerminal.has(receipt.turnStatus)||!receipt.threadId&&!receipt.turnId&&graphPreflightTerminal.has(receipt.status)))releaseClaim(r.request_id);
+       if(binding&&(receipt.nativeGoal&&receipt.assignmentStatus==='complete'||receipt.turnId&&graphTerminal.has(receipt.turnStatus)||!receipt.threadId&&!receipt.turnId&&graphPreflightTerminal.has(receipt.status)))releaseClaim(r.request_id);
        db.exec('COMMIT');
      }catch(e){db.exec('ROLLBACK');throw e}
 
@@ -466,6 +468,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
   async listTools(c){return {tools:allowed(c)?definitions.filter(t=>c.runner?runnerOps.has(t.name):!runnerOps.has(t.name)):[]}},
   async callTool(c,{name,arguments:a={}}={},own=null){
    if(!allowed(c)||!names.has(name)||Boolean(c.runner)!==runnerOps.has(name))return err('not_authorised');
+   if(['workforce_execute','workforce_session_job'].includes(name)?Object.hasOwn(a,'nativeGoal')&&typeof a.nativeGoal!=='boolean':Object.hasOwn(a,'nativeGoal'))return err('invalid_request');
    try{
     if(name==='workforce_runner_activate'&&exact(a,['sessionId','challenge'])&&uuid(a.sessionId)){
       const root=find(c,a.sessionId);return root&&isSession(root)?activateRunner(c,root,a.challenge,own):err('not_found');
@@ -546,12 +549,12 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
 
       return result(view(find(c,a.sessionId)));
     }
-    if(name==='workforce_session_job'&&['requestId','sessionId','brief'].every(k=>Object.hasOwn(a,k))&&!Object.keys(a).some(k=>!['requestId','sessionId','brief','taskgraph','continueFrom'].includes(k))&&(!Object.hasOwn(a,'taskgraph')||validTaskGraph(a.taskgraph))&&(!Object.hasOwn(a,'continueFrom')||uuid(a.continueFrom)&&a.continueFrom!==a.requestId)&&uuid(a.requestId)&&uuid(a.sessionId)&&bounded(a.brief,16000)){
+    if(name==='workforce_session_job'&&['requestId','sessionId','brief'].every(k=>Object.hasOwn(a,k))&&!Object.keys(a).some(k=>!['requestId','sessionId','brief','taskgraph','continueFrom','nativeGoal'].includes(k))&&(!Object.hasOwn(a,'nativeGoal')||typeof a.nativeGoal==='boolean')&&(!Object.hasOwn(a,'taskgraph')||validTaskGraph(a.taskgraph))&&(!Object.hasOwn(a,'continueFrom')||uuid(a.continueFrom)&&a.continueFrom!==a.requestId)&&uuid(a.requestId)&&uuid(a.sessionId)&&bounded(a.brief,16000)){
       const root=find(c,a.sessionId);
       if(!root||!isSession(root)||root.sender!==c.subject)return err('not_authorised');
       if(root.status!=='accepted')return result({status:'session_not_active',sessionId:root.request_id,recovery:recoveryView(root)},true);
       const binding=a.taskgraph?canonicalTaskGraph(a.taskgraph):null;
-      const h=digest([root.project_ref,a.brief,root.recipient,...(binding?[binding]:[]),...(a.continueFrom?[{continueFrom:a.continueFrom}]:[])]),at=now();
+      const h=digest([root.project_ref,a.brief,root.recipient,...(binding?[binding]:[]),...(a.continueFrom?[{continueFrom:a.continueFrom}]:[]),...(a.nativeGoal===true?[{nativeGoal:true}]:[])]),at=now();
       db.exec('BEGIN IMMEDIATE');
       try{
         const previous=read.get(a.requestId,policy.issuer);
@@ -559,7 +562,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
           if(closingRead.get(root.request_id)){db.exec('ROLLBACK');return err('session_closing');}
           if(a.continueFrom){
             const parent=find(c,a.continueFrom),prior=parent&&executionFor(parent),priorGraph=parent&&graphFor(parent);
-            if(!parent||sessionOf(parent)!==root.request_id||!prior?.threadId||!prior.turnId||!graphTerminal.has(prior.turnStatus)||!['completed','failed'].includes(parent.status)||Boolean(priorGraph)!==Boolean(binding)||priorGraph&&(priorGraph.projectId!==binding.projectId||priorGraph.taskId!==binding.taskId)){db.exec('ROLLBACK');return err('continuation_binding_mismatch');}
+            if(!parent||sessionOf(parent)!==root.request_id||!prior?.threadId||!prior.turnId||!(prior.nativeGoal?prior.assignmentStatus==='complete':graphTerminal.has(prior.turnStatus))||!['completed','failed'].includes(parent.status)||Boolean(priorGraph)!==Boolean(binding)||priorGraph&&(priorGraph.projectId!==binding.projectId||priorGraph.taskId!==binding.taskId)){db.exec('ROLLBACK');return err('continuation_binding_mismatch');}
             const existing=successorFor(parent.request_id);
             if(existing){db.exec('ROLLBACK');return result({status:'continuation_exists',requestId:existing},true);}
             db.prepare('INSERT INTO work_job_continuations VALUES(?,?)').run(a.requestId,parent.request_id);
@@ -574,6 +577,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
             db.prepare('INSERT INTO work_taskgraph_claims VALUES(?,?,?,?,0)').run(binding.projectId,binding.taskId,a.requestId,at);
           }
           db.prepare('INSERT INTO work_session_jobs VALUES(?,?)').run(a.requestId,root.request_id);
+          db.prepare('INSERT INTO work_session_job_options VALUES(?,?)').run(a.requestId,a.nativeGoal===true?1:0);
           db.prepare("INSERT INTO work_requests VALUES(?,?,?,?,?,?,?,'accepted',NULL,?,?)").run(a.requestId,root.issuer,root.sender,root.recipient,root.project_ref,a.brief,h,at,at);
         }
         const r=find(c,a.requestId);
@@ -605,7 +609,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
     }
     if(name==='workforce_task_evidence'&&exact(a,['requestId']))return result(await taskGraphEvidence(graphFor(r),executionFor(r),r.request_id));
     if(name==='workforce_read'&&exact(a,['requestId']))return result(view(r));
-    if(nativeOps.has(name)&&exact(a,['requestId']))return executeOwn(c,r,name,own);
+    if(nativeOps.has(name)&&(name==='workforce_execute'?exact(a,['requestId'])||exact(a,['requestId','nativeGoal']):exact(a,['requestId'])))return executeOwn(c,r,name,own,a.nativeGoal===true);
     let next,report=null,from;
     if(name==='workforce_accept'&&exact(a,['requestId','decision'])&&['accept','decline'].includes(a.decision)){
       return decide(c,a,'mcp');
