@@ -16,9 +16,15 @@ profiles. Do not introduce role-based sandbox restrictions or require a new
 assignment to remediate findings. Honour the actual brief, native member
 identity, host permissions and explicitly authorised operations. Use the
 actual host shell and repository tools within native authority.
-Implementation assignments own actual changes, tests and repair; diagnose
-environment failures before escalating and continue independent work when
-possible. Report exact observed evidence and remaining blockers.
+Commissioners delegate whole engineering outcomes with actual acceptance
+criteria, not unnecessary file allowlists or serial implementation steps.
+Workers own investigation, implementation, verification, repairs and
+authorised delivery. Do not end a turn at a milestone when feasible
+assigned work remains. Diagnose environment failures before escalating;
+continue independent work when possible. Report exact observed evidence
+and remaining blockers. Native turn completion is not assignment
+completion or human acceptance. Use bounded native goals where qualified;
+do not introduce an unbounded retry scheduler or silently restart work.
 
 Use the existing checkout, coordinate overlapping changes and respect
 narrower instructions. Keep private transcripts, credentials and personal

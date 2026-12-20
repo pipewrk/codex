@@ -221,7 +221,7 @@ test('implementation mode is explicit, native workspace scoped, attributable and
  const accepted=(await f.commission()).structuredContent;
  assert.equal(accepted.status,'accepted');assert.equal(accepted.executionMode,'implement');assert.equal(accepted.executor.member,'fixture-member');
  assert.match(accepted.executor.accountRef,/^codex-[0-9a-f]{12}$/);assert.equal(accepted.executor.accountEvidence,'retained_native_dispatch');
- assert.equal(f.profile(),':workspace');assert.match(f.prompt(),/implement, test, repair/);
+ assert.equal(f.profile(),':workspace');assert.match(f.prompt(),/implementation, tests, repairs/);
  const observed=(await f.result()).structuredContent;
  assert.equal(observed.turnStatus,'completed');assert.equal(observed.deliveryStatus,'needs_review');assert.equal(observed.output,'audit result');
  assert.deepEqual(observed.executor,accepted.executor);
@@ -344,7 +344,7 @@ test('review and implementation use the same enrolled host profile; intent is in
  assert.equal(accepted.nativePermissionProfile,':danger-full-access');
  assert.equal((await f.store.read(f.args.requestId)).nativePermissionProfile,':danger-full-access');
  assert.equal(f.profile(),':danger-full-access');
- assert.match(f.prompt(),/canonical checkout/);
+ assert.match(f.prompt(),/canonical checkout/);assert.match(f.prompt(),/do not end the turn after a research finding/);
  const review={...f.args,requestId:randomUUID(),executionMode:'review'};
  assert.equal((await f.work.callTool(caller,{name:'member_commission',arguments:review})).structuredContent.nativePermissionProfile,':danger-full-access');
  assert.equal(f.profile(),':danger-full-access');
@@ -376,4 +376,17 @@ test('review can continue into remediation on the same native thread, without ch
  assert.equal(next.status,'accepted');assert.equal(next.threadId,original.threadId);
  assert.equal(next.nativePermissionProfile,original.nativePermissionProfile);
  assert.equal(next.executionMode,'implement');assert.deepEqual(next.executor,original.executor);
+});
+
+
+test('commission catalogue gives coordinators whole-outcome guidance without role gates',async t=>{
+ const f=await fixture(t);
+ const tools=(await f.work.listTools(caller)).tools;
+ const commission=tools.find(t=>t.name==='member_commission');
+ assert.match(commission.description,/Commission a complete outcome/);
+ assert.match(commission.description,/do not impose a role sandbox/);
+ assert.match(commission.inputSchema.properties.brief.description,/end-to-end completion/);
+ assert.match(commission.inputSchema.properties.executionMode.description,/not native permissions/);
+ assert.match(tools.find(t=>t.name==='member_result').description,/not that the assignment is accepted/);
+ assert.equal((await f.work.listTools({...caller,subject:'other'})).tools.length,0);
 });

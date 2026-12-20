@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {Server} from '@modelcontextprotocol/sdk/server/index.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {CallToolRequestSchema,ListToolsRequestSchema} from '@modelcontextprotocol/sdk/types.js';
+import {coordinatorInstructions} from './commissioning-contract.mjs';
 const path='/mcp';
 export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,prepareTools,validateRequest,maxRequestBytes}){
     if(new URL(resource).pathname!==path||new URL(resource).protocol!=='https:'||new URL(issuer).protocol!=='https:'||
@@ -40,7 +41,7 @@ export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,p
                 try{parsed=JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{return reply(res,400,{error:'invalid_json'})}
             }
         }catch{return reply(res,503,{error:'worker_service_unavailable'})}
-        const server=new Server({name:'codex-estate-workers',version:'0.1.0'},{capabilities:{tools:{}}});
+        const server=new Server({name:'codex-estate-workers',version:'0.1.0'},{capabilities:{tools:{}},instructions:coordinatorInstructions});
         const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
         server.setRequestHandler(ListToolsRequestSchema,()=>selected.listTools(caller));
         server.setRequestHandler(CallToolRequestSchema,request=>selected.callTool(caller,request.params));

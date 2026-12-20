@@ -79,7 +79,7 @@ test('official MCP transport discovers protected resource, rejects anonymous cal
  assert.equal(anonymous.status,401);assert.ok(anonymous.headers.get('www-authenticate').includes('resource_metadata'));
 
  const init=await f.call('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'fixture',version:'1'}});
- assert.equal(init.status,200);
+ assert.equal(init.status,200);assert.match(init.body.result.instructions,/Commission a complete outcome/);assert.match(init.body.result.instructions,/completed native turn is not delivery acceptance/);
  const catalogue=await f.call('tools/list');
  assert.equal(catalogue.status,200);assert.ok(catalogue.body.result.tools.some(t=>t.name==='worker_commission'));
  const run=()=>f.call('tools/call',{name:'worker_commission',arguments:args});

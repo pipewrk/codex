@@ -17,7 +17,7 @@ const accountFingerprint=(account,usage)=>account?.account?.type==='chatgpt'&&ty
 export const validExecutionMode=v=>v==='review'||v==='implement';
 export const nativeExecutionProfiles=Object.freeze([':read-only',':workspace',':danger-full-access']);
 export const defaultNativeExecutionProfile=':danger-full-access';
-export const executionModeSchema={type:'string',enum:['review','implement'],description:'Assignment intent only. Review or implement guides instructions; neither selects a sandbox or grants authority. Defaults to review for compatibility.'};
+export const executionModeSchema={type:'string',enum:['review','implement'],description:'Assignment intent only. Review and implement guide the brief, not native permissions. Remediation may follow review without changing authority. Both use the configured host execution profile. Defaults to review for compatibility.'};
 const projectId=v=>typeof v==='string'&&v.length>0&&v.length<=128;
 export function openOwnRpc({respondToApprovals=true}={}) {
   const user=userInfo(),home=join(user.homedir,'.codex');
