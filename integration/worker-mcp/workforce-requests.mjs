@@ -34,7 +34,7 @@ const definitions=[
  tool('workforce_session_admission','Refresh availability for your own accepted session using your own authenticated native broker. Shares only the session admission outcome, not account usage or credentials.',{sessionId:id},['sessionId']),
  tool('workforce_task_withdraw','Withdraw a TaskGraph job that has never crossed the native dispatch boundary. Either participant may withdraw. Uncertain native work requires reconciliation.',{requestId:id},['requestId']),
  tool('workforce_task_evidence','Read TaskGraph-native attempt and run binding evidence from an existing participant-visible job. Does not mark the task done or grant authority.',{requestId:id},['requestId'],true),
- tool('workforce_session_job','Record a silent end-to-end assignment in an accepted session. Do not split an outcome into unnecessary isolated edits or end at a milestone. Trust the recipient worker to choose an appropriate approach, resolve related issues, verify and complete the agreed outcome. Availability and recovery affect dispatch, not recording the work. Retain the request ID; only the original authorised recipient can execute. Follow incomplete work on its original native thread using continueFrom; set nativeGoal only when this job should use the native Goal lifecycle.',{requestId:id,sessionId:id,brief:str(16000),taskgraph:taskGraphSchema,continueFrom:id,nativeGoal:{type:'boolean'}},['requestId','sessionId','brief']),
+ tool('workforce_session_job','Record a silent end-to-end assignment in an accepted session. Do not split an outcome into unnecessary isolated edits or end at a milestone. Trust the recipient worker to choose an appropriate approach, resolve related issues, verify and complete the agreed outcome. Availability and recovery affect dispatch, not recording the work. Retain the request ID; the original recipient can execute; the collaboration-authorised commissioner can continue existing work. Follow incomplete work on its original native thread using continueFrom; set nativeGoal only when this job should use the native Goal lifecycle.',{requestId:id,sessionId:id,brief:str(16000),taskgraph:taskGraphSchema,continueFrom:id,nativeGoal:{type:'boolean'}},['requestId','sessionId','brief']),
  tool('workforce_activity','Read bounded native worker activity and coordinator message receipts for an explicitly collaboration-enabled accepted session job. Refresh from the original member broker independently of unattended dispatch.',{requestId:id},['requestId'],true),
  tool('workforce_steer','Send context to the exact active turn of a collaboration-enabled accepted job through the original member broker. Retain messageId; no account switch or native replay.',{requestId:id,expectedTurnId:id,messageId:id,message:str(8000)},['requestId','expectedTurnId','messageId','message']),
  tool('workforce_session_read','Read a participant-visible work session and its job summaries, paginated.',{sessionId:id,offset:{type:'integer',minimum:0,maximum:1000000}},['sessionId'],true),
@@ -44,7 +44,7 @@ const definitions=[
  tool('workforce_accept','Personally accept or decline a work session addressed to you after confirming its objective and project permissions. Child jobs inherit session acceptance, not native access.',{requestId:id,decision:{type:'string',enum:['accept','decline']}},['requestId','decision']),
  tool('workforce_execute','Commission the exact accepted brief as recipient, or as sponsor continue an existing collaboration-authorised assignment on its original native thread. No account selection or substitution. Set nativeGoal only when this accepted job should continue through the native Goal lifecycle.',{requestId:id,nativeGoal:{type:'boolean'}},['requestId']),
  tool('workforce_execution','Retrieve original native execution evidence. An authorised collaboration sponsor can reconcile the exact assignment through the original member broker; private usage telemetry is not shared.',{requestId:id},['requestId'],true),
- tool('workforce_resume','Resume pending work or reactivate a retained Goal. For collaboration-authorised work the sponsor may request the exact retained continuation or Goal. Original project, brief, worker and native provider admission remain fixed.',{requestId:id},['requestId']),
+ tool('workforce_resume','Resume pending work, reactivate a retained Goal, or continue a stopped ordinary turn on its original native thread. Original project, brief, worker and native provider admission remain fixed.',{requestId:id},['requestId']),
  tool('workforce_report','As the accepting colleague, publish a terminal result or failure for your own accepted work. This is your report, not a native execution receipt. No reassignment.',{requestId:id,outcome:{type:'string',enum:['completed','failed']},report:str(16000)},['requestId','outcome','report']),
  tool('workforce_cancel','Withdraw your own unaccepted request. Accepted assignments remain bound to their accepting colleague.',{requestId:id},['requestId'])
 ];
@@ -289,7 +289,10 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
    if(isSession(r))return err('session_requires_job');
    const sessionId=sessionOf(r),session=sessionId?find(c,sessionId):null;
    if(sessionId&&(!session||!isSession(session)||session.sender!==r.sender||session.recipient!==r.recipient||session.project_ref!==r.project_ref))return err('not_authorised');
-   const delegated=!c.runner&&r.sender===c.subject&&r.recipient!==c.subject&&session?.status==='accepted'&&collaborationAllowed(session)&&typeof own.collaborate==='function';
+   const previous=executionFor(r),predecessor=continuationFor(r.request_id);
+   const anchor=name==='workforce_execute'||!previous?.threadId?(predecessor&&find(c,predecessor)):r;
+   const anchorReceipt=anchor&&executionFor(anchor);
+   const delegated=!c.runner&&session?.status==='accepted'&&anchor&&sessionOf(anchor)===sessionId&&anchorReceipt?.threadId&&anchorReceipt?.turnId&&anchorReceipt.executor?.accountRef&&typeof own.collaborate==='function'&&(r.recipient===c.subject||collaborationAllowed(session));
    if(!delegated&&(r.recipient!==c.subject||!own.callTool))return err('not_authorised');
    if(c.runner&&(!session||!runnerEnabled(session)))return err('not_authorised');
    if(c.runner&&session&&grantFailureFor(session))return result({status:'reauthorisation_required',sessionId,recovery:recoveryView(session)},true);
@@ -297,24 +300,15 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
    const authority=session??r,decision=decisionRead.get(authority.request_id);
    if(!decision||decision.decision!=='accept'||decision.recipient!==r.recipient||decision.brief_digest!==authority.brief_digest||decision.issuer!==c.issuer)return err('not_authorised');
    if(r.project_ref.length>128)return err('native_project_id_required');
-   if(name!=='workforce_execution'&&r.status!=='accepted')return err('invalid_transition');
+   if(name==='workforce_execute'&&!previous&&r.status!=='accepted')return err('invalid_transition');
    if(busy.has(r.request_id))return err('execution_in_progress');
    busy.add(r.request_id);
    try {
-     const previous=executionFor(r);
      if(name==='workforce_execute'&&previous)return result(previous,!['accepted','pending'].includes(previous.status));
      if(name!=='workforce_execute'&&!previous&&!(name==='workforce_execution'&&(claimFor(r.request_id)?.dispatch_intent||delegated&&continuationFor(r.request_id))))return err('execution_not_commissioned');
-     if(name==='workforce_resume'&&previous?.status!=='pending'&&!(previous?.nativeGoal&&previous?.threadId&&previous?.turnId))return err('not_pending');
      const op=name==='workforce_execute'?'member_commission':name==='workforce_resume'?'member_resume':'member_result';
      const binding=graphFor(r);
      const mode=session?sessionMode(sessionId):'review';
-     const predecessor=continuationFor(r.request_id);
-     // Delegation is exact-work control. Starting unrelated fresh jobs is
-     // still a recipient admission operation. A continuation inherits the
-     // original native owner, project, and thread from its predecessor.
-     const anchor=delegated&&(name==='workforce_execute'||!previous?.threadId)?(predecessor&&find(c,predecessor)):r;
-     const anchorReceipt=delegated&&anchor?executionFor(anchor):null;
-     if(delegated&&(!anchor||sessionOf(anchor)!==sessionId||!anchorReceipt?.threadId||!anchorReceipt?.turnId||!anchorReceipt.executor?.accountRef||name==='workforce_execute'&&!predecessor))return err('not_authorised');
      const goalSelected=nativeGoal||Boolean(db.prepare('SELECT native_goal FROM work_session_job_options WHERE request_id=?').get(r.request_id)?.native_goal);
      const args=op==='member_commission'?{requestId:r.request_id,projectId:r.project_ref,brief:r.brief,...(goalSelected?{nativeGoal:true}:{}),...(predecessor?{continueFrom:predecessor}:{}),...(mode==='implement'?{executionMode:mode}:{}),...(binding?{taskgraph:binding}:{})}:{requestId:r.request_id};
      if(!allowed(c))return err('not_authorised');
@@ -328,7 +322,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
      const out=delegated?await own.collaborate(r.recipient,{authority:{sessionId,requestId:anchor.request_id,sender:r.sender,recipient:r.recipient,projectRef:r.project_ref,threadId:anchorReceipt.threadId,turnId:anchorReceipt.turnId,accountRef:anchorReceipt.executor.accountRef},operation:op==='member_commission'?'continue':op==='member_resume'?'resume':'result',arguments:args}):await own.callTool(c,c.runner?{name:op==='member_commission'?'member_runner_commission':op==='member_resume'?'member_runner_resume':'member_runner_result',arguments:{...args,sessionId}}:{name:op,arguments:args});
      const n=out?.structuredContent;
      if(!n||n.requestId!==r.request_id||n.projectId!==r.project_ref||typeof n.status!=='string')return err('native_execution_unavailable');
-     if(!allowed(c)||delegated&&!collaborationAllowed(find(c,sessionId)))return err('not_authorised');
+     if(!allowed(c)||delegated&&(find(c,sessionId)?.status!=='accepted'||r.recipient!==c.subject&&!collaborationAllowed(find(c,sessionId))))return err('not_authorised');
      // Native broker independently validates the original recipient's bearer and
      // project access. Store only native receipt identifiers/status; the full
      // result remains private until the recipient explicitly reports it.
@@ -438,15 +432,12 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
        const candidate=currentJobs().find(r=>collaboration.due(r.request_id,executionFor(r)));
        if(candidate){
          const relay=await collaboration.relay({requestId:candidate.request_id,sessionId:root.request_id,receipt:executionFor(candidate),live,call:(name,args)=>own.callTool(c,{name,arguments:args})});
-         // On failure do not starve normal native result/recovery observation.
          if(relay.status!=='activity_unavailable')return result({...relay,nextDelayMs:1000});
-         // The failing observation has its own bounded retry schedule below.
-         return result({...relay,nextDelayMs:5000});
        }
      }
      const out=await tick({
        session:view(root),
-       readJobs:()=>db.prepare("SELECT r.* FROM work_requests r JOIN work_session_jobs j ON j.request_id=r.request_id WHERE j.session_id=? AND r.status='accepted' ORDER BY r.created_at,r.request_id").all(root.request_id).map(r=>({...summary(r),executionReceipt:executionFor(r),dispatchIntent:Boolean(claimFor(r.request_id)?.dispatch_intent)})),
+       readJobs:()=>currentJobs().map(r=>({...summary(r),executionReceipt:executionFor(r),dispatchIntent:Boolean(claimFor(r.request_id)?.dispatch_intent)})),
        refresh:()=>live()?refreshAdmission(c,root,own):err('session_not_active'),
        execute:j=>act(j,'workforce_execute'),observe:j=>act(j,'workforce_execution'),resume:j=>act(j,'workforce_resume'),
        finishJob:(j,outcome,report)=>{const r=row(j);if(live()&&r?.status==='accepted'){change.run(outcome,report,now(),r.request_id,r.issuer,'accepted',r.sender,r.recipient);if(collaborative)collaboration.finish(r.request_id);}},
@@ -456,8 +447,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
          if(counts.some(r=>r.status==='accepted'))return;
          const report='Native session finished. '+(counts.map(r=>r.n+' '+r.status).join(', ')||'No jobs.')+'. Read individual job reports for details.';
          change.run(counts.some(r=>r.status==='failed')?'failed':'completed',report,now(),root.request_id,root.issuer,'accepted',root.sender,root.recipient);
-       },
-       markBlocked:reason=>{if(live())recordAdmission(root,'blocked',reason);}
+       }
      });
      return result(collaborative&&out.nextDelayMs!==null&&currentJobs().some(r=>executionFor(r)?.turnId&&!graphTerminal.has(executionFor(r)?.turnStatus))?{...out,nextDelayMs:Math.min(out.nextDelayMs??30000,5000)}:out);
    }finally{runnerBusy.delete(root.request_id);}
@@ -562,16 +552,11 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
     }
     if(name==='workforce_session_job'&&['requestId','sessionId','brief'].every(k=>Object.hasOwn(a,k))&&!Object.keys(a).some(k=>!['requestId','sessionId','brief','taskgraph','continueFrom','nativeGoal'].includes(k))&&(!Object.hasOwn(a,'nativeGoal')||typeof a.nativeGoal==='boolean')&&(!Object.hasOwn(a,'taskgraph')||validTaskGraph(a.taskgraph))&&(!Object.hasOwn(a,'continueFrom')||uuid(a.continueFrom)&&a.continueFrom!==a.requestId)&&uuid(a.requestId)&&uuid(a.sessionId)&&bounded(a.brief,16000)){
       const root=find(c,a.sessionId);
-      if(!root||!isSession(root)||root.sender!==c.subject)return err('not_authorised');
-      if(root.status!=='accepted')return result({status:'session_not_active',sessionId:root.request_id,recovery:recoveryView(root)},true);
+      const parent=a.continueFrom&&find(c,a.continueFrom);
+      if(!root||!isSession(root)||root.sender!==c.subject&&!(root.recipient===c.subject&&parent?.brief===a.brief&&sessionOf(parent)===root.request_id))return err('not_authorised');
       const binding=a.taskgraph?canonicalTaskGraph(a.taskgraph):null;
-      if(a.continueFrom&&collaborationAllowed(root)&&typeof own?.collaborate==='function'){
-       const parent=find(c,a.continueFrom);
-       if(parent&&sessionOf(parent)===root.request_id&&executionFor(parent)?.threadId){
-        await executeOwn(c,parent,'workforce_execution',own);
-       }
-       if(!collaborationAllowed(find(c,root.request_id))||find(c,root.request_id)?.status!=='accepted')return err('session_not_active');
-      }
+      if(root.status==='accepted'&&parent&&sessionOf(parent)===root.request_id&&executionFor(parent)?.threadId&&!graphTerminal.has(executionFor(parent).turnStatus))await executeOwn(c,parent,'workforce_execution',own);
+      if(find(c,a.sessionId)?.status!=='accepted')return err('session_not_active');
       const h=digest([root.project_ref,a.brief,root.recipient,...(binding?[binding]:[]),...(a.continueFrom?[{continueFrom:a.continueFrom}]:[]),...(a.nativeGoal===true?[{nativeGoal:true}]:[])]),at=now();
       db.exec('BEGIN IMMEDIATE');
       try{
@@ -580,7 +565,7 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
           if(closingRead.get(root.request_id)){db.exec('ROLLBACK');return err('session_closing');}
           if(a.continueFrom){
             const parent=find(c,a.continueFrom),prior=parent&&executionFor(parent),priorGraph=parent&&graphFor(parent);
-            if(!parent||sessionOf(parent)!==root.request_id||!prior?.threadId||!prior.turnId||!(prior.nativeGoal?prior.assignmentStatus==='complete':graphTerminal.has(prior.turnStatus))||!['completed','failed'].includes(parent.status)||Boolean(priorGraph)!==Boolean(binding)||priorGraph&&(priorGraph.projectId!==binding.projectId||priorGraph.taskId!==binding.taskId)){db.exec('ROLLBACK');return err('continuation_binding_mismatch');}
+            if(!parent||sessionOf(parent)!==root.request_id||!prior?.threadId||!prior.turnId||Boolean(priorGraph)!==Boolean(binding)||priorGraph&&(priorGraph.projectId!==binding.projectId||priorGraph.taskId!==binding.taskId)){db.exec('ROLLBACK');return err('continuation_binding_mismatch');}
             const existing=successorFor(parent.request_id);
             if(existing){db.exec('ROLLBACK');return result({status:'continuation_exists',requestId:existing},true);}
             db.prepare('INSERT INTO work_job_continuations VALUES(?,?)').run(a.requestId,parent.request_id);
@@ -629,15 +614,11 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
       }});
       if(name==='workforce_activity'&&exact(a,['requestId'])){
        if(direct&&live()&&collaboration.due(r.request_id,receipt))await relay({observeOnly:true});
-       if(!collaborationAllowed(find(c,sid)))return err('not_authorised');
-       const activity=collaboration.view(r.request_id).activity;
-       if(direct&&live()&&r.status==='accepted'&&activity?.source==='recipient_native_readback'&&activity.threadId===receipt.threadId&&(activity.turnId===receipt.turnId||receipt.nativeGoal&&activity.anchorTurnId===receipt.turnId)&&graphTerminal.has(activity.latestTurnStatus)){
-        await executeOwn(c,r,'workforce_execution',own);
-       }
+       if(direct&&live()&&r.status==='accepted'&&graphTerminal.has(collaboration.view(r.request_id).activity?.latestTurnStatus))await executeOwn(c,r,'workforce_execution',own);
        if(!collaborationAllowed(find(c,sid)))return err('not_authorised');
        return result({requestId:r.request_id,sessionId:sid,executionReceipt:executionFor(r),...collaboration.view(r.request_id),runnerEnabled:runnerEnabled(root),recovery:recoveryView(root)});
       }
-      if(name!=='workforce_steer'||!exact(a,['requestId','expectedTurnId','messageId','message'])||!uuid(a.expectedTurnId)||!uuid(a.messageId)||!bounded(a.message,8000)||root.sender!==c.subject||root.status!=='accepted'||r.status!=='accepted')return err('not_authorised');
+      if(name!=='workforce_steer'||!exact(a,['requestId','expectedTurnId','messageId','message'])||!uuid(a.expectedTurnId)||!uuid(a.messageId)||!bounded(a.message,8000)||root.status!=='accepted'||r.status!=='accepted'||root.recipient===c.subject&&!direct)return err('not_authorised');
       const q=collaboration.queue(r.request_id,receipt,a);
       if(direct&&q.status==='queued')await relay({messageId:a.messageId});
       const observed=direct&&q.status==='queued'?collaboration.view(r.request_id).interventions.find(m=>m.messageId===a.messageId):null;
@@ -645,6 +626,16 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
     }
     if(name==='workforce_task_evidence'&&exact(a,['requestId']))return result(await taskGraphEvidence(graphFor(r),executionFor(r),r.request_id));
     if(name==='workforce_read'&&exact(a,['requestId']))return result(view(r));
+    if(name==='workforce_resume'&&exact(a,['requestId'])&&sessionOf(r)&&executionFor(r)?.turnId&&!executionFor(r).nativeGoal){
+      let next=successorFor(r.request_id);
+      if(!next){
+        const observed=await executeOwn(c,r,'workforce_execution',own),n=observed.structuredContent;
+        if(!graphTerminal.has(n?.turnStatus)||n.readback!=='native_history_verified')return observed;
+        const binding=graphFor(r),created=await this.callTool(c,{name:'workforce_session_job',arguments:{requestId:randomUUID(),sessionId:sessionOf(r),brief:r.brief,continueFrom:r.request_id,...(binding?{taskgraph:binding}:{})}},own);
+        next=successorFor(r.request_id);if(!next)return created;
+      }
+      const child=find(c,next);return executeOwn(c,child,executionFor(child)?.status==='pending'?'workforce_resume':'workforce_execute',own);
+    }
     if(nativeOps.has(name)&&(name==='workforce_execute'?exact(a,['requestId'])||exact(a,['requestId','nativeGoal']):exact(a,['requestId'])))return executeOwn(c,r,name,own,a.nativeGoal===true);
     let next,report=null,from;
     if(name==='workforce_accept'&&exact(a,['requestId','decision'])&&['accept','decline'].includes(a.decision)){

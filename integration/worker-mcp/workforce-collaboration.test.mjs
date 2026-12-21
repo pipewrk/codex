@@ -15,7 +15,7 @@ import {once} from 'node:events';
 
 const issuer='fixture',sponsor={issuer,subject:'sponsor'},recipient={issuer,subject:'recipient'},other={issuer,subject:'other'},runner={...recipient,runner:true};
 const policy={issuer,members:[sponsor,recipient,other].map(c=>({username:c.subject,subject:c.subject}))};
-async function fixture(t,{shared=true,manual=false}={}){
+async function fixture(t,{shared=true,manual=false,runnerStarted=false}={}){
  const dir=await mkdtemp(join(tmpdir(),'workforce-collaboration-'));
  t.after(()=>rm(dir,{recursive:true,force:true}));
  const dbPath=join(dir,'requests.sqlite');
@@ -64,13 +64,13 @@ async function fixture(t,{shared=true,manual=false}={}){
  const offer={requestId:sessionId,recipient:'recipient',projectRef:nativeProject,brief:'Deliver project outcome',executionMode:'implement',shareWorkerActivity:shared};
  assert.equal((await call(sponsor,'workforce_request',offer)).structuredContent.status,'pending');
  assert.equal((await call(recipient,'workforce_accept',{requestId:sessionId,decision:'accept'})).structuredContent.status,'accepted');
- if(!manual){
+ if(!manual||runnerStarted){
   const challenge=w.createRunnerChallenge(recipient,sessionId).structuredContent.challenge;
   assert.equal((await call(runner,'workforce_runner_activate',{sessionId,challenge})).structuredContent.activated,true);
  }
  await call(sponsor,'workforce_session_job',{sessionId,requestId,brief:'Implement and verify'});
  const tick=()=>call(runner,'workforce_runner_tick',{sessionId});
- assert.equal((await (manual?call(recipient,'workforce_execute',{requestId}):tick())).structuredContent.status,'accepted');
+ assert.equal((await (manual&&!runnerStarted?call(recipient,'workforce_execute',{requestId}):tick())).structuredContent.status,'accepted');
  const activity=(actor=sponsor)=>call(actor,'workforce_activity',{requestId});
  const queue=(args={},actor=sponsor)=>call(actor,'workforce_steer',{requestId,expectedTurnId:turnId,messageId:randomUUID(),message:'Please finish the verification.',...args});
  return {offer,sessionId,requestId,threadId,turnId,call,activity,queue,tick,native,transport,
@@ -121,10 +121,10 @@ test('no sharing without original decision; relay failures do not starve normal 
  assert.equal((await absent.activity()).isError,true);assert.equal((await absent.queue()).isError,true);
  assert.equal((await absent.tick()).structuredContent.status,'running');
  const f=await fixture(t);
- f.setReadFailure(true);assert.equal((await f.tick()).structuredContent.status,'activity_unavailable');
- assert.equal((await f.tick()).structuredContent.status,'running');assert.equal(f.observations(),1);
+ f.setReadFailure(true);assert.equal((await f.tick()).structuredContent.status,'running');assert.equal(f.observations(),1);
+ assert.equal((await f.tick()).structuredContent.status,'running');assert.equal(f.observations(),2);
  f.setReadFailure(false);f.advance(10001);f.setWrongSnapshot(true);
- assert.equal((await f.tick()).structuredContent.status,'activity_unavailable');
+ assert.equal((await f.tick()).structuredContent.status,'running');
  assert.equal((await f.activity()).structuredContent.activity,null);
  f.setWrongSnapshot(false);f.advance(10001);assert.equal((await f.tick()).structuredContent.status,'activity_observed');
  const queued=await f.queue();assert.equal(queued.structuredContent.status,'queued');
@@ -168,7 +168,7 @@ test('manual accepted jobs support direct sponsor collaboration without a runner
  assert.deepEqual(initial.activity.items.map(i=>i.type),['agentMessage','commandExecution','fileChange']);
  assert.ok(!JSON.stringify(initial).includes('PRIVATE'));
  assert.equal((await f.activity(other)).isError,true);
- assert.equal((await f.queue({},recipient)).isError,true);
+ assert.equal((await f.queue({expectedTurnId:randomUUID()},recipient)).isError,true);
  const messageId=randomUUID(),message='Complete the existing work';
  const sent=(await f.queue({messageId,message})).structuredContent;
  assert.equal(sent.status,'accepted');assert.equal(f.steers(),1);assert.equal(f.starts(),1);
@@ -207,4 +207,22 @@ test('sponsor continues a stopped authorised manual job on its original thread w
  assert.equal((await f.call(other,'workforce_execution',{requestId:childId})).isError,true);
  await f.call(recipient,'workforce_session_revoke',{sessionId:f.sessionId});
  assert.equal((await f.call(sponsor,'workforce_execution',{requestId:childId})).isError,true);
+});
+
+test('either participant resumes the same stopped manual worker without a separate report or duplicate turn',async t=>{
+ for(const actor of [recipient,sponsor])for(const runnerStarted of [false,true]){
+  const f=await fixture(t,{manual:true,runnerStarted});f.setActive(false);
+  const resumed=await f.call(actor,'workforce_resume',{requestId:f.requestId});
+  assert.equal(resumed.structuredContent.status,'accepted',JSON.stringify(resumed));
+  assert.equal(resumed.structuredContent.threadId,f.threadId);assert.equal(resumed.structuredContent.turnId,f.nextTurnId);
+  const replay=await f.call(actor,'workforce_resume',{requestId:f.requestId});
+  assert.equal(replay.structuredContent.turnId,f.nextTurnId);assert.equal(f.starts(),1);assert.equal(f.turnStarts(),2);
+  assert.equal((await f.call(other,'workforce_resume',{requestId:f.requestId})).isError,true);
+ }
+});
+
+test('recipient steers their own shared active assignment using the same native broker',async t=>{
+ const f=await fixture(t,{manual:true,runnerStarted:true});
+ const sent=await f.queue({},recipient);assert.equal(sent.structuredContent.status,'accepted',JSON.stringify(sent));
+ assert.equal(f.steers(),1);assert.equal(f.starts(),1);
 });

@@ -8,7 +8,7 @@ const safeFailureStates=new Set(['taskgraph_revision_changed','account_mismatch'
 export function createSessionTick({now=Date.now,refreshMs=240000,blockedMs=300000}={}){
  const cursors=new Map();
  const terminalReport=(j,v,finish)=>finish(j,v.turnStatus==='completed'?'completed':'failed',typeof v.output==='string'&&v.output.trim()?v.output.slice(0,16000):'Native turn '+v.turnStatus+(v.failureCode?' ('+v.failureCode+')':''));
- return async function tick({session,readJobs,refresh,execute,observe,resume,finishJob,finishSession,markBlocked}){
+ return async function tick({session,readJobs,refresh,execute,observe,resume,finishJob,finishSession}){
   if(session.status!=='accepted'){cursors.delete(session.requestId);return {status:'closed',nextDelayMs:null};}
   const jobs=readJobs();
   const unresolved=j=>j.executionReceipt&&(uncertainStates.has(j.executionReceipt.status)||!['accepted','pending'].includes(j.executionReceipt.status)||j.executionReceipt.status==='accepted'&&!j.executionReceipt.turnId)||j.dispatchIntent&&!j.executionReceipt;

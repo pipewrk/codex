@@ -88,7 +88,6 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
   async callTool(c,{name,arguments:a={}}={}){
    if(!allowed(c)||!memberActivityNames.has(name)||!a||typeof a!=='object'||Array.isArray(a))return fail('not_authorised');
    const observe=name==='member_activity';
-   if(collaborationAuthority&&!observe&&c.subject!==collaborationAuthority.sender)return fail('not_authorised');
    const keys=observe?['requestId','projectId','threadId','turnId','cursor','limit','includeCommandOutput','knownSnapshot','waitMs','eventWaitMs']:['requestId','projectId','threadId','expectedTurnId','message','messageId'];
    // Validate the supplied selectors independently, with an actionable
    // reason. A receipt may carry its exact project/thread as assertions.
