@@ -7,7 +7,7 @@ import {goalDigest} from './native-goal.mjs';
 const caller={issuer:'issuer',subject:'member'};
 const threadId=randomUUID(),turnId=randomUUID(),requestId=randomUUID(),otherTurn=randomUUID();
 function fixture(){
- let current=true,active=true,approval=false,account='owner',threadAccount='owner',uncertain=false,latest=turnId,goal=null;
+ let current=true,active=true,approval=false,account='owner',threadAccount='owner',uncertain=false,latest=turnId,goal=null,trace=null;
  const calls=[];
  const fp=createHash('sha256').update(JSON.stringify(['user','owner'])).digest('hex');
  const receipt={issuer:caller.issuer,subject:caller.subject,threadId,turnId,projectId:'p',workerEvidence:{ownerFingerprint:fp,nativeProjectId:'p'}};
@@ -16,7 +16,7 @@ function fixture(){
   switch(method){
    case 'account/read':return {account:{type:'chatgpt'},userId:'user'};
    case 'account/rateLimits/read':return {accountId:p.threadId?threadAccount:account};
-   case 'thread/read':return {thread:{id:threadId,projectId:'p',status:active?{type:'active',activeFlags:approval?['waitingOnApproval']:[]}:{type:'notLoaded'}}};
+   case 'thread/read':return {thread:{id:threadId,projectId:'p',path:'/fixture/rollout.jsonl',status:active?{type:'active',activeFlags:approval?['waitingOnApproval']:[]}:{type:'notLoaded'}}};
    case 'thread/turns/list':return {data:[{id:latest,status:active?'inProgress':'completed'}]};
    case 'thread/goal/get':return {goal};
    case 'thread/items/list':return {data:[
@@ -29,9 +29,9 @@ function fixture(){
    default:throw Error(method);
   }
  };
- const tools=createMemberActivity({...caller,memberName:'member',store:{read:async id=>id===requestId?receipt:null},isCurrent:()=>current,withRpc:fn=>fn(rpc),resolveProject:async(_r,id)=>({project:{id}})});
+ const tools=createMemberActivity({...caller,memberName:'member',store:{read:async id=>id===requestId?receipt:null},isCurrent:()=>current,withRpc:fn=>fn(rpc),readGoalTrace:async()=>trace,resolveProject:async(_r,id)=>({project:{id}})});
  const call=(name,args,c=caller)=>tools.callTool(c,{name,arguments:args});
- return {tools,call,calls,receipt,setGoal:v=>goal=v,setActive:v=>active=v,setApproval:v=>approval=v,setAccount:v=>account=v,setThreadAccount:v=>threadAccount=v,setCurrent:v=>current=v,setLatest:v=>latest=v,setUncertain:v=>uncertain=v};
+ return {tools,call,calls,receipt,setGoal:v=>goal=v,setTrace:v=>trace=v,setActive:v=>active=v,setApproval:v=>approval=v,setAccount:v=>account=v,setThreadAccount:v=>threadAccount=v,setCurrent:v=>current=v,setLatest:v=>latest=v,setUncertain:v=>uncertain=v};
 }
 test('owner-scoped native transcript includes visible work and paginates, never private reasoning',async()=>{
  const f=fixture();
@@ -105,4 +105,19 @@ test('native Goal activity is lineage-bound and steering stops when the Goal is 
  f.setGoal({...goal,status:'complete'});
  assert.equal((await f.call('member_steer',steer)).structuredContent.status,'goal_not_active');
  assert.equal(f.calls.filter(c=>c.method==='turn/steer').length,1);
+});
+
+test('native Goal successors are visible and steerable only with verified assignment lineage',async()=>{
+ const f=fixture(),objective='existing assignment';
+ f.receipt.nativeGoal=true;f.receipt.goalBinding={objectiveDigest:goalDigest(objective),createdAt:1};
+ f.setGoal({threadId,objective,status:'active',createdAt:1,updatedAt:2});
+ f.setLatest(otherTurn);
+ const steer={requestId,expectedTurnId:otherTurn,message:'Verify the existing outcome',messageId:randomUUID()};
+ assert.equal((await f.call('member_steer',steer)).isError,true);
+ f.setTrace({turnIds:[turnId,otherTurn],conflict:false});
+ const a=(await f.call('member_activity',{requestId})).structuredContent;
+ assert.equal(a.anchorTurnId,turnId);assert.equal(a.turnId,otherTurn);assert.equal(a.latestTurnId,otherTurn);
+ assert.equal((await f.call('member_steer',steer)).structuredContent.accepted,true);
+ f.setTrace({turnIds:[turnId,otherTurn],conflict:true});
+ assert.equal((await f.call('member_steer',{...steer,messageId:randomUUID()})).isError,true);
 });

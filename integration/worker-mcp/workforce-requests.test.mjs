@@ -222,7 +222,9 @@ test('one durable session decision, silent repeated jobs, scoped revocation and 
   assert.equal((await call(a,'workforce_request',open)).structuredContent.kind,'session');
   const reused=(await call(a,'workforce_request',{...open,requestId:randomUUID()})).structuredContent;
   assert.equal(reused.reused,true);assert.equal(reused.requestId,sessionId);
-  assert.equal((await call(a,'workforce_request',{...open,requestId:randomUUID(),brief:'Different objective'})).structuredContent.status,'active_session_exists');
+  const distinctId=randomUUID();
+  assert.equal((await call(a,'workforce_request',{...open,requestId:distinctId,brief:'Different objective'})).structuredContent.status,'pending');
+  assert.equal((await call(a,'workforce_request',{...open,requestId:randomUUID(),brief:'Different objective'})).structuredContent.requestId,distinctId);
   assert.equal((await call(a,'workforce_session_job',{requestId,sessionId,brief:'Review A'})).structuredContent.status,'session_not_active');
   assert.equal((await call(b,'workforce_accept',{requestId:sessionId,decision:'accept'})).structuredContent.status,'accepted');
   await admit(w,b,sessionId);

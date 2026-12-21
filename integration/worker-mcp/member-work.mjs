@@ -121,11 +121,11 @@ export function createDirectMemberWork({issuer,subject,memberName,store,withRpc,
   const binding={id:'member-own',revision:'1',ownerRef:null,worker};
   return createMemberWork({issuer,subject,memberName,store,isCurrent,worker,hookObserver,nativePermissionProfile,legacyBinding:binding,resolveBinding:async(_caller,request)=>!request.binding||sameBinding(request.binding,binding)?binding:null});
 }
-export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>false,resolveBinding,worker,legacyBinding=null,hookObserver=null,nativePermissionProfile=defaultNativeExecutionProfile}){
+export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>false,resolveBinding,worker,legacyBinding=null,hookObserver=null,nativePermissionProfile=defaultNativeExecutionProfile,delegatedCaller=null}){
   if(!nativeExecutionProfiles.includes(nativePermissionProfile))throw Error('invalid native execution profile');
   const receiptResult=r=>result(safeReceipt(r,memberName),!['accepted','pending'].includes(r.status));
   if(typeof resolveBinding!=='function')throw Error('explicit worker authority required');
-  const allowed=c=>c?.issuer===issuer&&c.subject===subject&&isCurrent();
+  const allowed=c=>c?.issuer===issuer&&isCurrent()&&(delegatedCaller?delegatedCaller(c):c.subject===subject);
   const bindingFor=async(caller,request)=>{
     const b=await resolveBinding(caller,request);
     return validBinding(b)&&(b.ownerRef!==null||legacyBinding&&sameBinding(legacyBinding,b))?b:null;

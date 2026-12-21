@@ -188,13 +188,20 @@ qualify independent execution and reporting.
 
 New `workforce_request` calls open a durable project session. Its immutable
 objective, commissioner, recipient and exact native project ID are accepted
-once by the recipient through Hub or MCP. A second active session for the
-same directed participant pair and project returns the existing session ID.
+once by the recipient through Hub or MCP. An identical active offer reuses its existing session ID. A distinct objective
+may have an independently accepted session in the same project.
 `workforce_session_job` adds an immutable child brief under that ID, without
 another acceptance or Telegram notification. `workforce_session_read`
 provides participant-scoped paginated job and native receipt summaries.
 The root is never executable. Children use the recipient's own authenticated
 native broker; the session does not grant provider or project permissions.
+For collaboration-authorised existing assignments, the commissioner can
+reconcile native results, steer verified Goal successor turns, resume a
+retained Goal and execute a same-thread continuation through the original
+member broker. The continuation retains the accepted session, native
+owner, project and predecessor binding. New unrelated jobs still require
+recipient admission. Native limits, revocation and permissions remain
+authoritative. Native terminal evidence is distinct from delivery acceptance.
 Either participant may revoke the session via `workforce_session_revoke`.
 New jobs, execution and resume are denied after revocation; already issued
 native calls may finish. The recipient closes the session via

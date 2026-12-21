@@ -139,10 +139,12 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           const usage=await rpc('account/rateLimits/read',{...(threadId?{threadId}:{}),excludeResetCreditDetails:true});
           return {identity:accountFingerprint(account,usage),status:usageState(usage).status};
         };
-        const first=await observe();
+        let first;
+        try{first=await observe();}catch{await persist('pending',{pendingReason:'usage_unknown',workerEvidence:r.workerEvidence});return}
         const retained=r.workerEvidence?.ownerFingerprint??r.accountFingerprint??null;
-        if(!first.identity){await persist('usage_unknown');return}
+        if(!first.identity){await persist('pending',{pendingReason:'usage_unknown',workerEvidence:r.workerEvidence});return}
         if((expectedOwner!==null&&expectedOwner!==first.identity)||(retained!==null&&retained!==first.identity)){if(r.continuation)await persist('pending',{pendingReason:'account_mismatch'});else await persist('account_mismatch');return}
+        if(first.status==='unknown'){await persist('pending',{pendingReason:'usage_unknown',workerEvidence:r.workerEvidence});return}
         if(!['ordinary_allowed','ordinary_blocked'].includes(first.status)){await persist(first.status);return}
         let project,roots;
         try{({project,roots}=await resolveProject(rpc,r.projectId));}
@@ -160,7 +162,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         // The host member's native execution profile is independent of
         // assignment intent. Old receipts retain the effective profile they
         // originally selected; newly commissioned work records this profile.
-        const permission=r.nativePermissionProfile??(mode==='implement'?':workspace':':read-only');
+        const permission=r.nativePermissionProfile??nativePermissionProfile;
         const hostAccess=permission===':danger-full-access';
         const approvals=nativeApprovalSettings(permission);
         if(!nativeExecutionProfiles.includes(permission)||hostAccess&&nativePermissionProfile!==permission){
@@ -226,7 +228,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         }
         const current=await observe(threadId);
         if(current.identity!==first.identity){if(r.continuation)await persist('pending',{pendingReason:'account_mismatch',workerEvidence,...graphEvidence});else await persist('account_mismatch');return}
-        if(current.status!=='ordinary_allowed'){if(r.continuation&&current.status==='ordinary_blocked')await persist('pending',{pendingReason:current.status,workerEvidence,...graphEvidence});else await persist(current.status);return}
+        if(current.status!=='ordinary_allowed'){if(r.continuation&&['unknown','ordinary_blocked'].includes(current.status))await persist('pending',{pendingReason:current.status==='unknown'?'usage_unknown':current.status,workerEvidence,...graphEvidence});else if(current.status==='unknown')await persist('reconciliation_required',{workerEvidence,...graphEvidence});else await persist(current.status);return}
         await checkAuthority();
         // Re-read after native thread creation. A changed task is not a
         // licence to submit the old brief; retain the original thread receipt.

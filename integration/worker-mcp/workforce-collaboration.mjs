@@ -16,7 +16,7 @@ export function createWorkforceCollaboration({db,now=Date.now}){
  const viewMessage=r=>({messageId:r.message_id,requestId:r.request_id,expectedTurnId:r.turn_id,status:r.status==='dispatching'?'dispatching_or_unconfirmed':r.status,createdAt:new Date(r.created_at).toISOString(),updatedAt:new Date(r.updated_at).toISOString()});
  const prior=id=>db.prepare('SELECT * FROM work_job_steers WHERE message_id=?').get(id);
  const update=db.prepare("UPDATE work_job_steers SET status=?,updated_at=? WHERE message_id=? AND status=?");
- const validReceipt=(r,n)=>n&&n.threadId===r.threadId&&n.turnId===r.turnId&&n.executor?.member===r.executor?.member&&typeof r.executor?.accountRef==='string'&&n.executor?.accountRef===r.executor.accountRef;
+ const validReceipt=(r,n)=>n&&n.threadId===r.threadId&&(n.turnId===r.turnId||r.nativeGoal&&n.anchorTurnId===r.turnId&&uuid.test(n.turnId??''))&&n.executor?.member===r.executor?.member&&typeof r.executor?.accountRef==='string'&&n.executor?.accountRef===r.executor.accountRef;
  const filterItem=(i,turnId)=>{
   if(i?.turnId!==turnId||typeof i.id!=='string')return null;
   const base={id:clip(i.id,160),type:i.type,turnId,startedAtMs:Number.isSafeInteger(i.startedAtMs)?i.startedAtMs:null,completedAtMs:Number.isSafeInteger(i.completedAtMs)?i.completedAtMs:null};
@@ -34,8 +34,10 @@ export function createWorkforceCollaboration({db,now=Date.now}){
   queue(id,receipt,a){
    const old=prior(a.messageId);
    if(old)return old.request_id===id&&old.turn_id===a.expectedTurnId&&old.message===a.message?{...viewMessage(old),reused:true}:{status:'message_conflict'};
-   if(!receipt?.threadId||receipt.turnId!==a.expectedTurnId||terminal.has(receipt.turnStatus))return {status:'turn_not_active'};
-   if(db.prepare('SELECT count(*) n FROM work_job_steers WHERE request_id=?').get(id).n>=128||db.prepare("SELECT count(*) n FROM work_job_steers WHERE request_id=? AND status IN ('queued','dispatching')").get(id).n>=8)return {status:'intervention_queue_full'};
+   if(!receipt?.threadId||!(receipt.turnId===a.expectedTurnId||receipt.nativeGoal&&JSON.parse(snapshot(id)?.snapshot??'null')?.turnId===a.expectedTurnId)||terminal.has(receipt.turnStatus))return {status:'turn_not_active'};
+   // Keep a bounded live queue for backpressure; settled history never
+   // becomes a lifetime denial. Callers can retry after dispatch drains.
+   if(db.prepare("SELECT count(*) n FROM work_job_steers WHERE request_id=? AND status IN ('queued','dispatching')").get(id).n>=8)return {status:'intervention_queue_full'};
    const at=now();
    db.prepare("INSERT INTO work_job_steers VALUES(?,?,?,?,'queued',?,?)").run(a.messageId,id,a.expectedTurnId,a.message,at,at);
    return viewMessage(prior(a.messageId));
@@ -48,7 +50,7 @@ export function createWorkforceCollaboration({db,now=Date.now}){
    if(!live())return {status:'session_closed'};
    const queued=observeOnly?null:messageId?db.prepare("SELECT * FROM work_job_steers WHERE request_id=? AND message_id=? AND status='queued'").get(requestId,messageId):db.prepare("SELECT * FROM work_job_steers WHERE request_id=? AND status='queued' ORDER BY created_at,rowid LIMIT 1").get(requestId);
    if(queued){
-    if(queued.turn_id!==receipt.turnId||terminal.has(receipt.turnStatus)){update.run('not_delivered',now(),queued.message_id,'queued');return {status:'turn_changed'};}
+    if(!(queued.turn_id===receipt.turnId||receipt.nativeGoal&&JSON.parse(snapshot(requestId)?.snapshot??'null')?.turnId===queued.turn_id)||terminal.has(receipt.turnStatus)){update.run('not_delivered',now(),queued.message_id,'queued');return {status:'turn_changed'};}
     // Persist intent before a native steer. Never automatically replay
     // a dispatching or unconfirmed message after loss or process restart.
     if(update.run('dispatching',now(),queued.message_id,'queued').changes!==1)return {status:'busy'};
@@ -57,7 +59,7 @@ export function createWorkforceCollaboration({db,now=Date.now}){
     try{
      const response=await call('member_runner_steer',{sessionId,requestId,expectedTurnId:queued.turn_id,messageId:queued.message_id,message:queued.message});
      const n=response?.structuredContent;
-     if(n?.accepted===true&&n.messageId===queued.message_id&&validReceipt(receipt,n))status='accepted';
+     if(n?.accepted===true&&n.messageId===queued.message_id&&n.turnId===queued.turn_id&&validReceipt(receipt,n))status='accepted';
      else if(n?.status==='turn_not_steerable'||n?.status==='not_authorised')status='not_delivered';
     }catch{}
     update.run(status,now(),queued.message_id,'dispatching');
@@ -70,13 +72,13 @@ export function createWorkforceCollaboration({db,now=Date.now}){
     if(!live())return {status:'session_closed'};
     if(!validReceipt(receipt,n)||!Array.isArray(n.items))return {status:'activity_unavailable'};
     const events=Array.isArray(n.nativeEvents)?n.nativeEvents.slice(0,80).flatMap(e=>{
-     if(e?.turnId!==receipt.turnId)return [];
+     if(e?.turnId!==n.turnId)return [];
      if(e.type==='message_delta'&&typeof e.itemId==='string'&&typeof e.delta==='string')return [{type:e.type,turnId:e.turnId,itemId:clip(e.itemId,160),delta:clip(e.delta,1000)}];
-     if(['item_started','item_completed'].includes(e.type)){const item=filterItem(e.item,receipt.turnId);return item?[{type:e.type,turnId:e.turnId,item}]:[]}
+     if(['item_started','item_completed'].includes(e.type)){const item=filterItem(e.item,n.turnId);return item?[{type:e.type,turnId:e.turnId,item}]:[]}
      if(e.type==='turn_completed')return [{type:e.type,turnId:e.turnId,status:clip(e.status,64)}];
      return [];
     }):[];
-    const projected={threadId:receipt.threadId,turnId:receipt.turnId,executor:receipt.executor,latestTurnStatus:clip(n.latestTurnStatus,64),items:n.items.slice(0,20).map(i=>filterItem(i,receipt.turnId)).filter(Boolean),more:Boolean(n.nextCursor),source:'recipient_native_readback',...(n.eventWindow?{nativeEvents:events,eventWindow:{status:clip(n.eventWindow.status,64),truncated:n.eventWindow.truncated===true}}:{})};
+    const projected={threadId:receipt.threadId,anchorTurnId:receipt.turnId,turnId:n.turnId,executor:receipt.executor,latestTurnId:n.latestTurnId??n.turnId,latestTurnStatus:clip(n.latestTurnStatus,64),...(n.nativeGoal?{nativeGoal:{status:n.nativeGoal.status}}:{}),items:n.items.slice(0,20).map(i=>filterItem(i,n.turnId)).filter(Boolean),more:Boolean(n.nextCursor),source:'recipient_native_readback',...(n.eventWindow?{nativeEvents:events,eventWindow:{status:clip(n.eventWindow.status,64),truncated:n.eventWindow.truncated===true}}:{})};
     db.prepare('INSERT INTO work_job_activity VALUES(?,?,?) ON CONFLICT(request_id) DO UPDATE SET snapshot=excluded.snapshot,observed_at=excluded.observed_at').run(requestId,JSON.stringify(projected),now());
     return {status:'activity_observed'};
    }catch{return {status:'activity_unavailable'};}

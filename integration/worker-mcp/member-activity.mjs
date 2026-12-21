@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {captureNativeWindow} from './native-events.mjs';
 import {openOwnRpc,resolveNativeProject} from './native-worker.mjs';
-import {goalMetrics,matchingGoal} from './native-goal.mjs';
+import {goalMetrics,matchingGoal,readNativeGoalTrace} from './native-goal.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const str=(s,n)=>typeof s==='string'&&s.length>0&&s.length<=n;
 const cut=(s,n)=>typeof s==='string'?s.slice(0,n):undefined;
@@ -35,7 +35,7 @@ function visible(entry,includeOutput,delegated=false){
  if(['reasoning','hookPrompt','functionCallOutput'].includes(i.type))return null;
  return {...base,status:i.status??null};
 }
-export function createMemberActivity({issuer,subject,memberName,store,isCurrent,withRpc=openOwnRpc({respondToApprovals:false}),resolveProject=resolveNativeProject,session=null,collaborationAuthority=null}){
+export function createMemberActivity({issuer,subject,memberName,store,isCurrent,withRpc=openOwnRpc({respondToApprovals:false}),resolveProject=resolveNativeProject,session=null,collaborationAuthority=null,readGoalTrace=readNativeGoalTrace}){
  const delegated=Boolean(session||collaborationAuthority);
  const allowed=c=>c?.issuer===issuer&&isCurrent()&&(collaborationAuthority?
   !c.runner&&[collaborationAuthority.sender,collaborationAuthority.recipient].includes(c.subject)&&collaborationAuthority.recipient===subject:
@@ -73,8 +73,15 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
     if(await identity(rpc,threadId)!==current)throw Error('active owner mismatch');
   }else if(!r)throw Error('unattested historical thread');
   const latest=(await rpc('thread/turns/list',{threadId,limit:1,sortDirection:'desc',itemsView:'summary'})).data?.[0];
+  // The retained turn is the assignment anchor, not a lifetime steering
+  // restriction. Only native Goal-attributed successor turns can extend it.
+  const lineage=new Set(retainedTurn?[retainedTurn]:[]);
+  if(r?.nativeGoal&&thread.path){
+   const trace=await readGoalTrace({path:thread.path,threadId,turnId:retainedTurn,requestId:r.requestId??a.requestId,ownerFingerprint:current,binding:r.goalBinding});
+   if(trace&&!trace.conflict&&trace.turnIds[0]===retainedTurn)for(const id of trace.turnIds)if(uuid.test(id))lineage.add(id);
+  }
   if(!allowed(c)||await identity(rpc)!==current)throw Error('owner changed');
-  return {thread,threadId,projectId,retainedTurn,latest,current,receipt:r,nativeGoal};
+  return {thread,threadId,projectId,retainedTurn,latest,current,receipt:r,nativeGoal,lineage};
  }
  return {
   async listTools(c){return {tools:allowed(c)?definitions:[]}},
@@ -98,18 +105,18 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
    try{return await withRpc(async (rpc,notifications)=>{
     const t=await target(c,rpc,a);
     if(t.selectorConflict)return fail('invalid_request',t.selectorConflict);
-    const base={threadId:t.threadId,nativeProjectId:t.projectId,executor:{member:memberName,accountRef:'codex-'+t.current.slice(0,12)},threadStatus:t.thread.status,latestTurnId:t.latest?.id??null,latestTurnStatus:t.latest?.status??null,...(t.nativeGoal?{nativeGoal:goalMetrics(t.nativeGoal)}:{})};
+    const base={threadId:t.threadId,...(t.retainedTurn?{anchorTurnId:t.retainedTurn}:{}),nativeProjectId:t.projectId,executor:{member:memberName,accountRef:'codex-'+t.current.slice(0,12)},threadStatus:t.thread.status,latestTurnId:t.latest?.id??null,latestTurnStatus:t.latest?.status??null,...(t.nativeGoal?{nativeGoal:goalMetrics(t.nativeGoal)}:{})};
     if(observe){
-     const turnId=a.turnId??t.retainedTurn??t.latest?.id;
+     const turnId=a.turnId??(t.nativeGoal&&t.lineage.has(t.latest?.id)?t.latest.id:t.retainedTurn)??t.latest?.id;
      // A receipt authorises only its own turn, not adjacent assignments.
-     if(!uuid.test(turnId??'')||t.receipt&&turnId!==t.retainedTurn)return fail('turn_unavailable');
+     if(!uuid.test(turnId??'')||t.receipt&&!t.lineage.has(turnId))return fail('turn_unavailable');
      const readPage=async()=>{
       const p=await rpc('thread/items/list',{threadId:t.threadId,turnId,limit:a.limit??12,sortDirection:'desc',deferImages:true,...(a.cursor?{cursor:a.cursor}:{})});
       if(!Array.isArray(p?.data)||p.data.some(e=>e.turnId!==turnId))throw Error('native transcript scope mismatch');
       const {thread}=await rpc('thread/read',{threadId:t.threadId,includeTurns:false});
       if(thread?.id!==t.threadId||thread.projectId!==t.projectId)throw Error('native transcript binding changed');
       const latest=(await rpc('thread/turns/list',{threadId:t.threadId,limit:1,sortDirection:'desc',itemsView:'summary'})).data?.[0];
-      const sharedLatest=delegated&&latest?.id!==turnId?null:latest;
+      const sharedLatest=t.receipt&&!t.lineage.has(latest?.id)?null:latest;
       const data={...base,threadStatus:thread.status,latestTurnId:sharedLatest?.id??null,latestTurnStatus:sharedLatest?.status??null,turnId,items:p.data.map(e=>visible(e,a.includeCommandOutput===true,delegated)).filter(Boolean),nextCursor:p.nextCursor??null,order:'newest_first',observation:'native_page'};
       return {...data,snapshot:createHash('sha256').update(JSON.stringify(data)).digest('hex')};
      };
@@ -134,7 +141,7 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
      return result({...page,...(capture?{nativeEvents:capture.events,eventWindow:{status:capture.status,truncated:capture.truncated,requestedMs:a.eventWaitMs}}:{}),changed:baseline!==page.snapshot,observedAt:new Date().toISOString()});
     }
     if(t.nativeGoal?.status!=='active'&&t.receipt?.nativeGoal)return fail('goal_not_active');
-    if(t.thread.status?.type!=='active'||t.thread.status.activeFlags?.includes('waitingOnApproval')||t.latest?.id!==a.expectedTurnId||t.latest?.status!=='inProgress'||t.receipt&&t.retainedTurn!==a.expectedTurnId)return fail('turn_not_steerable');
+    if(t.thread.status?.type!=='active'||t.thread.status.activeFlags?.includes('waitingOnApproval')||t.latest?.id!==a.expectedTurnId||t.latest?.status!=='inProgress'||t.receipt&&!t.lineage.has(a.expectedTurnId))return fail('turn_not_steerable');
     if(!allowed(c)||await identity(rpc,t.threadId)!==t.current)return fail('not_authorised');
     submitted=true;
     const answer=await rpc('turn/steer',{threadId:t.threadId,expectedTurnId:a.expectedTurnId,clientUserMessageId:a.messageId,input:[{type:'text',text:a.message}]});

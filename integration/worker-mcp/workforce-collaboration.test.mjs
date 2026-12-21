@@ -20,7 +20,7 @@ async function fixture(t,{shared=true,manual=false}={}){
  t.after(()=>rm(dir,{recursive:true,force:true}));
  const dbPath=join(dir,'requests.sqlite');
  let at=100000,active=true,lost=false,readFailure=false,account='own-account',steers=0,starts=0,observations=0,wrongSnapshot=false;
- const threadId=randomUUID(),turnId=randomUUID(),roots=['/fixture/project'],nativeProject='recipient-project';
+ const threadId=randomUUID(),turnId=randomUUID(),nextTurnId=randomUUID();let latest=turnId,turnStarts=0;const roots=['/fixture/project'],nativeProject='recipient-project';
  const history=[
    {id:'agent-1',type:'agentMessage',text:'Implementing a verified change'},
    {id:'private-user',type:'userMessage',content:[{type:'text',text:'PRIVATE PROMPT'}]},
@@ -34,10 +34,11 @@ async function fixture(t,{shared=true,manual=false}={}){
    case 'account/rateLimits/read':return {accountId:account,ordinaryUsageAllowed:true,rateLimits:{spendControlReached:false}};
    case 'project/read':return {project:{id:nativeProject,roots:roots.map(path=>({path}))}};
    case 'thread/start':starts++;return {thread:{id:threadId,projectId:nativeProject},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:p.permissions},approvalPolicy:p.approvalPolicy,approvalsReviewer:p.approvalsReviewer,sandbox:p.permissions===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'dangerFullAccess'}};
-   case 'turn/start':return {turn:{id:turnId}};
+   case 'thread/resume':return {thread:{id:threadId,projectId:nativeProject},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:p.permissions},approvalPolicy:p.approvalPolicy,approvalsReviewer:p.approvalsReviewer,sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:roots}};
+   case 'turn/start':turnStarts++;latest=turnStarts===1?turnId:nextTurnId;active=true;return {turn:{id:latest}};
    case 'thread/read':return {thread:{id:threadId,projectId:nativeProject,status:active?{type:'active',activeFlags:[]}:{type:'notLoaded'}}};
-   case 'thread/turns/list':if(p.itemsView==='full')observations++;return {data:[{id:turnId,status:active?'inProgress':'completed',items:history}]};
-   case 'thread/items/list':if(readFailure)throw Error('history unavailable');return {data:history.map(item=>({turnId:wrongSnapshot?randomUUID():turnId,item})),nextCursor:null};
+   case 'thread/turns/list':if(p.itemsView==='full')observations++;return {data:[{id:latest,status:active?'inProgress':'completed',items:history},...(latest!==turnId?[{id:turnId,status:'completed',items:history}]:[])]};
+   case 'thread/items/list':if(readFailure)throw Error('history unavailable');return {data:history.map(item=>({turnId:wrongSnapshot?randomUUID():p.turnId,item})),nextCursor:null};
    case 'turn/steer':steers++;assert.equal(p.threadId,threadId);assert.equal(p.expectedTurnId,turnId);if(lost)throw Error('lost response');history.unshift({id:'agent-steered-'+steers,type:'agentMessage',text:'Coordinator context received'});return {turnId};
    default:throw Error(method);
   }
@@ -50,7 +51,7 @@ async function fixture(t,{shared=true,manual=false}={}){
  const socketPath=join(dir,'collaboration.sock');
  let transport;
  if(manual){
-  const handler=createCollaborationHandler({issuer,subject:recipient.subject,memberName:'recipient',store,isCurrent:()=>true,authenticate:async token=>[sponsor,recipient,other].find(c=>c.subject===token),activityFactory:opts=>createMemberActivity({...opts,withRpc:fn=>fn(rpc)})});
+  const handler=createCollaborationHandler({issuer,subject:recipient.subject,memberName:'recipient',store,isCurrent:()=>true,authenticate:async token=>[sponsor,recipient,other].find(c=>c.subject===token),activityFactory:opts=>createMemberActivity({...opts,withRpc:fn=>fn(rpc)}),workerFactory:opts=>createNativeWorker({...opts,withRpc:fn=>fn(rpc),resolveRoots:async()=>roots})});
   const server=createServer(async(req,res)=>{if(!await handler(req,res)){res.writeHead(404);res.end();}});
   server.listen(socketPath);await once(server,'listening');
   t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));});
@@ -75,7 +76,7 @@ async function fixture(t,{shared=true,manual=false}={}){
  return {offer,sessionId,requestId,threadId,turnId,call,activity,queue,tick,native,transport,
   advance:ms=>{at+=ms},restart:()=>{w.close();w=createWorkforceRequests({databasePath:dbPath,policy,isCurrent:()=>true,now:()=>at})},
   setLost:v=>lost=v,setActive:v=>active=v,setReadFailure:v=>readFailure=v,setAccount:v=>account=v,setWrongSnapshot:v=>wrongSnapshot=v,
-  starts:()=>starts,steers:()=>steers,observations:()=>observations};
+  starts:()=>starts,turnStarts:()=>turnStarts,nextTurnId,steers:()=>steers,observations:()=>observations};
 }
 
 test('accepted recipient collaboration shares only bound visible work; sponsor steer survives restart without replay',async t=>{
@@ -131,6 +132,18 @@ test('no sharing without original decision; relay failures do not starve normal 
  assert.equal((await f.tick()).structuredContent.status,'closed');
  assert.equal((await f.activity()).isError,true);assert.equal((await f.queue()).isError,true);assert.equal(f.steers(),0);
 });
+test('sponsor activity reconciles an exact native terminal turn when accepted ledger lacks turnStatus',async t=>{
+ const f=await fixture(t,{manual:true});
+ const before=(await f.activity()).structuredContent.executionReceipt;
+ assert.equal(before.status,'accepted');assert.equal(before.turnStatus,undefined);
+ f.setActive(false);f.advance(10001);
+ const observed=(await f.activity()).structuredContent;
+ assert.equal(observed.executionReceipt.threadId,f.threadId);
+ assert.equal(observed.executionReceipt.turnId,f.turnId);
+ assert.equal(observed.executionReceipt.turnStatus,'completed');
+ assert.equal(observed.executionReceipt.readback,'native_history_verified');
+ assert.equal(f.starts(),1,'reconciliation must not create another native thread');
+});
 test('recipient native broker refuses unpinned, wrong-session and changed-owner activity or intervention',async t=>{
  const f=await fixture(t);
  const native=(name,args,c=runner)=>f.native.callTool(c,{name,arguments:args});
@@ -171,4 +184,27 @@ test('manual accepted jobs support direct sponsor collaboration without a runner
  f.setAccount('own-account');
  assert.equal((await f.call(sponsor,'workforce_session_revoke',{sessionId:f.sessionId})).structuredContent.status,'cancelled');
  assert.equal((await f.activity()).isError,true);assert.equal((await f.queue()).isError,true);
+});
+
+test('sponsor continues a stopped authorised manual job on its original thread without recipient reporting or runner grant',async t=>{
+ const f=await fixture(t,{manual:true});
+ f.setActive(false);
+ const childId=randomUUID(),job={sessionId:f.sessionId,requestId:childId,brief:'Continue and verify the original assignment',continueFrom:f.requestId};
+ const recorded=(await f.call(sponsor,'workforce_session_job',job)).structuredContent;
+ assert.equal(recorded.status,'accepted');
+ assert.equal((await f.call(sponsor,'workforce_read',{requestId:f.requestId})).structuredContent.executionReceipt.turnStatus,'completed');
+ const started=await f.call(sponsor,'workforce_execute',{requestId:childId});
+ assert.equal(started.structuredContent.status,'accepted',JSON.stringify(started));
+ assert.equal(started.structuredContent.threadId,f.threadId);
+ assert.equal(started.structuredContent.turnId,f.nextTurnId);
+ assert.equal(f.starts(),1);
+ assert.equal(f.turnStarts(),2);
+ assert.equal((await f.call(sponsor,'workforce_execute',{requestId:childId})).structuredContent.turnId,f.nextTurnId);
+ assert.equal(f.turnStarts(),2);
+ const another=randomUUID();
+ await f.call(sponsor,'workforce_session_job',{sessionId:f.sessionId,requestId:another,brief:'Unrelated fresh job'});
+ assert.equal((await f.call(sponsor,'workforce_execute',{requestId:another})).isError,true);
+ assert.equal((await f.call(other,'workforce_execution',{requestId:childId})).isError,true);
+ await f.call(recipient,'workforce_session_revoke',{sessionId:f.sessionId});
+ assert.equal((await f.call(sponsor,'workforce_execution',{requestId:childId})).isError,true);
 });

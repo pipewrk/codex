@@ -195,3 +195,16 @@ test('accepted recipient session delivers and continues original thread without 
   assert.equal((await call(c,'workforce_read',{requestId:next})).isError,true);
  }finally{w.close();native.close()}
 });
+
+test('active and unobservable jobs cannot monopolise independent dispatch',async()=>{
+ const active={requestId:'active',executionReceipt:{status:'accepted',threadId:'t',turnId:'u'}};
+ const uncertain={requestId:'uncertain',executionReceipt:{status:'reconciliation_required'}};
+ const next={requestId:'independent'};
+ const jobs=[active,uncertain,next],observed=[],dispatched=[];
+ const tick=createSessionTick({now:()=>1000});
+ const options={session:{requestId:'s',status:'accepted',admission:{status:'available',observedAt:new Date(1000).toISOString()}},readJobs:()=>jobs,
+   observe:async j=>{observed.push(j.requestId);return {isError:true}},execute:async j=>{dispatched.push(j.requestId);return {structuredContent:{status:'accepted'}}}};
+ await tick(options);assert.deepEqual(dispatched,['independent']);assert.deepEqual(observed,['active']);
+ jobs.pop();
+ await tick(options);assert.deepEqual(observed,['active','uncertain']);assert.equal(dispatched.length,1);
+});
