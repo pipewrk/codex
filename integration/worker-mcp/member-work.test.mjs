@@ -436,3 +436,13 @@ test('native usage telemetry observes exact owner/thread/turn cumulative usage w
  assert.equal(await readNativeTurnUsage({...params,home:join(dir,'other')}),null);
  const aborted=new AbortController();aborted.abort();assert.equal(await readNativeTurnUsage({...params,signal:aborted.signal}),null);
 });
+
+test('ordinary continuation follows an existing owner-local successor on the same thread',async t=>{
+ const f=await fixture(t);const parent=(await f.commission()).structuredContent;
+ const invoke=brief=>f.work.callTool(caller,{name:'member_commission',arguments:{projectId:f.args.projectId,requestId:randomUUID(),continueFrom:parent.requestId,brief}});
+ const first=(await invoke('First follow-up')).structuredContent;assert.equal(first.status,'accepted');
+ const second=(await invoke('Finish the existing work')).structuredContent;
+ assert.equal(second.status,'accepted',JSON.stringify(second));assert.equal(second.threadId,parent.threadId);assert.notEqual(second.turnId,first.turnId);
+ assert.equal(f.calls.filter(c=>c==='thread/start').length,1);assert.equal(f.calls.filter(c=>c==='turn/start').length,3);
+ assert.equal((await f.store.read(first.requestId)).nextRequestId,second.requestId);
+});

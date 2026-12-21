@@ -252,26 +252,32 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
             if(observed.assignmentStatus!=='complete'||!uuid.test(observed.completionTurnId??''))return result({status:'continuation_binding_mismatch',reason:'native_goal_not_complete'},true);
             predecessorTurn=observed.completionTurnId;
           }
-          // Record the successor before submitting native work. A repeated
-          // request is idempotent; concurrent distinct successors may not
-          // advance the same predecessor independently.
-          const release=await store.acquireResume(parent.requestId);
-          if(!release)return result({status:'continuation_in_progress'},true);
+          // Follow owner-local continuations of the same ordinary thread.
+          // Native history, not the workforce ledger, determines readiness.
+          const locks=[];
           try{
-            const latest=await store.read(parent.requestId);
-            if(latest.nextRequestId&&latest.nextRequestId!==r.requestId){
-              const priorChild=await store.read(latest.nextRequestId);
-              // A revision or project denial before submission has no native
-              // effect. Allow a corrected follow-up; preserve the old receipt.
-              if(!priorChild||priorChild.threadId||priorChild.turnId||!['taskgraph_revision_changed','effective_scope_mismatch','no_authorised_binding'].includes(priorChild.status))
+            let latest=parent;
+            const seen=new Set();
+            for(;;){
+              if(seen.has(latest.requestId))return result({status:'continuation_conflict'},true);
+              seen.add(latest.requestId);
+              const release=await store.acquireResume(latest.requestId);
+              if(!release)return result({status:'continuation_in_progress'},true);
+              locks.push(release);
+              latest=await store.read(latest.requestId);
+              if(!latest.nextRequestId||latest.nextRequestId===r.requestId)break;
+              const child=await store.read(latest.nextRequestId);
+              if(child&&!child.threadId&&!child.turnId&&['taskgraph_revision_changed','effective_scope_mismatch','no_authorised_binding'].includes(child.status))break;
+              if(!child||parent.nativeGoal||child.nativeGoal||child.status!=='accepted'||child.issuer!==parent.issuer||child.subject!==parent.subject||child.projectId!==parent.projectId||child.threadId!==parent.threadId||!uuid.test(child.turnId??'')||child.continuation?.threadId!==parent.threadId||child.continuation?.turnId!==latest.turnId||![parent.requestId,latest.requestId].includes(child.continuation?.requestId)||receiptOwner(child)!==receiptOwner(parent)||child.workerEvidence?.projectFingerprint!==parent.workerEvidence.projectFingerprint||!sameBinding(child.binding,priorRoute)||!sameTaskGraph(child.taskgraph,parent.taskgraph))
                 return result({status:'continuation_exists',requestId:latest.nextRequestId},true);
+              latest=child;predecessorTurn=child.turnId;
             }
             const raced=await store.read(r.requestId);
             if(raced)return replay(raced);
             if(latest.nextRequestId!==r.requestId)await store.save({...latest,nextRequestId:r.requestId});
             Object.assign(r,{binding:prior.binding,workerEvidence:structuredClone(parent.workerEvidence),continuation:{requestId:parent.requestId,threadId:parent.threadId,turnId:predecessorTurn,...(parent.nativeGoal?{goalBinding:parent.goalBinding}:{})}});
             if(!await store.claim(r))return replay(await store.read(args.requestId));
-          }finally{await release();}
+          }finally{for(const release of locks.reverse())await release();}
         }else if(!await store.claim(r))return replay(await store.read(args.requestId));
         return await execute(caller,r,args.brief);
       }catch{return result({status:'unavailable'},true)}
