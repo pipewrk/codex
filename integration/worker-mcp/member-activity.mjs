@@ -35,8 +35,11 @@ function visible(entry,includeOutput,delegated=false){
  if(['reasoning','hookPrompt','functionCallOutput'].includes(i.type))return null;
  return {...base,status:i.status??null};
 }
-export function createMemberActivity({issuer,subject,memberName,store,isCurrent,withRpc=openOwnRpc({respondToApprovals:false}),resolveProject=resolveNativeProject,session=null}){
- const allowed=c=>Boolean(c?.runner)===Boolean(session)&&c?.issuer===issuer&&c.subject===subject&&isCurrent();
+export function createMemberActivity({issuer,subject,memberName,store,isCurrent,withRpc=openOwnRpc({respondToApprovals:false}),resolveProject=resolveNativeProject,session=null,collaborationAuthority=null}){
+ const delegated=Boolean(session||collaborationAuthority);
+ const allowed=c=>c?.issuer===issuer&&isCurrent()&&(collaborationAuthority?
+  !c.runner&&[collaborationAuthority.sender,collaborationAuthority.recipient].includes(c.subject)&&collaborationAuthority.recipient===subject:
+  Boolean(c.runner)===Boolean(session)&&c.subject===subject);
  const identity=async(rpc,threadId)=>owner(await rpc('account/read',{refreshToken:false}),await rpc('account/rateLimits/read',{excludeResetCreditDetails:true,...(threadId?{threadId}:{})}));
  async function target(c,rpc,a){
   if(!allowed(c))throw Error('denied');
@@ -47,6 +50,11 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
    r=await store.read(a.requestId);
    if(!r||r.issuer!==issuer||r.subject!==subject||!uuid.test(r.threadId??'')||(r.workerEvidence?.ownerFingerprint??r.accountFingerprint)!==current)throw Error('receipt owner mismatch');
    if(session&&(r.binding?.id!=='session-'+session.id||r.binding?.revision!=='1'||r.binding?.ownerRef!==session.ownerFingerprint||r.projectId!==session.projectId||r.workerEvidence?.ownerFingerprint!==session.ownerFingerprint||r.workerEvidence?.projectFingerprint!==session.projectFingerprint||!r.turnId))throw Error('session receipt mismatch');
+   if(collaborationAuthority&&(a.requestId!==collaborationAuthority.requestId||
+    r.projectId!==collaborationAuthority.projectRef||r.threadId!==collaborationAuthority.threadId||
+    r.turnId!==collaborationAuthority.turnId||'codex-'+current.slice(0,12)!==collaborationAuthority.accountRef||
+    !r.workerEvidence?.projectFingerprint||
+    !(r.binding?.id==='member-own'||r.binding?.id==='session-'+collaborationAuthority.sessionId)))throw Error('collaboration receipt mismatch');
    threadId=r.threadId;projectId=r.workerEvidence?.nativeProjectId??r.projectId;retainedTurn=r.turnId;
    // Redundant selector fields are assertions, not a second authority.
    if(a.threadId&&a.threadId!==threadId)return {selectorConflict:'threadId does not match the retained request'};
@@ -73,12 +81,13 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
   async callTool(c,{name,arguments:a={}}={}){
    if(!allowed(c)||!memberActivityNames.has(name)||!a||typeof a!=='object'||Array.isArray(a))return fail('not_authorised');
    const observe=name==='member_activity';
+   if(collaborationAuthority&&!observe&&c.subject!==collaborationAuthority.sender)return fail('not_authorised');
    const keys=observe?['requestId','projectId','threadId','turnId','cursor','limit','includeCommandOutput','knownSnapshot','waitMs','eventWaitMs']:['requestId','projectId','threadId','expectedTurnId','message','messageId'];
    // Validate the supplied selectors independently, with an actionable
    // reason. A receipt may carry its exact project/thread as assertions.
    if(Object.keys(a).some(k=>!keys.includes(k)))return fail('invalid_request','unknown argument');
    if(a.requestId!==undefined&&!uuid.test(a.requestId??'')||a.threadId!==undefined&&!uuid.test(a.threadId??'')||a.projectId!==undefined&&!str(a.projectId,128))return fail('invalid_request','invalid requestId, threadId or projectId');
-   if(session&&(!a.requestId||a.projectId!==undefined||a.threadId!==undefined||a.includeCommandOutput===true))return fail('invalid_request','delegated activity requires only the retained request selector');
+   if(delegated&&(!a.requestId||a.projectId!==undefined||a.threadId!==undefined||a.includeCommandOutput===true))return fail('invalid_request','delegated activity requires only the retained request selector');
    if(!a.requestId&&!(a.projectId&&a.threadId))return fail('invalid_request','provide requestId or both projectId and threadId');
    if(observe){
     if(a.turnId!==undefined&&!uuid.test(a.turnId??'')||a.cursor!==undefined&&!str(a.cursor,4096)||a.limit!==undefined&&(!Number.isInteger(a.limit)||a.limit<1||a.limit>30)||a.includeCommandOutput!==undefined&&typeof a.includeCommandOutput!=='boolean'||a.knownSnapshot!==undefined&&!/^[a-f0-9]{64}$/.test(a.knownSnapshot))return fail('invalid_request','invalid turn, cursor, limit, output flag or snapshot');
@@ -100,8 +109,8 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
       const {thread}=await rpc('thread/read',{threadId:t.threadId,includeTurns:false});
       if(thread?.id!==t.threadId||thread.projectId!==t.projectId)throw Error('native transcript binding changed');
       const latest=(await rpc('thread/turns/list',{threadId:t.threadId,limit:1,sortDirection:'desc',itemsView:'summary'})).data?.[0];
-      const sharedLatest=session&&latest?.id!==turnId?null:latest;
-      const data={...base,threadStatus:thread.status,latestTurnId:sharedLatest?.id??null,latestTurnStatus:sharedLatest?.status??null,turnId,items:p.data.map(e=>visible(e,a.includeCommandOutput===true,Boolean(session))).filter(Boolean),nextCursor:p.nextCursor??null,order:'newest_first',observation:'native_page'};
+      const sharedLatest=delegated&&latest?.id!==turnId?null:latest;
+      const data={...base,threadStatus:thread.status,latestTurnId:sharedLatest?.id??null,latestTurnStatus:sharedLatest?.status??null,turnId,items:p.data.map(e=>visible(e,a.includeCommandOutput===true,delegated)).filter(Boolean),nextCursor:p.nextCursor??null,order:'newest_first',observation:'native_page'};
       return {...data,snapshot:createHash('sha256').update(JSON.stringify(data)).digest('hex')};
      };
      let capture;
@@ -111,7 +120,7 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
        const current=(await rpc('thread/read',{threadId:t.threadId,includeTurns:false})).thread;
        if(current?.id!==t.threadId||current.projectId!==t.projectId||current.status?.type==='active'&&await identity(rpc,t.threadId)!==t.current)throw Error('thread binding changed');
       };
-      capture=await captureNativeWindow({rpc,notifications,threadId:t.threadId,turnId,projectId:t.projectId,waitMs:a.eventWaitMs,includeOutput:a.includeCommandOutput===true,delegated:Boolean(session),visible,checkAuthority});
+      capture=await captureNativeWindow({rpc,notifications,threadId:t.threadId,turnId,projectId:t.projectId,waitMs:a.eventWaitMs,includeOutput:a.includeCommandOutput===true,delegated,visible,checkAuthority});
      }
      let page=await readPage();
      const baseline=a.knownSnapshot??(a.waitMs!==undefined?page.snapshot:undefined);

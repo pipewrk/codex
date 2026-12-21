@@ -14,6 +14,7 @@ import {readRuntimeInventory} from './runtime-inventory.mjs';
 import {createDirectMemberWork,createMemberReceiptStore} from './member-work.mjs';
 import {createMemberActivity,memberActivityNames} from './member-activity.mjs';
 import {createMemberSessionRunner,runnerNativeOps} from './member-session-runner.mjs';
+import {createCollaborationHandler} from './workforce-collaboration-ipc.mjs';
 const policy=readIdentityPolicy();
 const {resource,issuer,scopes}=policy;
 const user=userInfo();
@@ -53,7 +54,8 @@ if(process.argv[2]==='--probe') {
       return result;}
   };
   const peer=process.env.CODEX_MEMBER_PEER;
-  const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,maxRequestBytes:1024*1024,
+  const privateHandler=!peer&&store?createCollaborationHandler({issuer,subject,memberName:member.username,store,isCurrent,authenticate:token=>verify(token,{resource,issuer,scopes})}):undefined;
+  const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,maxRequestBytes:1024*1024,privateHandler,
     validateRequest:peer?req=>req.socket.remoteAddress!==peer&&req.socket.remoteAddress!=='::ffff:'+peer?{status:403,error:'peer_not_authorised'}:undefined:undefined});
   if(Number(process.env.LISTEN_FDS)!==1||Number(process.env.LISTEN_PID)!==process.pid)throw Error('systemd socket required');
   server.requestTimeout=operations.requestTimeoutMs;

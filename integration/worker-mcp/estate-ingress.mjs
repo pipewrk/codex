@@ -9,6 +9,7 @@ import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
 import {readIdentityPolicy,currentIdentityPolicy,memberForSubject,brokerSocket} from './identity-policy.mjs';
 import {createWorkforceRequests} from './workforce-requests.mjs';
 import {brokerTools,composeIngressTools} from './ingress-tools.mjs';
+import {collaborationTransport} from './workforce-collaboration-ipc.mjs';
 import {loadHostRoutes,createHostPins,hostAwareBroker} from './host-dispatch.mjs';
 import {createWorkforceBrowser,createWorkforceHubAuthenticator} from './workforce-browser.mjs';
 const policy=readIdentityPolicy(),{resource,issuer,scopes}=policy;
@@ -27,7 +28,12 @@ const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate:auth,maxRe
  },
  prepareTools:(caller,token)=>{
    const member=memberForSubject(policy,caller.subject);
-   return member?composeIngressTools(local,hostAwareBroker({caller,token,member,atlas:brokerTools({socketPath:brokerSocket(member),token}),routes,pins,localHostId})):null;
+   return member?composeIngressTools(local,{...hostAwareBroker({caller,token,member,atlas:brokerTools({socketPath:brokerSocket(member),token}),routes,pins,localHostId}),
+    collaborate:(recipient,envelope)=>{
+     const target=memberForSubject(policy,recipient);
+     if(!target||!isCurrent()||caller.runner)throw Error('collaboration unavailable');
+     return collaborationTransport({socketPath:brokerSocket(target),token})(envelope);
+    }}):null;
  }});
 server.requestTimeout=operations.requestTimeoutMs;
 server.headersTimeout=operations.headersTimeoutMs;

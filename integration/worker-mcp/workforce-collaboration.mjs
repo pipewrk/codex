@@ -1,8 +1,9 @@
-// Accepted-session collaboration journal. The recipient runner is the
-// only transport to native work; no sponsor bearer or socket substitution.
+// Accepted-session collaboration journal. The private native member broker
+// handles exact assignment observation and intervention.
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const terminal=new Set(['completed','failed','interrupted','cancelled']);
-export const collaborationNotice='\n\nWorker collaboration: the participants may see bounded native worker messages, command status and changed-file paths for jobs in this session. The sponsor may send context to the exact active turn through your existing authorised runner. Raw command text/output, private reasoning and other threads are excluded. Keep secrets and credentials out of shared messages. No additional execution authority is granted. Revoking the session stops new activity and intervention.';
+export const legacyCollaborationNotice='\n\nWorker collaboration: the participants may see bounded native worker messages, command status and changed-file paths for jobs in this session. The sponsor may send context to the exact active turn through your existing authorised runner. Raw command text/output, private reasoning and other threads are excluded. Keep secrets and credentials out of shared messages. No additional execution authority is granted. Revoking the session stops new activity and intervention.';
+export const collaborationNotice=legacyCollaborationNotice.replace('through your existing authorised runner','through the assignment-bound native member broker');
 const clip=(v,n)=>typeof v==='string'?v.slice(0,n):undefined;
 export function createWorkforceCollaboration({db,now=Date.now}){
  db.exec(`CREATE TABLE IF NOT EXISTS work_session_collaboration(session_id TEXT PRIMARY KEY);
@@ -43,9 +44,9 @@ export function createWorkforceCollaboration({db,now=Date.now}){
    if(!uuid.test(receipt?.turnId??'')||!receipt.threadId||terminal.has(receipt.turnStatus))return false;
    return Boolean(db.prepare("SELECT 1 FROM work_job_steers WHERE request_id=? AND status='queued'").get(id))||now()-Math.max(snapshot(id)?.observed_at??-Infinity,lastAttempt.get(id)??-Infinity)>=10000;
   },
-  async relay({requestId,sessionId,receipt,live,call}){
+  async relay({requestId,sessionId,receipt,live,call,observeOnly=false,messageId=null}){
    if(!live())return {status:'session_closed'};
-   const queued=db.prepare("SELECT * FROM work_job_steers WHERE request_id=? AND status='queued' ORDER BY created_at,rowid LIMIT 1").get(requestId);
+   const queued=observeOnly?null:messageId?db.prepare("SELECT * FROM work_job_steers WHERE request_id=? AND message_id=? AND status='queued'").get(requestId,messageId):db.prepare("SELECT * FROM work_job_steers WHERE request_id=? AND status='queued' ORDER BY created_at,rowid LIMIT 1").get(requestId);
    if(queued){
     if(queued.turn_id!==receipt.turnId||terminal.has(receipt.turnStatus)){update.run('not_delivered',now(),queued.message_id,'queued');return {status:'turn_changed'};}
     // Persist intent before a native steer. Never automatically replay

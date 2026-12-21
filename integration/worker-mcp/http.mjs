@@ -6,7 +6,7 @@ import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/st
 import {CallToolRequestSchema,ListToolsRequestSchema} from '@modelcontextprotocol/sdk/types.js';
 import {coordinatorInstructions} from './commissioning-contract.mjs';
 const path='/mcp';
-export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,prepareTools,validateRequest,maxRequestBytes}){
+export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,prepareTools,validateRequest,maxRequestBytes,privateHandler}){
     if(new URL(resource).pathname!==path||new URL(resource).protocol!=='https:'||new URL(issuer).protocol!=='https:'||
        !Array.isArray(scopes)||!scopes.length||typeof authenticate!=='function')throw Error('Exact native resource configuration required');
     const metadata=new URL('/.well-known/oauth-protected-resource/mcp',resource).href;
@@ -17,6 +17,7 @@ export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,p
     return createServer(async(req,res)=>{
         const denied=validateRequest?.(req);
         if(denied)return reply(res,denied.status,{error:denied.error});
+        if(privateHandler&&await privateHandler(req,res))return;
         if(req.url==='/.well-known/oauth-protected-resource'||req.url==='/.well-known/oauth-protected-resource/mcp'){
             if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'},{allow:'GET'});
             return reply(res,200,{resource,authorization_servers:[issuer],scopes_supported:scopes,bearer_methods_supported:['header']});
