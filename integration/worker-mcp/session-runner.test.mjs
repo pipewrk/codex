@@ -163,6 +163,7 @@ test('PKCE and refresh preserve the dedicated resource scope and exact member, n
  assert.equal(url.origin,issuer);assert.equal(url.searchParams.get('resource'),resource);
  assert.equal(url.searchParams.get('scope'),policy.runner.scopes.join(' '));
  assert.equal(url.searchParams.get('code_challenge_method'),'S256');
+ assert.equal(url.searchParams.has('prompt'),false,'Hub acceptance is the decision; authenticate without a forced second consent');
  assert.ok(!url.searchParams.get('scope').includes('offline_access'));
  const grant=await oauth.complete('code',{verifier:'test-verifier',subject:b.subject});
  assert.equal(requests[0].params.code_verifier,'test-verifier');

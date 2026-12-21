@@ -1,5 +1,6 @@
 // Dedicated delegated Pocket ID client. Tokens belong to the independently
-// consenting recipient and the exact activated session. No provider
+// consenting recipient and the exact activated session. The Hub records
+// consent before starting PKCE; do not force a second consent screen. No provider
 // credentials, other members' usage, or client-credentials grant.
 import {createServer} from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
@@ -33,7 +34,7 @@ export function createOAuth({policy,authenticate,fetcher=fetch,now=Date.now}){
   return {accessToken:payload.access_token,refreshToken:payload.refresh_token,expiresAt:now()+Math.min(payload.expires_in,86400)*1000};
  }
  return {
-  start({state,verifier}){return new URL('/authorize',policy.issuer).href+'?'+new URLSearchParams({client_id:client,response_type:'code',redirect_uri:callback,resource:policy.resource,scope:policy.runner.scopes.join(' '),state,code_challenge:challenge(verifier),code_challenge_method:'S256',prompt:'consent'});},
+  start({state,verifier}){return new URL('/authorize',policy.issuer).href+'?'+new URLSearchParams({client_id:client,response_type:'code',redirect_uri:callback,resource:policy.resource,scope:policy.runner.scopes.join(' '),state,code_challenge:challenge(verifier),code_challenge_method:'S256'});},
   complete:(code,flow)=>exchange({grant_type:'authorization_code',code,redirect_uri:callback,code_verifier:flow.verifier},flow.subject),
   refresh:grant=>exchange({grant_type:'refresh_token',refresh_token:grant.refreshToken},grant.subject)
  };
