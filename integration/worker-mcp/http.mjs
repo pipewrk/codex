@@ -1,11 +1,15 @@
 // Stateless official MCP SDK transport. The estate's resource-specific
 // Pocket ID verifier and canonical authority adapters are mandatory inputs.
 import {createServer} from 'node:http';
+import {readFileSync} from 'node:fs';
 import {Server} from '@modelcontextprotocol/sdk/server/index.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {CallToolRequestSchema,ListToolsRequestSchema} from '@modelcontextprotocol/sdk/types.js';
 import {coordinatorInstructions} from './commissioning-contract.mjs';
 const path='/mcp';
+const icons=[{src:'data:image/png;base64,'+readFileSync(new URL('./icon.png',import.meta.url)).toString('base64'),mimeType:'image/png',sizes:['128x128']}];
+const presentation={name:'codex-estate-workers',version:'0.1.0',title:'Codex',description:'Coordinate and inspect authorised Codex development sessions and workers.',websiteUrl:'https://codex.realtasia.sg',icons};
+const describeTool=tool=>({...tool,title:tool.title||tool.annotations?.title||tool.name.split(/[_\-.]+/).filter(Boolean).map(s=>s[0].toUpperCase()+s.slice(1)).join(' '),icons:tool.icons?.length?tool.icons:icons});
 export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,prepareTools,validateRequest,maxRequestBytes,privateHandler}){
     if(new URL(resource).pathname!==path||new URL(resource).protocol!=='https:'||new URL(issuer).protocol!=='https:'||
        !Array.isArray(scopes)||!scopes.length||typeof authenticate!=='function')throw Error('Exact native resource configuration required');
@@ -42,9 +46,9 @@ export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,p
                 try{parsed=JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{return reply(res,400,{error:'invalid_json'})}
             }
         }catch{return reply(res,503,{error:'worker_service_unavailable'})}
-        const server=new Server({name:'codex-estate-workers',version:'0.1.0'},{capabilities:{tools:{}},instructions:coordinatorInstructions});
+        const server=new Server(presentation,{capabilities:{tools:{}},instructions:coordinatorInstructions});
         const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
-        server.setRequestHandler(ListToolsRequestSchema,()=>selected.listTools(caller));
+        server.setRequestHandler(ListToolsRequestSchema,async()=>{const result=await selected.listTools(caller);return {...result,tools:result.tools.map(describeTool)}});
         server.setRequestHandler(CallToolRequestSchema,request=>selected.callTool(caller,request.params));
         try{
             await server.connect(transport);
