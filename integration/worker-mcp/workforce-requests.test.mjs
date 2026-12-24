@@ -361,3 +361,19 @@ test('accepted delegated Goal reaches only the recipient broker and retains comp
   assert.equal(calls[0].arguments.projectId,'project/task');
  }finally{w.close()}
 });
+
+test('pending work survives elapsed time and restart without changing the assignment',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'workforce-durable-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ let clock=1000;
+ const opts={databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true,now:()=>clock};
+ let w=createWorkforceRequests(opts);
+ try{
+  const args={requestId:randomUUID(),recipient:'b',projectRef:'fixture/docs',brief:'Review the document.'};
+  const original=(await invoke(w,a,'workforce_request',args)).structuredContent;
+  w.close();clock+=365*24*60*60*1000;w=createWorkforceRequests(opts);
+  const pending=(await invoke(w,b,'workforce_read',{requestId:args.requestId})).structuredContent;
+  assert.deepEqual(pending,original);
+  assert.equal(pending.status,'pending');
+  assert.equal(w.decideInBrowser(b,{requestId:args.requestId,briefDigest:pending.briefDigest,decision:'accept'}).structuredContent.status,'accepted');
+ }finally{w.close()}
+});
