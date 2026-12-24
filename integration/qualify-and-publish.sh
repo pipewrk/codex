@@ -13,18 +13,5 @@ fi
 unset CODEX_QUALIFICATION_LOCKED
 revision=$(git -C "$repo" rev-parse "${1:-refs/heads/federated-workers}^{commit}")
 work="$root/check-worktree"
-if [[ ! -d "$work" ]]; then
-    git -C "$repo" worktree add --detach "$work" "$revision"
-else
-    # Only the old disposable lock normalisation may differ; never discard edits.
-    if ! git -C "$work" diff --quiet; then
-        [[ $(git -C "$work" diff --name-only) == codex-rs/Cargo.lock ]]
-        git -C "$repo" show "$revision:codex-rs/Cargo.lock" | cmp - "$work/codex-rs/Cargo.lock"
-        # Exact bytes already exist in the merged commit. Clear only this
-        # disposable working-copy difference before switching to that commit.
-        git -C "$work" restore --source=HEAD --worktree -- codex-rs/Cargo.lock
-    fi
-    git -C "$work" switch --detach "$revision"
-fi
-test -z "$(git -C "$work" status --porcelain --untracked-files=no)"
+bash "$here/prepare-qualification-source.sh" "$repo" "$work" "$revision"
 exec bash "$work/integration/qualify-native-revision.sh" "$revision" "$root" "$state"
