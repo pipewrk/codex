@@ -116,3 +116,5 @@ bash "$here/tests/member-promotion-lock.test.sh" >&2
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/tests/feature-policy.test.py" >&2
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/tests/native-package-reuse.test.py" >&2
 echo 'PASS immutable controller snapshot, no implicit upstream fallback, promotion lock and cleanup'
+
+bash "$here/tests/qualification-source.test.sh" >&2
