@@ -153,6 +153,10 @@ accept or decline. A five-minute, single-use challenge binds the exact
 request, recipient subject and brief digest; the SQLite transaction records
 the decision and its service-attested provenance atomically. MCP participants
 read the same decision receipt; old rows are not retroactively attested.
+Work assignments retain their identity and remain pending until explicitly
+accepted, declined or cancelled, including across broker restarts. Only the
+short-lived approval challenge expires; obtain a fresh challenge for the same
+assignment rather than creating a replacement.
 This is a server-side authenticated decision, not a user-held-key signature
 or proof of fresh passkey verification. It conveys no provider, project,
 execution or runtime authority. No automatic native execution, capacity
