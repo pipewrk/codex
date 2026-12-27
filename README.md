@@ -93,6 +93,7 @@ require TaskGraph. The deployed adapter is separate from the native binary.
 - [Cross-examination with TaskGraph](docs/federated-workers-convergence.md)
 - [Repository-native work plan](.taskgraph/project.json) and [agent entrypoint](AGENTS.md)
 - [Worker MCP operations](integration/worker-mcp/README.md) and [release guide](integration/README.md)
+- [Native ChatGPT conversation delivery](integration/worker-mcp/chatgpt/README.md)
 
 The upstream Codex quickstart above is unchanged. The federation integration
 is this fork's work, not a claim that stock Codex includes the estate adapter.

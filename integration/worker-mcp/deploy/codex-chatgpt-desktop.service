@@ -1,0 +1,11 @@
+[Unit]
+Description=Owner-local native ChatGPT desktop transport
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/node /srv/codex/current/chatgpt/launch-desktop.mjs
+UMask=0077
+KillMode=control-group
+
+[Install]
+WantedBy=default.target
