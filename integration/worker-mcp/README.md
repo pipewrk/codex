@@ -6,6 +6,15 @@ The existing Pocket ID resource uses its exact delegated scope
 credential-free ingress verifies the bearer and current workforce membership.
 Each per-member broker independently verifies the original token and subject.
 
+## Regular ChatGPT conversations
+
+The [native ChatGPT transport](chatgpt/README.md) adds owner-local read, send
+and durable receipt operations to the existing member broker. The qualified
+write path uses an Atlas-local Linux desktop attached to the existing native
+account. Each member retains independent authority and state. Public rollout
+and independent member acceptance are recorded with the owning task; no native
+cloud-task enrolment or Communications subscription is implied.
+
 ## Responsibilities and current deployment
 
 The [current evidence inventory](../../docs/federated-workers-current.md)
