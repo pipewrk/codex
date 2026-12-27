@@ -3,16 +3,25 @@ id: "native-chatgpt-delivery"
 permid: "pg:a30eec19-253e-4e71-9415-2515f48eb8f0"
 title: "Deliver messages to existing ChatGPT conversations from Atlas"
 stage: "engineering"
-status: "proposed"
+status: review
 priority: "normal"
 depends_on: []
 decision_dependencies: []
 conflicts_with: []
 updated_at: "2026-12-28"
-summary: "Reuse the existing Pocket ID ingress and per-member native session. No carrier inference, new identity registry, conversation quota, account substitution or changes to Trix and Quip subscriptions. Qualify recipient acknowledgement, restart-safe duplicate handling and denial of cross-member calls."
+review_links:
+  - https://github.com/pipewrk/codex/pull/3
+on_merge: manual
+remaining_work: Publish the reviewed adapter through the existing Atlas release mechanism;
+  install the owner user unit and verified vendor payload; refresh and invoke
+  the public MCP tools; qualify Chris's own authorised native session. The
+  separate Communications bindings, actual Dot round trips and estate mail
+  acceptance remain outstanding.
 ---
 
 # Deliver messages to existing ChatGPT conversations from Atlas
+
+Reuse the existing Pocket ID ingress and per-member native session. No carrier inference, new identity registry, conversation quota, account substitution or changes to Trix and Quip subscriptions. Qualify recipient acknowledgement, restart-safe duplicate handling and denial of cross-member calls.
 
 ## Objective
 
@@ -88,6 +97,10 @@ The component includes the Communications prototype's retained-receipt fix.
 The unmodified Linux desktop 26.1120.50957 is qualified on Atlas against the
 existing native 0.178.0 session. The package and actual receipt are described
 in the operating guide; private message IDs and credentials remain outside Git.
+
+## Review
+
+[Atlas broker PR #3](https://github.com/pipewrk/codex/pull/3).
 
 ## Handoff
 
