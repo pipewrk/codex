@@ -192,6 +192,12 @@ try{
       const timer=setTimeout(()=>finish(Error('owner hook observer timeout')),15000);
       read();
     });
+    const directReceipt=await createMemberReceiptStore(receipts).read(requestId);
+    const nativeResult=await createNativeWorker({withRpc:fn=>fn(rpc)}).result({
+      receipt:directReceipt,checkAuthority:async()=>assert.equal(directReceipt.subject,caller.subject)
+    });
+    assert.equal(nativeResult.commissionMatched,true,'original commission must match native initiating message');
+    assert.equal(nativeResult.turnId,turnId);
     assert.equal(automatic.turnId,turnId);assert.equal(automatic.turnStatus,'completed');
     console.log('PASS owner broker automatically verifies native terminal receipt from tracked hook before result call');
 

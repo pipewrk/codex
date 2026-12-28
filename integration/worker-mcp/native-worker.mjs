@@ -97,6 +97,16 @@ export async function resolveNativeProject(rpc,ref,{resolveRoots=validRoots,read
   if(await readKey(roots[0])!==key)throw Error('canonical project changed');
   return {project,roots};
 }
+// turn/start sets clientUserMessageId. The native history projection places
+// it on the initiating userMessage, not on the turn. A later steer must
+// never establish commission provenance or resolve an uncertain submission.
+export function matchesCommission(turn,requestId){
+  if(!uuid.test(requestId??'')||!Array.isArray(turn?.items))return false;
+  const messages=turn.items.filter(item=>item?.type==='userMessage');
+  return messages[0]?.clientId===requestId &&
+    !messages.slice(1).some(item=>item.clientId===requestId);
+}
+
 export async function visibleModels(rpc){
   const models=[], seen=new Set();
   let cursor;
@@ -375,7 +385,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           const list=await rpc('thread/turns/list',{threadId:r.threadId,limit:10,itemsView:'full',...(cursor?{cursor}:{})});
           if(!Array.isArray(list?.data))return {turnStatus:'unknown',output:'',readback:'history_unavailable'};
           for(const item of list.data){
-            if(r.turnId?item.id===r.turnId:item.clientTurnId===r.requestId){
+            if(r.turnId?item.id===r.turnId:matchesCommission(item,r.requestId)){
               if(turn&&!r.turnId)return {turnStatus:'unknown',output:'',readback:'ambiguous_client_turn'};
               turn=item;
             }
@@ -429,7 +439,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         // Usage telemetry is best-effort readback, never an execution or
         // delivery prerequisite. Only the direct owner receives these counters.
         const usageTelemetry=r.binding?.id==='member-own'&&thread.path?await readNativeTurnUsage({path:thread.path,threadId:r.threadId,turnId:turn.id,ownerFingerprint:retainedOwner}):null;
-        return {commissionMatched:anchorTurn.clientTurnId===r.requestId,turnId:anchorTurn.id,turnStatus:goalTurns??turn.status??'unknown',readback:'native_history_verified',executionEvidence,...(goalObservation??{}),...(usageTelemetry?{usageTelemetry}:{}),...(failureCode?{failureCode}:{}),output:turn.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
+        return {commissionMatched:matchesCommission(anchorTurn,r.requestId),turnId:anchorTurn.id,turnStatus:goalTurns??turn.status??'unknown',readback:'native_history_verified',executionEvidence,...(goalObservation??{}),...(usageTelemetry?{usageTelemetry}:{}),...(failureCode?{failureCode}:{}),output:turn.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
       });
     }
   });
