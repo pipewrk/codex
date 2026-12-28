@@ -13,13 +13,15 @@ review_links:
   - https://github.com/pipewrk/codex/pull/4
   - https://github.com/theGeekist/estate-operations/pull/18
   - https://github.com/theGeekist/atlas-hub/pull/9
+  - https://github.com/pipewrk/codex/pull/6
 on_merge: manual
-remaining_work: Review the repository-reference dispatch correction, then publish
-  the Codex adapter and trusted control hook, Estate Operations and Communications.
-  Hub is published at 63d6c7e9. Verify actual account repository discovery,
-  repeated accepted-session authorisation and native recipient delivery.
-  Preserve original account ownership and grant state. Chris native acceptance,
-  both Dot round trips and independent email qualification remain outstanding.
+remaining_work: "Review Codex #6, then publish the Codex adapter and trusted
+  control hook, Estate Operations and Communications through the existing
+  release sequence. Hub is published at 63d6c7e9. Verify actual account
+  repository discovery, repeated accepted-session authorisation and native
+  recipient delivery. Preserve original account ownership and grant state. Chris
+  native acceptance, both Trix/Quip Dot round trips and independent email
+  qualification remain outstanding."
 ---
 
 # federated-account-access: Use estate account authority for repositories and lasting work sessions
