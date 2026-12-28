@@ -59,12 +59,12 @@ export async function openNativeCodex({
      const thread=await readOwned(rpc,input.threadId);
      await assertCurrent();
      requireValue(['idle','active'].includes(thread.status.type),'wrong_native_destination');
-     // Recheck Communications, then native account/thread identity last.
-     // No asynchronous work can change the checked authority between that
-     // final read and the durable native submission reservation.
-     await assertCurrent();
+     // Read the exact native owner and thread, then revalidate the current
+     // Communications grant LAST. No await occurs between that final grant
+     // check, the durable reservation and native turn submission.
      const latest=await readOwned(rpc,input.threadId);
      requireValue(['idle','active'].includes(latest.status.type),'wrong_native_destination');
+     await assertCurrent();
      const reservation=receipts.reserve(input);
      const duplicate=retained(reservation.existing);
      if(duplicate)return duplicate;

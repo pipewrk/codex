@@ -12,12 +12,13 @@ const input={threadId,prompt:'Communications inbox wakeup.\nUse assistant_claim.
 async function fixture(t){
  const dir=await mkdtemp(join(tmpdir(),'codex-native-inbox-'));
  t.after(()=>rm(dir,{force:true,recursive:true}));
- let calls=[],status='idle',accountId='owner-1',scopedAccountId='owner-1',failStart=false;
+ let calls=[],status='idle',accountId='owner-1',scopedAccountId='owner-1',failStart=false,scopedReads=0,onScoped=()=>{},valid=true;
  const rpc=async(method,args)=>{
   calls.push({method,args});
   if(method==='account/read')return {account:{type:'chatgpt'},userId:'owner'};
   if(method==='account/rateLimits/read'){
    if(args.threadId&&status==='notLoaded')throw Error('thread not found: '+args.threadId);
+   if(args.threadId)onScoped(++scopedReads);
    return {accountId:args.threadId?scopedAccountId:accountId};
   }
   if(method==='thread/read')return {thread:{id:args.threadId,status:{type:status},source:'vscode',ephemeral:false,projectId:null}};
@@ -26,10 +27,9 @@ async function fixture(t){
   throw Error('unexpected method: '+method);
  };
  const openStore=()=>openReceiptStore(join(dir,'receipts.sqlite'));
- let valid=true;
  const make=()=>openNativeCodex({withRpc:async fn=>fn(rpc),receiptStoreFactory:openStore,assertCurrent:async()=>{if(!valid)throw Error('source authority withdrawn')}});
  return {make,openStore,calls,threadId,setStatus:v=>{status=v},setScopedAccount:v=>{scopedAccountId=v},
-  failStart:()=>{failStart=true},withdraw:()=>{valid=false}};
+  failStart:()=>{failStart=true},withdraw:()=>{valid=false},onScopedRead:fn=>{onScoped=fn}};
 }
 test('exact native Codex validation is read-only and does not contact a desktop or create a worker',async t=>{
  const f=await fixture(t),client=await f.make();
@@ -97,4 +97,13 @@ test('lost native response is fenced through durable receipts across restarts, w
  await assert.rejects((await f.make()).send(input),{code:'send_outcome_unknown'});
  assert.equal(f.calls.filter(v=>v.method==='turn/start').length,1);
  await assert.rejects((await f.make()).send({...input,prompt:'different'}),{code:'operation_conflict'});
+});
+
+test('Communications grant withdrawal during the final native read prevents any reserved turn',async t=>{
+ const f=await fixture(t);
+ f.onScopedRead(n=>{if(n===2)f.withdraw()});
+ await assert.rejects((await f.make()).send(input),/withdrawn/);
+ assert.equal(f.calls.filter(v=>v.method==='turn/start').length,0);
+ const store=f.openStore();
+ try{assert.equal(store.lookup(input),null)}finally{store.close()}
 });
