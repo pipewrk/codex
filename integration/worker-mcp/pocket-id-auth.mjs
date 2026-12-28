@@ -3,10 +3,13 @@ import {operations} from './operations.mjs';
 // generic identity token as a Codex resource token.
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
+export class AuthenticationUnavailable extends Error {
+  constructor(){super('Identity provider temporarily unavailable');this.name='AuthenticationUnavailable'}
+}
 export function createPocketIdAuthenticator({
   policy, isCurrent,
   keys = createRemoteJWKSet(new URL('/.well-known/jwks.json', policy.issuer), { timeoutDuration: operations.authenticationTimeoutMs }),
-  fetcher = fetch,
+  fetcher = fetch, reportUnavailable = false,
 } = {}) {
   if(typeof isCurrent!=='function')throw Error('Identity policy currentness check required');
   const {issuer,resource,scopes,requiredGroup}=policy;
@@ -34,18 +37,25 @@ export function createPocketIdAuthenticator({
       const runner=Boolean(policy.runner&&payload.client_id===policy.runner.clientId);
       if (!(runner?policy.runner.scopes:scopes).every(s => held.includes(s))) return null;
       if(runner&&held.includes(policy.permission))return null;
-      const response = await fetcher(new URL('/api/oidc/userinfo', issuer), {
+      let response;
+      try{response = await fetcher(new URL('/api/oidc/userinfo', issuer), {
         headers: { authorization: 'Bearer ' + token, accept: 'application/json' },
         signal: AbortSignal.timeout(operations.authenticationTimeoutMs),
         redirect: 'error',
       });
+      }catch{throw new AuthenticationUnavailable()}
+      if(response.status===429||response.status>=500)throw new AuthenticationUnavailable();
       if (!response.ok) return null;
-      const identity = await response.json();
+      let identity;
+      try{identity=await response.json()}catch{throw new AuthenticationUnavailable()}
       if (identity?.sub !== payload.sub || !Array.isArray(identity.groups) ||
           !identity.groups.includes(requiredGroup) || !isCurrent()) return null;
       // This is authentication only. Native assignment resolution controls
       // tool eligibility and all execution; do not derive grants from groups.
       return { issuer, subject: payload.sub, ...(runner?{runner:true}:{}) };
-    } catch { return null; }
+    } catch(error) {
+      if(reportUnavailable&&(error instanceof AuthenticationUnavailable||['ERR_JWKS_TIMEOUT','ERR_JOSE_GENERIC'].includes(error?.code)||error instanceof TypeError||error?.name==='AbortError'))throw new AuthenticationUnavailable();
+      return null;
+    }
   };
 }

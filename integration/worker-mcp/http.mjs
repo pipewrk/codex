@@ -1,3 +1,4 @@
+import {AuthenticationUnavailable} from './pocket-id-auth.mjs';
 // Stateless official MCP SDK transport. The estate's resource-specific
 // Pocket ID verifier and canonical authority adapters are mandatory inputs.
 import {createServer} from 'node:http';
@@ -31,7 +32,9 @@ export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,p
         if((req.headersDistinct.authorization?.length??0)>1||typeof raw!=='string'||!/^Bearer [A-Za-z0-9._~-]+$/.test(raw)||raw.length>16391)
             return reply(res,401,{error:'authentication_required'},{'www-authenticate':challenge});
         let caller;
-        try{caller=await authenticate(raw.slice(7),{resource,issuer,scopes})}catch{}
+        try{caller=await authenticate(raw.slice(7),{resource,issuer,scopes})}catch(error){
+            if(error instanceof AuthenticationUnavailable)return reply(res,503,{error:'identity_provider_unavailable'});
+        }
         if(!caller||caller.issuer!==issuer||typeof caller.subject!=='string'||!caller.subject)
             return reply(res,401,{error:'invalid_token'},{'www-authenticate':challenge});
         // No cookies, client-supplied session identity or shared bearer.
@@ -39,7 +42,7 @@ export function createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,p
         let selected,parsed;
         try{
             selected=prepareTools?await prepareTools(caller,raw.slice(7)):tools;
-            if(!selected)return reply(res,403,{error:'runtime_not_enrolled'});
+            if(!selected)return reply(res,403,{error:'native_account_unavailable'});
             if(maxRequestBytes){
                 const chunks=[];let size=0;
                 for await(const chunk of req){size+=chunk.length;if(size>maxRequestBytes)return reply(res,413,{error:'payload_too_large'});chunks.push(chunk)}

@@ -153,3 +153,21 @@ journalctl --user -u codex-release-cycle.service -n 50 --no-pager
 The existing native MCP resource remains
 `https://codex.realtasia.sg/mcp`. Do not add a second ingress or
 modify the OAuth issuer/resource while relocating the adapter.
+
+## Federated account adapter rollout
+
+The fixed `adapters.py` helper derives its member service list from the installed
+root-owned identity projection and verifies each real Unix name/UID binding.
+Restart, stop and health operate on ingress, member brokers and the session
+runner. Native App Servers and desktop services are separate.
+
+Install the reviewed helper with the existing `install-authority.sh` operation.
+Estate Operations will not activate its new Codex projection until the candidate
+module and this trusted control hook exist. Its first contract change records a
+pending reload receipt and retries a failed hook on the next reconciliation.
+Membership-only changes are read live.
+
+Follow the [account authority release order](../../../docs/federated-account-access.md#release-order-and-recovery).
+The new account-grant storage is not compatible with an older runner after new
+credentials are saved. Preserve private state and use the documented forward
+recovery boundary.

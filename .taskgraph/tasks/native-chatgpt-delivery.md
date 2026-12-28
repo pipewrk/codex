@@ -3,7 +3,7 @@ id: "native-chatgpt-delivery"
 permid: "pg:a30eec19-253e-4e71-9415-2515f48eb8f0"
 title: "Deliver messages to existing ChatGPT conversations from Atlas"
 stage: "engineering"
-status: review
+status: in_progress
 priority: "normal"
 depends_on: []
 decision_dependencies: []
@@ -12,11 +12,7 @@ updated_at: "2026-12-28"
 review_links:
   - https://github.com/pipewrk/codex/pull/3
 on_merge: manual
-remaining_work: Publish the reviewed adapter through the existing Atlas release mechanism;
-  install the owner user unit and verified vendor payload; refresh and invoke
-  the public MCP tools; qualify Chris's own authorised native session. The
-  separate Communications bindings, actual Dot round trips and estate mail
-  acceptance remain outstanding.
+remaining_work: "Qualify Chris's independently authorised native session. Communications coordinator routing, actual Dot round trips and estate mail acceptance remain outstanding."
 ---
 
 # Deliver messages to existing ChatGPT conversations from Atlas
@@ -102,13 +98,39 @@ in the operating guide; private message IDs and credentials remain outside Git.
 
 [Atlas broker PR #3](https://github.com/pipewrk/codex/pull/3).
 
+## Publication evidence
+
+PR #3 merged at 155985ca32538f75ee8580eb5bbc8214001623d9 and was published
+through the installed Atlas adapter publisher on 28 December 2026.
+The exact merged release passed 162 adapter tests and the required native
+synthetic smoke. Its payload digest and logs remain in release-evidence.
+
+The shared vendor payload is root-owned under the existing Codex service home.
+The permanent per-owner user unit is installed. Jason's service runs on Atlas;
+the temporary qualification service is stopped. The native App Server manager
+kept PID 2531 across publication. The existing public authenticated runtime
+operation still succeeds. Trix and Quip retain their exact existing inbox IDs.
+
+The deployed member-chat module read LOCALES and submitted one neutral test.
+Recipient readback found one user message and the correlated completed reply:
+ACK COMMS-ATLAS-RELEASE-155985CA-01.
+A fresh invocation returned the retained receipt with duplicate=true and zero
+native connections. Private identifiers and full acceptance evidence are in
+/srv/codex/release-evidence/155985ca32538f75ee8580eb5bbc8214001623d9-native-chat.json.
+
+The refreshed catalogue exposed all three native chat tools in the next
+conversation turn. Public member_chat_read returned the exact LOCALES
+conversation. Public member_chat_receipt returned the original submitted
+receipt. Public member_chat_send with the identical operation and message
+returned duplicate=true. No additional message or gateway restart was needed.
+
 ## Handoff
 
-Review the linked PR, then use the existing immutable adapter publisher and
-native user-unit mechanism. The Atlas qualification desktop is not a new
-public MCP release. The live adapter still serves 3746fabf until promotion.
+The adapter, permanent Atlas desktop runtime and Jason's public connector
+acceptance are verified. Chris's own authorisation still needs independent live
+acceptance. Do not select his account through Jason's connector or resend the
+existing neutral test under a replacement ID.
 
-Outstanding: reviewed publication, refreshed public MCP tool invocation,
-Chris's independent native session acceptance, and the separate Communications
-enrolment/round-trip/mail work. Merge requires manual acceptance of this task;
-it does not by itself prove these remaining live outcomes.
+The broader Communications coordinator routes, original Trix/Quip native
+round trips and independent estate mail qualification remain outstanding.
+This task remains in progress for those independently owned acceptance steps.

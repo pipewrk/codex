@@ -1,3 +1,4 @@
+import {createFederatedProjects,estateRepositoryPolicy} from './federated-projects.mjs';
 import {createMemberChat,memberChatNames} from './member-chat.mjs';
 import {readNativeContext} from './native-context-reader.mjs';
 import {operations} from './operations.mjs';
@@ -5,41 +6,43 @@ import {operations} from './operations.mjs';
 // systemd socket activation; no shared access to either private native socket.
 import {userInfo} from 'node:os';
 import {join} from 'node:path';
-import {createNativeWorker,openOwnRpc,defaultNativeExecutionProfile} from './native-worker.mjs';
+import {createNativeWorker,openOwnRpc,defaultNativeExecutionProfile,readProjectKey} from './native-worker.mjs';
 import {createMemberHookObserver} from './member-hook-observer.mjs';
 import {createWorkerMcpHttp} from './http.mjs';
 import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
-import {readIdentityPolicy,currentIdentityPolicy,memberForUser} from './identity-policy.mjs';
+import {createIdentityPolicyView,memberForUser} from './identity-policy.mjs';
 import {createRuntimeTools,readOwnRuntime} from './runtime-status.mjs';
 import {readRuntimeInventory} from './runtime-inventory.mjs';
 import {createDirectMemberWork,createMemberReceiptStore} from './member-work.mjs';
 import {createMemberActivity,memberActivityNames} from './member-activity.mjs';
 import {createMemberSessionRunner,runnerNativeOps} from './member-session-runner.mjs';
 import {createCollaborationHandler} from './workforce-collaboration-ipc.mjs';
-const policy=readIdentityPolicy();
+const authority=createIdentityPolicyView(),{policy}=authority;
 const {resource,issuer,scopes}=policy;
 const user=userInfo();
 const member=memberForUser(policy,user);
 if(!member||user.uid===0)throw Error('unbound runtime');
 const {subject}=member;
+const isCurrent=()=>authority.isCurrent()&&memberForUser(policy,user)?.subject===subject;
+const federation=policy.federationPolicy?createFederatedProjects({readPolicy:()=>estateRepositoryPolicy(policy.federationPolicy,issuer),readKey:readProjectKey}):null;
+const workerFactory=options=>createNativeWorker({...options,federation});
 if(process.argv[2]==='--probe') {
   console.log(JSON.stringify(await readOwnRuntime()));
 }else{
-  const verify=createPocketIdAuthenticator({policy,isCurrent:()=>currentIdentityPolicy(policy)});
+  const verify=createPocketIdAuthenticator({policy,isCurrent,reportUnavailable:true});
   const authenticate=async(token,context)=>{const c=await verify(token,context);return c?.subject===subject&&(!process.env.CODEX_MEMBER_PEER||!c.runner)?c:null};
-  const runtime=createRuntimeTools({subject,readInventory:readRuntimeInventory,mayReadInventory:caller=>currentIdentityPolicy(policy)&&policy.inventoryReaders.includes(caller.subject)});
+  const runtime=createRuntimeTools({subject,readInventory:readRuntimeInventory,mayReadInventory:caller=>isCurrent()&&policy.inventoryReaders.includes(caller.subject)});
   const store=process.env.STATE_DIRECTORY?createMemberReceiptStore(process.env.STATE_DIRECTORY):null;
-  const isCurrent=()=>currentIdentityPolicy(policy);
   let hookObserver=null;
   if(store)try{
-    hookObserver=await createMemberHookObserver({directory:join(process.env.STATE_DIRECTORY,'native-hook-hints'),store,worker:createNativeWorker({withRpc:openOwnRpc({respondToApprovals:false})}),issuer,subject,isCurrent,onError:message=>console.warn(message)});
+    hookObserver=await createMemberHookObserver({directory:join(process.env.STATE_DIRECTORY,'native-hook-hints'),store,worker:workerFactory({withRpc:openOwnRpc({respondToApprovals:false})}),issuer,subject,isCurrent,onError:message=>console.warn(message)});
     console.log('Native hook observer ready');
   }catch(e){if(e.code!=='ENOENT')console.warn('Native hook observer unavailable')}
-  const nativePermissionProfile=process.env.CODEX_MEMBER_EXECUTION_PROFILE??defaultNativeExecutionProfile;
-  const work=store?createDirectMemberWork({issuer,subject,memberName:member.username,isCurrent,store,hookObserver,nativePermissionProfile}):null;
+  const nativePermissionProfile=process.env.CODEX_MEMBER_EXECUTION_PROFILE??(federation?':danger-full-access':defaultNativeExecutionProfile);
+  const work=store?createDirectMemberWork({issuer,subject,memberName:member.username,isCurrent,store,hookObserver,nativePermissionProfile,worker:workerFactory({nativePermissionProfile})}):null;
   console.log('Native member execution profile: '+nativePermissionProfile);
-  const runner=process.env.STATE_DIRECTORY?createMemberSessionRunner({issuer,subject,memberName:member.username,directory:process.env.STATE_DIRECTORY,nativePermissionProfile,isCurrent:()=>currentIdentityPolicy(policy)}):null;
-  const activity=process.env.STATE_DIRECTORY?createMemberActivity({issuer,subject,memberName:member.username,store:createMemberReceiptStore(process.env.STATE_DIRECTORY),isCurrent:()=>currentIdentityPolicy(policy)}):null;
+  const runner=process.env.STATE_DIRECTORY?createMemberSessionRunner({issuer,subject,memberName:member.username,directory:process.env.STATE_DIRECTORY,nativePermissionProfile,isCurrent,workerFactory}):null;
+  const activity=process.env.STATE_DIRECTORY?createMemberActivity({issuer,subject,memberName:member.username,store:createMemberReceiptStore(process.env.STATE_DIRECTORY),isCurrent:()=>isCurrent()}):null;
   const chat=store?createMemberChat({subject,directory:process.env.STATE_DIRECTORY,isCurrent}):null;
   const tools={
     async listTools(caller){if(caller.runner)return {tools:[]};return {tools:[...(await runtime.listTools(caller)).tools,...(work?(await work.listTools(caller)).tools:[]),...(activity?(await activity.listTools(caller)).tools:[]),...(chat?(await chat.listTools(caller)).tools:[])]}},
@@ -50,14 +53,14 @@ if(process.argv[2]==='--probe') {
       const result=await (work&&['member_projects','member_project_context','member_commission','member_resume','member_result'].includes(request.name)?work.callTool(caller,request):runtime.callTool(caller,request));
       // Service governance is read under this member's own Unix identity, not
       // from ingress or another worker. Never append to unauthorised results.
-      if(!process.env.CODEX_MEMBER_PEER&&!result.isError&&['runtime_status','member_projects'].includes(request.name)&&currentIdentityPolicy(policy)){
+      if(!process.env.CODEX_MEMBER_PEER&&!result.isError&&['runtime_status','member_projects'].includes(request.name)&&isCurrent()){
         const estateContext=await readNativeContext({root:'/srv/atlas-estate',authority:'atlas-estate'});
         return {...result,structuredContent:{...result.structuredContent,estateContext},content:[...(result.content??[]),{type:'text',text:JSON.stringify({estateContext})}]};
       }
       return result;}
   };
   const peer=process.env.CODEX_MEMBER_PEER;
-  const privateHandler=!peer&&store?createCollaborationHandler({issuer,subject,memberName:member.username,store,isCurrent,nativePermissionProfile,authenticate:token=>verify(token,{resource,issuer,scopes})}):undefined;
+  const privateHandler=!peer&&store?createCollaborationHandler({issuer,subject,memberName:member.username,store,isCurrent,nativePermissionProfile,workerFactory,authenticate:token=>verify(token,{resource,issuer,scopes})}):undefined;
   const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate,tools,maxRequestBytes:1024*1024,privateHandler,
     validateRequest:peer?req=>req.socket.remoteAddress!==peer&&req.socket.remoteAddress!=='::ffff:'+peer?{status:403,error:'peer_not_authorised'}:undefined:undefined});
   if(Number(process.env.LISTEN_FDS)!==1||Number(process.env.LISTEN_PID)!==process.pid)throw Error('systemd socket required');

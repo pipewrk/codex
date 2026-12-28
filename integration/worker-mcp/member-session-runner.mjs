@@ -22,7 +22,7 @@ export function createMemberSessionRunner({issuer,subject,memberName,directory,i
   if(!allowed(c)||!runnerNativeOps.has(name)||!uuid.test(a.sessionId??''))return denied();
   try{
    if(name==='member_runner_pin'||name==='member_runner_admission'){
-    if(!exact(a,['sessionId','projectId'])||typeof a.projectId!=='string'||!a.projectId||a.projectId.length>128)return denied();
+    if(!exact(a,['sessionId','projectId'])||typeof a.projectId!=='string'||!a.projectId||a.projectId.length>4096)return denied();
     const prior=read.get(a.sessionId);
     if(prior&&prior.project_id!==a.projectId||!prior&&name==='member_runner_admission')return denied();
     const observed=await workerFactory({}).observeBinding(a.projectId);

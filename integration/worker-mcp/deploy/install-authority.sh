@@ -13,7 +13,7 @@ if ! getent passwd codex-release >/dev/null; then sudo -n /usr/sbin/useradd --sy
 [[ $(getent passwd codex-release | cut -d: -f7) == /usr/sbin/nologin ]] || { echo 'codex-release account has an unexpected login shell' >&2; exit 2; }
 sudo -n install -d -o root -g root -m 0755 /usr/local/libexec/estate-release-template /usr/local/libexec/codex-worker-release
 sudo -n install -o root -g root -m 0755 "$template/bin/promote" /usr/local/libexec/estate-release-template/promote
-for file in publish-release.sh restart health stop; do sudo -n install -o root -g root -m 0755 "$repo/integration/worker-mcp/deploy/$file" "/usr/local/libexec/codex-worker-release/$file"; done
+for file in publish-release.sh restart health stop adapters.py; do sudo -n install -o root -g root -m 0755 "$repo/integration/worker-mcp/deploy/$file" "/usr/local/libexec/codex-worker-release/$file"; done
 sudo -n install -o root -g root -m 0644 "$repo/integration/package-manifest.sh" /usr/local/libexec/codex-worker-release/package-manifest.sh
 sudo -n install -o root -g root -m 0440 "$repo/integration/worker-mcp/deploy/codex-release.sudoers" /etc/sudoers.d/codex-release
 sudo -n visudo -cf /etc/sudoers.d/codex-release

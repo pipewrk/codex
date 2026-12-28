@@ -1,10 +1,26 @@
 # Current federation implementation and evidence
 
-20 December 2026. This is the current implementation inventory, distinct from
+28 December 2026. Dated entries preserve their original observations. This inventory is distinct from
 the [architecture](federated-workers.md), [proposed convergence ADR](../.taskgraph/decisions/ADR-001-pulsegraph-convergence.md)
 and historical [findings register](federated-workers-remediation.md).
 
-## Verified baseline
+## Latest native delivery and federation status
+
+The Atlas native ChatGPT adapter release
+`155985ca32538f75ee8580eb5bbc8214001623d9` is deployed. The public
+read/send/receipt tools were refreshed and exercised. One neutral LOCALES
+message received its correlated acknowledgement; identical replay reused the
+durable receipt. The [delivery task](../.taskgraph/tasks/native-chatgpt-delivery.md)
+retains exact evidence and the separate Chris/Communications/mail acceptance.
+
+The [federated account adapter](federated-account-access.md) is a source
+candidate awaiting review and publication. Repository availability follows
+canonical estate authority and actual Unix access. Account authorisation is
+renewable across accepted work sessions. The
+[owning task](../.taskgraph/tasks/federated-account-access.md) records tests,
+read-only account observations and the remaining deployment acceptance.
+
+## Verified baseline, 20 December
 
 20 December 2026 resume after Codex maintenance release
 `0.178.0-5a8efac068fa7fef-79a3baba57a8`:
