@@ -15,6 +15,15 @@ account. Each member retains independent authority and state. Public rollout
 and independent member acceptance are recorded with the owning task; no native
 cloud-task enrolment or Communications subscription is implied.
 
+## Communications inbox delivery
+
+The [Communications integration](../../docs/communications-native-inboxes.md)
+connects the canonical inbox outbox to each existing owner-local broker. It uses
+the owner's connected Communications MCP to verify the route and message.
+The paired Communications release adds registration for exact regular ChatGPT
+destinations. Existing event inboxes, worker permissions and resource grants
+retain their own contracts. See that guide for rollout and live acceptance.
+
 ## Federated account access
 
 The [account authority guide](../../docs/federated-account-access.md) describes
