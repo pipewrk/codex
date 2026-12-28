@@ -1,6 +1,7 @@
 import {join} from 'node:path';
 import {createOwnCommunications} from './chatgpt/communications.mjs';
 import {openNativeChat, readRetainedSubmission} from './chatgpt/native-chat.mjs';
+import {openNativeCodex} from './codex-thread.mjs';
 import {openReceiptStore} from './chatgpt/receipts.mjs';
 import {ensureDesktopRuntime} from './chatgpt/runtime.mjs';
 import {NativeChatError} from './chatgpt/rpc.mjs';
@@ -26,7 +27,7 @@ export const inboxWakeup = ({inbox_id, message_id, conversation_id}) =>
 
 export function createCommunicationsDelivery({
   issuer, subject, directory, isCurrent, communications = createOwnCommunications(),
-  ensureRuntime = ensureDesktopRuntime, openClient = openNativeChat, receiptStoreFactory
+  ensureRuntime = ensureDesktopRuntime, openClient = openNativeChat, openCodexClient = openNativeCodex, receiptStoreFactory
 }) {
   const openStore = receiptStoreFactory ?? (() => openReceiptStore(join(directory, 'native-chat.sqlite')));
   const verify = async (envelope, initial) => {
@@ -36,10 +37,13 @@ export function createCommunicationsDelivery({
       ...(['deliver', 'receipt'].includes(envelope.operation) ? {message_id: envelope.message_id} : {})
     });
     requireValue(isCurrent() && route?.issuer === issuer && route.subject === subject
-      && route.inbox_id === envelope.inbox_id && route.delivery_kind === 'native_chatgpt' && uuid(route.chat_id));
+      && route.inbox_id === envelope.inbox_id
+      && ['native_chatgpt','native_codex'].includes(route.delivery_kind)
+      && uuid(route.delivery_kind === 'native_codex' ? route.thread_id : route.chat_id));
     requireValue(envelope.operation === 'receipt' ? ['pending', 'active', 'retired'].includes(route.state)
       : envelope.operation === 'validate' ? ['pending', 'active'].includes(route.state) : route.state === 'active', 'inbox_unavailable');
-    if (initial) requireValue(route.chat_id === initial.chat_id, 'route_changed');
+    if (initial) requireValue(route.delivery_kind === initial.delivery_kind
+      && (route.delivery_kind === 'native_codex' ? route.thread_id === initial.thread_id : route.chat_id === initial.chat_id),'route_changed');
     if (['deliver', 'receipt'].includes(envelope.operation)) {
       requireValue(route.message?.message_id === envelope.message_id && route.message.recipient_inbox === envelope.inbox_id
         && opaque(route.message.conversation_id));
@@ -55,12 +59,14 @@ export function createCommunicationsDelivery({
         && (!['deliver', 'receipt'].includes(envelope.operation) || opaque(envelope.message_id)), 'invalid_request');
       const route = await verify(envelope);
       const proof = {
-        issuer, subject, inbox_id: route.inbox_id, chat_id: route.chat_id,
+        issuer, subject, inbox_id: route.inbox_id,
+        ...(route.delivery_kind === 'native_codex' ? {thread_id:route.thread_id} : {chat_id:route.chat_id}),
         delivery_kind: route.delivery_kind, state: route.state, member: route.member
       };
       if (envelope.operation === 'authorise') return {...proof, status: 'authorised'};
       const send = ['deliver', 'receipt'].includes(envelope.operation) ? {
-        threadId: route.chat_id, operationId: 'communications:' + route.inbox_id + ':' + envelope.message_id,
+        threadId: route.delivery_kind === 'native_codex' ? route.thread_id : route.chat_id,
+        operationId: 'communications:' + route.inbox_id + ':' + envelope.message_id,
         prompt: inboxWakeup({inbox_id: route.inbox_id, message_id: envelope.message_id, conversation_id: route.message.conversation_id})
       } : null;
       const submitted = value => ({
@@ -91,10 +97,13 @@ export function createCommunicationsDelivery({
       };
       let client;
       try {
-        await ensureRuntime();
-        client = await openClient({receiptStoreFactory: openStore, assertCurrent});
+        if (route.delivery_kind === 'native_chatgpt') await ensureRuntime();
+        client = await (route.delivery_kind === 'native_codex' ? openCodexClient : openClient)({
+          receiptStoreFactory: openStore, assertCurrent
+        });
         if (send) return submitted(await client.send(send));
-        await client.read(route.chat_id, {includeTurns: false, turnLimit: 1});
+        await client.read(route.delivery_kind === 'native_codex' ? route.thread_id : route.chat_id,
+          {includeTurns: false, turnLimit: 1});
         await assertCurrent();
         return {...proof, status: 'validated'};
       } finally {

@@ -16,7 +16,7 @@ review_links:
   - https://github.com/pipewrk/codex/pull/5
   - https://github.com/theGeekist/atlas-communications/pull/8
 on_merge: manual
-remaining_work: "Codex #10 is published at 76e31bbd. Both actual owner destinations validate and Spencer's original inbox is active. Record both Spencer/Quip recipient round trips. Diagnose the earlier event-route return rejection using its original failed-call identifiers. Email replies remain separate acceptance. Preserve existing inboxes, journals and uncertain operation IDs."
+remaining_work: "Spencer/Quip and Trix/Quip reciprocal recipient tests have completed. Trix email acknowledgement reached the estate mailbox. Quip reported explicit no-send because Chris has not authorised a new outbound email. Recover original failed-call identifiers for the historical PRODUCTION-to-Trix inbox_unavailable rejection; do not infer cause or replay historical uncertain operations. Preserve existing bindings and journals. Finalise documentation review."
 ---
 
 # communications-native-inboxes: Deliver Communications inbox messages to each owner's existing ChatGPT conversations
@@ -209,3 +209,27 @@ deliveries are complete. Confirm the email replies separately. Preserve original
 messages, mailbox drafts and native journals. The implementation coordinator
 owns publication and remaining acceptance; the cross-project coordinator reviews
 PRs.
+
+28 December 2026, independent recipient acceptance reconciliation:
+Both Spencer/Quip conversations are complete in the canonical Communications
+journal. Spencer → Quip → Spencer final completion was 17:50:38 SGT; the
+reverse Quip → Spencer → Quip final completion was 17:51:14 SGT. These
+exchanges predate #10 publication, so they qualify the recovered route,
+not a new post-publication regression. Exact receipt:
+https://github.com/pipewrk/codex/pull/10#issuecomment-8148584757.
+
+Trix's native Dotmail compose acknowledgement reached the estate mailbox
+at 10:51:43 SGT with correlation ACK MAIL-TRIX-909945C1-20261228-01.
+The threaded reply had failed invalid_reply_source. Quip's native Dot
+responded to the existing qualification conversation at 21:03 SGT:
+no compose attempted and no email sent. Chris's earlier authorisation
+covered the alias receipt test, not new outbound correspondence. Do not
+convert that permission boundary into a mail-delivery defect or send without
+Chris's authorisation. The Communications request and final reply were
+claimed and completed; the existing Quip binding was not altered.
+
+All originally reviewed native inbox transport and owner separation
+acceptance is now covered. Keep the older PRODUCTION-to-Trix
+inbox_unavailable rejection and historical uncertain native send as separate
+historical investigations: no exact failed-call identifier or failed-time
+authority snapshot has yet established their causes. No replay.

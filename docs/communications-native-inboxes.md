@@ -79,6 +79,61 @@ An owner needs a usable native Atlas account for this route. A valid
 Communications conversation grant continues to permit the existing messaging
 and event interfaces independently of Codex project registration.
 
+## Native Codex worker conversations
+
+A native Codex thread has its own inbox destination type, `native_codex`. It is
+not a regular ChatGPT conversation and must not be sent through the ChatGPT
+desktop. Use the connected Communications MCP under the existing thread owner's
+Pocket ID identity:
+
+```json
+{"inbox":"Estate Work Reuse","thread_id":"01a2bda1-f24d-74f1-b808-171719df17c3"}
+```
+
+This is the exact, existing worker thread. Registration performs owner-local
+App Server validation without starting an inference turn. If the thread is
+unloaded, the native broker resumes that *same* persisted thread before using
+the loaded-thread-scoped account-authorisation check. Existing turns are not
+replayed or advanced. A foreign account remains denied. A prior
+**pending** registration against that same destination using `chat_id` is
+converted in place to `native_codex`, keeping the original inbox ID, label and
+message history. An active ChatGPT route cannot silently change kind. Existing
+ChatGPT clients continue using `chat_id`.
+
+The Codex member broker validates the current Unix account, existing ChatGPT
+inference-account binding and exact non-ephemeral native thread using its own
+App Server. No impersonation, cross-owner connection or project enrolment is
+introduced. A new worker-message delivery calls native `turn/start` on the
+**same existing thread**, using the stable Communications operation ID as
+`clientUserMessageId` and `communications-inbox` as the turn trigger. Native
+permissions, workspace, provider admission, approval and available capacity
+remain the thread's own. An existing active turn receives input under native
+turn semantics; an idle thread may start one model turn. No new thread or
+alternate executor is commissioned. Correspondence grants no execution
+permissions and cannot override a paused assignment's owner instructions.
+
+The message contains only the three opaque inbox/message/conversation IDs and
+directions to perform the normal `assistant_claim`. The sender's message body
+remains in Communications. The worker can also originate `assistant_send`
+with its exact owned worker inbox to Trix, Quip or another enrolled recipient.
+Recipient claims, correlated replies and final completion remain in the shared
+Communications journal. Native turn submission is not recipient acknowledgement.
+
+As with ChatGPT desktop delivery, the broker records a durable operation
+reservation before sending. A confirmed `turn/start` returns a submitted
+receipt containing the native turn ID. A disconnected or ambiguous submission
+remains uncertain across restart; `assistant_reconcile` inspects the original
+receipt without starting a turn or replaying the message. If a Codex thread
+is unavailable or its account changes, registration remains pending rather
+than substituting another worker. The original pending inbox is preserved.
+
+Production release order: publish the reviewed Codex adapter first, then the
+paired Communications MCP revision through their existing immutable release
+paths. Real acceptance requires the original Estate Work Reuse inbox to become
+active and that exact worker to send a correlated status update to Trix, with
+the recipient's claim and completion recorded. Source fixtures alone cannot
+establish that result.
+
 ## Inbox lifecycle
 
 | Tool | Purpose |
@@ -349,3 +404,33 @@ PRODUCTION-to-Trix event-route rejection remain separate unresolved records.
 
 The correlated final publication reply to Trix was delivered in one attempt,
 claimed and completed. The canonical Communications conversation is complete.
+
+## 28 December 2026: completed Spencer/Quip and email qualification
+
+The earlier statements that Spencer/Quip recipient exchanges were outstanding
+have been superseded by canonical message-journal readback. Both isolated
+conversations completed with exact claims and correlated final acknowledgements:
+
+| Exchange | Final completion, SGT |
+| --- | --- |
+| Spencer → Quip → Spencer | 17:50:38 |
+| Quip → Spencer → Quip | 17:51:14 |
+
+These occurred before Codex #10 was published, so they prove the recovered
+existing route rather than post-publication regression. The publication
+was independently verified at `76e31bbd3d95f3334cebd465320e9bc748f895c6`.
+[Recipient evidence](https://github.com/pipewrk/codex/pull/10#issuecomment-8148584757).
+
+Trix's authorised native Dotmail compose reached the estate mailbox at
+10:51:43 SGT with the exact original ACK. Threaded reply failed
+`invalid_reply_source`. Quip reported explicitly that he attempted no
+outbound email: Chris's prior permission covered original alias and
+receipt checking, not a new message. The mail route is qualified inbound;
+return acknowledgement awaits the correct owner's approval. No request
+from another assistant expands that authorisation.
+
+The earlier PRODUCTION-to-Trix `inbox_unavailable` rejection remains
+unattributed without original failed-call identifiers and the corresponding
+binding/authority evidence. Existing uncertain native receipts remain
+fenced without replay. No additional inbox, role, quota or sender gate
+is introduced.
