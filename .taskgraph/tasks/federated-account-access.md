@@ -3,12 +3,23 @@ id: "federated-account-access"
 permid: "pg:4620136c-5425-4789-a7c1-31f48d879fff"
 title: "Use estate account authority for repositories and lasting work sessions"
 stage: "engineering"
-status: in_progress
+status: review
 priority: "high"
 depends_on: []
 decision_dependencies: []
 conflicts_with: []
 updated_at: "2026-12-28"
+review_links:
+  - https://github.com/pipewrk/codex/pull/4
+  - https://github.com/theGeekist/estate-operations/pull/18
+  - https://github.com/theGeekist/atlas-hub/pull/9
+on_merge: manual
+remaining_work: Publish the reviewed Hub consumer, Codex adapter and trusted control hook,
+  then Estate Operations through existing release mechanisms. Verify actual
+  account repository discovery and repeated accepted-session authorisation.
+  Preserve native account ownership and grant state. Original automatic
+  Communications routing, Chris native acceptance, Dot round trips and mail
+  qualification remain separately outstanding.
 ---
 
 # federated-account-access: Use estate account authority for repositories and lasting work sessions
@@ -112,7 +123,7 @@ its deployed recipient acknowledgement and replay evidence.
 
 ## Handoff
 
-Source qualification is complete. Open and bind the three focused PRs. Publish
+Source qualification is complete. The three linked PRs are open for review. Publish
 after review in this order: compatible Hub consumer, Codex adapter plus trusted
 control hook, Estate Operations projection. Verify live account discovery and
 reused session authorisation through the existing public paths.
