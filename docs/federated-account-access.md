@@ -5,11 +5,10 @@ through Codex. The estate owns membership and RBAC. Unix permissions determine
 which repository locations the account can read or change. Codex records a
 native project when work needs one.
 
-The federation and account-renewal implementation is merged. Production
-publication and actual account acceptance are recorded in
+The federation and account-renewal implementation is published. The Hub consumer
+is live at `63d6c7e9`, Codex at `909945c1` and Estate Operations at `1ed48d05`.
+Publication and outstanding actual account acceptance are recorded in
 [the owning task](../.taskgraph/tasks/federated-account-access.md).
-The Hub consumer is published; the remaining components follow the release
-order below after review of the repository-reference dispatch correction.
 
 ## What changes for a member
 
@@ -209,14 +208,39 @@ The Atlas native delivery tools and Jason's recipient acknowledgement are
 already qualified. The automatic Communications outbox route is merged in
 [Codex #5](https://github.com/pipewrk/codex/pull/5) and
 [Communications #8](https://github.com/theGeekist/atlas-communications/pull/8).
-Its production publication and actual recipient delivery remain outstanding.
-Chris's independent native session, both actual Trix/Quip Dot round trips and
-the estate email route still need their own live acceptance. Email
-correspondence does not grant execution authority.
+The automatic route is published with Codex `909945c1` and Communications
+`233f8043`. Both actual Trix/Quip Dot event round trips completed, with one
+delivery attempt per message. Both estate aliases also delivered their neutral
+checks to the established Dotmail destinations; email replies remain open.
+
+The new regular-chat route still needs the refreshed app catalogue and real
+recipient claim/reply through each independent native account. Chris's native
+Atlas connection remains a separate acceptance item. The
+[native inbox guide](communications-native-inboxes.md#production-publication-and-live-acceptance)
+records the release and precise remaining work. Email correspondence does not
+grant execution authority.
 
 The federation adapter gives those routes a consistent account authority. It
 does not replace verified native Dot event subscriptions or make Trix the sole
 controller.
+
+## Live account observations
+
+After publication, the authenticated `member_projects` MCP returned Jason's
+accessible federated repositories without project enrolment. The canonical
+workforce reconciler projected all four existing estate members, and all four
+member brokers are healthy.
+
+The live listing currently reports `writable: false` from the member broker's
+read-only mount namespace. The host-side candidate probe and the native
+execution context have different mount views. This field is descriptive and
+does not gate dispatch, but it must not be presented as proof that the member
+lacks write access. Qualify or correct that observation without weakening the
+broker's filesystem protection.
+
+Repeated accepted-session authorisation through the actual accounts, native
+provider continuity and Chris's independent native acceptance remain open.
+The source fixtures cover these contracts; they do not replace those journeys.
 
 ## Verification
 

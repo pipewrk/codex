@@ -150,8 +150,10 @@ directory and socket permissions stay in place. Other endpoints still require
 their existing resource-specific authority. Native homes stay private to owners.
 
 After review, publish the Codex adapter first through the existing immutable
-publisher. No native App Server or vendor desktop rebuild is needed. Release
-Communications with its reviewed unit change next. Its installer deliberately
+publisher. No native App Server or vendor desktop rebuild is needed. Publish
+Estate Operations and run its existing workforce reconciliation when the paired
+authority change is included. Release Communications with its reviewed unit
+change after the member authority and compatible broker are active. Its installer
 compares the installed unit; apply the reviewed source unit to the existing
 canonical systemd file before running it. The Communications guide records the
 exact source and destination.
@@ -183,8 +185,43 @@ Source qualification on 28 December 2026:
 - Earlier Atlas desktop delivery reached LOCALES and obtained its correlated
   reply. The native transport guide retains that evidence.
 
-The new automatic route still needs reviewed publication and real recipient
-claim/reply through each owner's connection. Chris's independent native
-acceptance remains open. The original Trix/Quip Dot round trips and estate
-mail qualification remain explicit acceptance items. Email routing does not
-establish a native task or chat binding.
+## Production publication and live acceptance
+
+The merged releases were published on 28 December 2026 through the existing
+release mechanisms. Times below are Singapore time.
+
+| Component | Published revision | Verified result |
+| --- | --- | --- |
+| Codex adapter | `909945c11e0120d50762a83d8dbb083fc599db3d` | Published at 10:19:16. Adapter qualification passed 200/200 tests and nine native synthetic-provider smoke scenarios. |
+| Estate Operations | `1ed48d05fdc3961cca67d7dd30640bf5e5755c89` | Workforce reconciliation completed at 10:21:19. All four existing estate member bindings were projected and their brokers are healthy. |
+| Communications | `233f804373f8e680da978f7999a64332e79600f5` | Published at 10:22:14. The MCP is healthy and both existing event inboxes retain their IDs and labels. |
+
+The installed native App Servers and vendor desktop binaries were preserved.
+The reviewed Communications socket group is active. No new CI workflow or
+worker was introduced.
+
+Both isolated event-route conversations completed: Trix to the actual Quip Dot
+and back, then Quip to the actual Trix Dot and back. Each recipient atomically
+claimed its exact message, sent a correlated reply and completed the final
+receipt. All four deliveries took one attempt. These are actual Dot event-route
+results; the new regular-chat route has its own acceptance below.
+
+Both estate aliases still resolve to their established Dotmail destinations.
+Native mail submissions confirm successful SMTP delivery to both destinations.
+Email replies remain outstanding. Trix's first submission failed and left a
+draft. An exact submission query confirmed it had not been accepted before a
+single successful retry. The draft and history were retained.
+
+The private operator receipt is
+`/srv/codex/release-evidence/909945c11e0120d50762a83d8dbb083fc599db3d-communications-acceptance.json`.
+It retains exact synthetic correlation IDs and native mail submission receipts.
+
+| Remaining acceptance | Next action |
+| --- | --- |
+| Regular-chat app catalogue | Refresh the existing Communications app. The installed Jason native connection still returned `Unknown tool` for `assistant_route` after publication, with zero model turns started. |
+| Automatic regular-chat delivery | Register each intended exact conversation after refresh. Verify claim, correlated reply and recipient completion through both independent native accounts. |
+| Chris's native Atlas account | Qualify the existing independent native connection. Quip's successful Dot event exchange does not substitute for this route. |
+| Estate email replies | Retain the original neutral mail checks and confirm replies in the sender's own mailbox. Do not infer a Dotmail polling interval from the estate notification timer. |
+
+Keep the owning TaskGraph work in review until these live acceptance items are
+recorded. Do not resend a native operation whose delivery is uncertain.
