@@ -429,7 +429,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         // Usage telemetry is best-effort readback, never an execution or
         // delivery prerequisite. Only the direct owner receives these counters.
         const usageTelemetry=r.binding?.id==='member-own'&&thread.path?await readNativeTurnUsage({path:thread.path,threadId:r.threadId,turnId:turn.id,ownerFingerprint:retainedOwner}):null;
-        return {turnId:anchorTurn.id,turnStatus:goalTurns??turn.status??'unknown',readback:'native_history_verified',executionEvidence,...(goalObservation??{}),...(usageTelemetry?{usageTelemetry}:{}),...(failureCode?{failureCode}:{}),output:turn.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
+        return {commissionMatched:anchorTurn.clientTurnId===r.requestId,turnId:anchorTurn.id,turnStatus:goalTurns??turn.status??'unknown',readback:'native_history_verified',executionEvidence,...(goalObservation??{}),...(usageTelemetry?{usageTelemetry}:{}),...(failureCode?{failureCode}:{}),output:turn.items?.filter(i=>i.type==='agentMessage'&&typeof i.text==='string').map(i=>i.text).join('\n').slice(0,64000)??''};
       });
     }
   });

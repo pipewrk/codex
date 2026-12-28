@@ -133,3 +133,17 @@ test('a context containing model turns is rejected before discovery',async()=>{
  await assert.rejects(f.client.route({inbox_id:'one'}),{code:'invalid_native_context'});
  assert.equal(f.calls.some(c=>c.method==='mcpServerStatus/list'),false);
 });
+
+test('progress can only call operations discovered on the original connected route',async()=>{
+ const tools=Object.fromEntries(['assistant_route','assistant_send','assistant_history'].map(method=>{
+  const name='office.'+method;
+  return [name,{name,_meta:{connector_id:method==='assistant_history'?'other':'original'}}];
+ }));
+ const f=fixture({catalogue:()=>({data:[{name:'codex_apps',tools}]})});
+ await f.client.assistant_send({message_id:'fixture'});
+ await assert.rejects(f.client.assistant_history({conversation_id:'fixture'}),/Missing connected operation/);
+ const called=f.calls.filter(x=>x.method==='mcpServer/tool/call');
+ assert.deepEqual(called.map(x=>x.args.tool),['office.assistant_send']);
+ assert.equal(f.calls.some(x=>x.method==='turn/start'),false);
+ await f.client.close();
+});

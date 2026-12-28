@@ -905,3 +905,40 @@ This candidate is not live production acceptance. Remaining work includes
 Goal-aware activity and steering on the actual current turn, recipient
 session propagation, interruption/blocked recovery fixtures, publication
 correlation, installed connector discovery, and a real authorised workload.
+
+### Owner-enrolled terminal progress
+
+This feature is disabled without a private `progress-routes` directory in the
+owner broker state directory. Only the non-peer broker observes it, alongside
+the existing native hook observer. Provision the directory as its owner with
+mode 0700 before startup. No route or permission follows from a worker brief.
+
+For an explicitly authorised notification, atomically publish a private
+0600 JSON file named after the exact accepted request UUID with suffix
+`.json`. Use the following fields from trusted sources.
+
+- `binding`: issuer, subject, host (native hostname), project (receipt projectId),
+  owner (workerEvidence.ownerFingerprint), request (requestId), thread (threadId),
+  anchor (turnId), epoch (owner's route revision), from (owner Codex inbox ID),
+  senderThread (its exact coordinator thread UUID), to (recipient inbox ID),
+  recipientKind (webhook or native_chatgpt) and conversation (direct conversation ID).
+  The worker and return inbox must refer to different threads. Both routes must
+  belong to the authenticated owner. Only one delivery is allowed per request.
+- `summary`: criterion, evidence, gap and decision. Supply approved, non-secret
+  plain text of up to 3,000 characters per field. Use private references for
+  details. Do not include raw commands, transcripts, credentials or model prose.
+
+The broker observes verified terminal evidence and new route files, including
+on restart. It checks the original native commissioning ID and owner before
+using the connected Communications operations. A Goal must be complete.
+Intermediate stops, ordinary progress, superseded requests and unrelated wakes
+are suppressed. A terminal turn does not establish acceptance.
+
+The private SQLite outbox reserves an ID before submission. On an uncertain
+send, inspect the same conversation and preserve the reservation. Never
+substitute a new ID. After the recipient's correlated final reply is completed,
+atomically republish the identical route file to reconcile history without
+another send. A restart also reconciles enrolled requests. There is no polling
+loop. Missing history can leave a reservation pending for operator review.
+Revoke an enrolment by withdrawing the route file. Preserve outbox state
+through release and rollback. Do not enrol a production recipient for tests.

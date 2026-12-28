@@ -6,7 +6,7 @@ import {NativeChatError, openControl} from './rpc.mjs';
 // App namespaces are chosen by each owner's connection. Resolve the advertised
 // operation in that same native context; a display name is not an identity.
 async function discoverRouteTool(control, threadId) {
-  const candidates = new Set();
+  const candidates = new Map(), tools = new Map();
   const cursors = new Set();
   let cursor;
   do {
@@ -24,9 +24,12 @@ async function discoverRouteTool(control, threadId) {
       }
       for (const [name, tool] of Object.entries(server.tools ?? {})) {
         const connector = tool?._meta?.connector_id ?? tool?._meta?.connectorId;
-        if (name.endsWith('.assistant_route') && tool?.name === name
+        if (tool?.name === name
           && typeof connector === 'string' && connector
-          && tool._meta?._codex_apps?.synthetic_link !== true) candidates.add(name);
+          && tool._meta?._codex_apps?.synthetic_link !== true) {
+          tools.set(name,connector);
+          if(name.endsWith('.assistant_route')) candidates.set(name,connector);
+        }
       }
     }
     cursor = page.nextCursor;
@@ -39,7 +42,13 @@ async function discoverRouteTool(control, threadId) {
     throw new NativeChatError(candidates.size ? 'communications_connection_ambiguous' : 'communications_connection_unavailable',
       'One connected Communications route operation is required.');
   }
-  return [...candidates][0];
+  const [[name,id]] = candidates;
+  const catalogue = {route:name};
+  for(const method of ['assistant_send','assistant_history']){
+    const advertised = name.replace(/assistant_route$/,method);
+    if(tools.get(advertised)===id) catalogue[method]=advertised;
+  }
+  return catalogue;
 }
 
 // Reuse the owner's native hosted MCP connection. Native ChatGPT owns its
@@ -82,13 +91,14 @@ export function createOwnCommunications({
     })();
     try { return await opening; } finally { opening = undefined; }
   };
-  return {
-    async route(args) {
+  async function invoke(method,args) {
       const value = await open();
       try {
+        const tool = value.routeTool[method];
+        if(!tool)throw new NativeChatError('communications_connection_unavailable','Missing connected operation.');
         const result = await value.control.request('mcpServer/tool/call', {
           threadId: value.threadId, server: 'codex_apps',
-          tool: value.routeTool, arguments: args
+          tool, arguments: args
         });
         if (result?.isError || !result?.structuredContent) {
           throw new NativeChatError('communications_authorisation_unavailable', 'The owner Communications connection is unavailable.');
@@ -100,7 +110,11 @@ export function createOwnCommunications({
         discard(value);
         throw error;
       }
-    },
+  }
+  return {
+    route:args=>invoke('route',args),
+    assistant_send:args=>invoke('assistant_send',args),
+    assistant_history:args=>invoke('assistant_history',args),
     async close() {
       const value = connection ?? (opening ? await opening.catch(() => null) : null);
       if (!value) return;
