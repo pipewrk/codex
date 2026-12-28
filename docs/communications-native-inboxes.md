@@ -44,9 +44,23 @@ after native destination discovery.
 
 ## Existing accounts and authorisation
 
-The broker uses the installed App Server's `mcpServer/tool/call` method against
-`codex_apps` and `telegram_chatgpt.assistant_route`. The platform selects that
-owner's existing connector and maintains its OAuth grant. No access token,
+The broker discovers the connected `assistant_route` operation through the
+installed App Server's `mcpServerStatus/list`, scoped to `codex_apps` and the
+same empty owner-native context. The namespace belongs to that owner's app
+connection: for example, `telegram_chatgpt.assistant_route` and
+`realtasia_telegram.assistant_route` are both valid names for this service.
+
+Discovery follows the native catalogue's pagination and uses connected
+connector metadata. Synthetic links and other MCP servers are excluded. A
+missing, incomplete or ambiguous catalogue fails explicitly before route
+access. The broker calls the one advertised operation through
+`mcpServer/tool/call`; it never guesses a namespace or copies another owner's
+connector identifier. Discovery runs once per connection and is reused for
+subsequent route checks. There is no catalogue polling.
+
+The platform selects the owner's existing connection and maintains its OAuth
+grant. Native home validation and the broker's issuer, subject, exact inbox,
+message and destination checks still apply to every operation. No access token,
 refresh token or ChatGPT cookie moves into the Communications native inbox row.
 
 One empty ephemeral native context is reused by each broker for these read-only
@@ -158,10 +172,12 @@ compares the installed unit; apply the reviewed source unit to the existing
 canonical systemd file before running it. The Communications guide records the
 exact source and destination.
 
-Refresh the existing Communications app for each owner. Register a regular
-conversation from that conversation. An older native catalogue leaves the
-registration pending; repeat the same registration after refresh. Restart only
-the relevant MCP gateway if an observed stale gateway requires it.
+Connect and authorise the existing Communications app under each owner.
+Register a regular conversation from that conversation. Refresh the app only
+when its route operation is absent from the native catalogue. Different
+account-specific namespaces are resolved by the broker. A pending registration
+is retried with the same destination after its actual cause is repaired.
+Restart only the relevant MCP gateway if an observed stale gateway requires it.
 
 Keep private state and receipt journals. The migration adds two columns to the
 existing inbox table. Older code does not understand native rows and may
@@ -218,10 +234,52 @@ It retains exact synthetic correlation IDs and native mail submission receipts.
 
 | Remaining acceptance | Next action |
 | --- | --- |
-| Regular-chat app catalogue | Refresh the existing Communications app. The installed Jason native connection still returned `Unknown tool` for `assistant_route` after publication, with zero model turns started. |
-| Automatic regular-chat delivery | Register each intended exact conversation after refresh. Verify claim, correlated reply and recipient completion through both independent native accounts. |
-| Chris's native Atlas account | Qualify the existing independent native connection. Quip's successful Dot event exchange does not substitute for this route. |
+| Regular-chat app catalogue | Publish the reviewed owner-local discovery correction described below. Both actual catalogues contain the route operation; their namespaces differ. |
+| Automatic regular-chat delivery | Revalidate Spencer's same pending route after the correction. Verify exact claim, correlated reply and recipient completion in both Spencer/Quip directions. |
+| Chris's native Atlas account | Candidate validation reaches his exact existing Spencer chat through his own account. Production activation and recipient claim/reply remain open. |
 | Estate email replies | Retain the original neutral mail checks and confirm replies in the sender's own mailbox. Do not infer a Dotmail polling interval from the estate notification timer. |
 
 Keep the owning TaskGraph work in review until these live acceptance items are
 recorded. Do not resend a native operation whose delivery is uncertain.
+
+## Account-specific tool discovery correction
+
+28 December 2026 source qualification. Spencer's existing registration used
+the correct `assistant_register` operation. The live broker failed before
+desktop access because it requested `telegram_chatgpt.assistant_route` from
+Chris's connection, which exposes `realtasia_telegram.assistant_route`.
+Native RPC returned `Unknown tool`; Communications surfaced the generic
+`native_transport_unavailable` status. The current connector catalogue already
+contained the route operation, so refreshing it again would not repair the
+hard-coded name.
+
+The candidate discovers the owner-local operation in its existing native
+context. Focused route discovery and broker tests pass **24/24**. They cover both
+observed namespaces, concurrent connection reuse, pagination, refreshed aliases,
+missing and ambiguous routes, native authorisation failure, same-owner distinct
+inboxes, independent subjects, exact destinations, retained receipts and
+uncertain-delivery fencing.
+
+The candidate was also loaded into two short-lived Atlas validation processes
+under the actual Jason and Chris Unix bindings. Each used the installed
+production delivery implementation and its own existing native connection.
+Both validated their exact registered ChatGPT destinations. Chris's registration
+remained pending; Jason's remained active. Each context was unsubscribed and
+closed. This check created no inference turn, message, subscription or receipt
+reservation, and it did not promote the candidate to production.
+
+Private exact-ID evidence is retained at
+`/srv/codex/release-evidence/communications-owner-discovery-20261228.json`.
+The candidate module SHA-256 is
+`2ca7fc2996a9abee3b5631e22cbf544fff9dd8dda0bccc32d14a78867b75f789`.
+
+After review and adapter publication, repeat `assistant_register` from the
+same existing Spencer conversation under Chris. Keep the same inbox label and
+chat UUID. The existing pending row must become delivery-ready with its original
+inbox ID. Then complete the two isolated Spencer/Quip round trips using exact
+claims and correlated responses.
+
+Regular conversations use `assistant_register`. Trix and Quip retain their
+working native event subscriptions. No experimental public enrolment tool is
+needed for this correction. The separate Codex read/send/receipt tools remain
+the supported direct native-chat operations; they are not inbox registration.

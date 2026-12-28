@@ -2,6 +2,46 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {NativeChatError, openControl} from './rpc.mjs';
 
+
+// App namespaces are chosen by each owner's connection. Resolve the advertised
+// operation in that same native context; a display name is not an identity.
+async function discoverRouteTool(control, threadId) {
+  const candidates = new Set();
+  const cursors = new Set();
+  let cursor;
+  do {
+    const page = await control.request('mcpServerStatus/list', {
+      threadId, serverName: 'codex_apps', detail: 'toolsAndAuthOnly',
+      ...(cursor ? {cursor} : {})
+    });
+    if (!Array.isArray(page?.data)) {
+      throw new NativeChatError('communications_discovery_unavailable', 'The owner Communications catalogue is unavailable.');
+    }
+    for (const server of page.data) {
+      if (server.name !== 'codex_apps') continue;
+      if (server.toolsError) {
+        throw new NativeChatError('communications_discovery_unavailable', 'The owner Communications catalogue is incomplete.');
+      }
+      for (const [name, tool] of Object.entries(server.tools ?? {})) {
+        const connector = tool?._meta?.connector_id ?? tool?._meta?.connectorId;
+        if (name.endsWith('.assistant_route') && tool?.name === name
+          && typeof connector === 'string' && connector
+          && tool._meta?._codex_apps?.synthetic_link !== true) candidates.add(name);
+      }
+    }
+    cursor = page.nextCursor;
+    if (cursor != null && (typeof cursor !== 'string' || !cursor || cursors.has(cursor))) {
+      throw new NativeChatError('communications_discovery_unavailable', 'The owner Communications catalogue is incomplete.');
+    }
+    if (cursor) cursors.add(cursor);
+  } while (cursor);
+  if (candidates.size !== 1) {
+    throw new NativeChatError(candidates.size ? 'communications_connection_ambiguous' : 'communications_connection_unavailable',
+      'One connected Communications route operation is required.');
+  }
+  return [...candidates][0];
+}
+
 // Reuse the owner's native hosted MCP connection. Native ChatGPT owns its
 // credentials, grant renewal and connector selection. This context has no turns.
 export function createOwnCommunications({
@@ -31,9 +71,11 @@ export function createOwnCommunications({
         if (typeof threadId !== 'string' || !threadId || started.thread.ephemeral !== true || started.thread.turns?.length) {
           throw new NativeChatError('invalid_native_context', 'An empty native context is required.');
         }
-        connection = {control, threadId};
+        const routeTool = await discoverRouteTool(control, threadId);
+        connection = {control, threadId, routeTool};
         return connection;
       } catch (error) {
+        if (threadId) try { await control.request('thread/unsubscribe', {threadId}); } catch {}
         control?.close();
         throw error;
       }
@@ -46,7 +88,7 @@ export function createOwnCommunications({
       try {
         const result = await value.control.request('mcpServer/tool/call', {
           threadId: value.threadId, server: 'codex_apps',
-          tool: 'telegram_chatgpt.assistant_route', arguments: args
+          tool: value.routeTool, arguments: args
         });
         if (result?.isError || !result?.structuredContent) {
           throw new NativeChatError('communications_authorisation_unavailable', 'The owner Communications connection is unavailable.');

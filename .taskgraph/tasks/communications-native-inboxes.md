@@ -11,10 +11,11 @@ decision_dependencies: []
 conflicts_with: []
 updated_at: "2026-12-28"
 review_links:
+  - https://github.com/pipewrk/codex/pull/8
   - https://github.com/pipewrk/codex/pull/5
   - https://github.com/theGeekist/atlas-communications/pull/8
 on_merge: manual
-remaining_work: "Refresh each owner's existing Communications app, register the intended exact regular-chat destination and verify real recipient claim/reply through both independent native accounts. Chris's native Atlas acceptance and email replies remain open. Publication, original Trix/Quip Dot round trips and both alias SMTP deliveries are complete. Preserve the original inboxes, drafts, journals and uncertain operation IDs."
+remaining_work: "Review and publish the owner-local Communications tool-discovery correction, then revalidate Spencer's existing pending route from its exact conversation and complete both Spencer/Quip round trips. The candidate validates the actual Jason and Chris native destinations. Initial route publication, Trix/Quip Dot round trips and both alias SMTP deliveries are complete; email replies remain separate acceptance. Preserve existing inboxes, drafts, journals and uncertain operation IDs."
 ---
 
 # communications-native-inboxes: Deliver Communications inbox messages to each owner's existing ChatGPT conversations
@@ -104,12 +105,32 @@ catalogue still needs refresh, and email replies remain outstanding. Exact
 correlation and mail submission evidence is retained in the private release
 receipt linked by docs/communications-native-inboxes.md.
 
+28 December 2026, independent account correction: Spencer used the correct
+assistant_register operation. Chris's native catalogue exposes
+realtasia_telegram.assistant_route while the installed broker hard-codes
+telegram_chatgpt.assistant_route. The native Unknown tool failure happens before
+desktop access. Added discovery within the same empty owner-native context,
+with one cached operation per connection and no polling or operation replay.
+Focused discovery and broker tests pass 24/24.
+
+Candidate module SHA-256
+2ca7fc2996a9abee3b5631e22cbf544fff9dd8dda0bccc32d14a78867b75f789
+validated both actual Atlas accounts through the installed production delivery
+implementation and canonical identity policy. Chris's exact existing Spencer
+chat validated while the inbox remained pending. Jason's existing coordinator
+chat validated while its inbox remained active. No messages, inference turns,
+new subscriptions or production promotion occurred. Exact private evidence:
+ /srv/codex/release-evidence/communications-owner-discovery-20261228.json.
+
 ## Handoff
 
-Publication is complete. Refresh the existing Communications app for each
-owner, then register each intended exact regular-chat conversation through the
-supported operation. The native connection still returned Unknown tool for
-assistant_route after publication, so no new registration has been claimed.
+The initial route publication is complete. Review and publish the owner-local
+tool-discovery correction before revalidating Spencer's existing pending route.
+The actual candidate validates both Jason's and Chris's exact destinations.
+Spencer's namespace differs from the old hard-coded broker name; the current
+native catalogue already contains the required tool. Repeat registration once
+from his existing conversation after publication, then verify both isolated
+Spencer/Quip round trips. Do not create a replacement inbox.
 
 Keep TaskGraph completion manual until independent native recipient claim/reply
 is recorded. Both Trix/Quip Dot event round trips and both alias SMTP deliveries
