@@ -1,3 +1,4 @@
+import {createWorkerProgress} from './worker-progress.mjs';
 import {createFederatedProjects,estateRepositoryPolicy} from './federated-projects.mjs';
 import {createMemberChat,memberChatNames} from './member-chat.mjs';
 import {readNativeContext} from './native-context-reader.mjs';
@@ -39,6 +40,11 @@ if(process.argv[2]==='--probe') {
     hookObserver=await createMemberHookObserver({directory:join(process.env.STATE_DIRECTORY,'native-hook-hints'),store,worker:workerFactory({withRpc:openOwnRpc({respondToApprovals:false})}),issuer,subject,isCurrent,onError:message=>console.warn(message)});
     console.log('Native hook observer ready');
   }catch(e){if(e.code!=='ENOENT')console.warn('Native hook observer unavailable')}
+  if(hookObserver&&!process.env.CODEX_MEMBER_PEER)try{
+    await createWorkerProgress({directory:process.env.STATE_DIRECTORY,issuer,subject,store,observer:hookObserver,
+      worker:workerFactory({withRpc:openOwnRpc({respondToApprovals:false})}),isCurrent,onError:message=>console.warn(message)});
+    console.log('Owner worker progress ready');
+  }catch(e){if(e.code!=='ENOENT')console.warn('Owner worker progress unavailable')}
   const nativePermissionProfile=process.env.CODEX_MEMBER_EXECUTION_PROFILE??(federation?':danger-full-access':defaultNativeExecutionProfile);
   const work=store?createDirectMemberWork({issuer,subject,memberName:member.username,isCurrent,store,hookObserver,nativePermissionProfile,worker:workerFactory({nativePermissionProfile})}):null;
   console.log('Native member execution profile: '+nativePermissionProfile);
