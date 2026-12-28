@@ -51,7 +51,7 @@ if(process.argv[2]==='--probe') {
       if(caller.runner||runnerNativeOps.has(request.name))return runner&&caller.runner&&runnerNativeOps.has(request.name)?runner.callTool(caller,request):{structuredContent:{status:'not_authorised'},content:[{type:'text',text:'Not authorised'}],isError:true};
       if(memberChatNames.has(request.name))return chat?chat.callTool(caller,request):{structuredContent:{status:'native_chat_unavailable'},isError:true};
       if(memberActivityNames.has(request.name))return activity?activity.callTool(caller,request):{structuredContent:{status:'not_authorised'},isError:true};
-      const result=await (work&&['member_projects','member_project_context','member_commission','member_resume','member_result'].includes(request.name)?work.callTool(caller,request):runtime.callTool(caller,request));
+      const result=await (work&&['member_projects','member_capabilities','member_project_context','member_commission','member_resume','member_result'].includes(request.name)?work.callTool(caller,request):runtime.callTool(caller,request));
       // Service governance is read under this member's own Unix identity, not
       // from ingress or another worker. Never append to unauthorised results.
       if(!process.env.CODEX_MEMBER_PEER&&!result.isError&&['runtime_status','member_projects'].includes(request.name)&&isCurrent()){

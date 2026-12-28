@@ -6,6 +6,22 @@ The existing Pocket ID resource uses its exact delegated scope
 credential-free ingress verifies the bearer and current workforce membership.
 Each per-member broker independently verifies the original token and subject.
 
+## Direct worker selection
+
+Use `member_capabilities` with the intended hostId to see that owner's visible
+native models, supported efforts, execution profile and CLI names observed
+in the broker PATH. CLI visibility cannot establish credentials or capacity.
+
+For a direct owner commission, optionally supply both `model` and `effort`
+on `member_commission`, for example `gpt-6-luna` and `high` where listed.
+Omit both to use native defaults on a new thread or inherit selection on a
+continuation. A changed pair conflicts with replay of the same request ID.
+Pending resume retains the selection. The broker checks current catalogue
+membership and verifies the effective settings before submitting inference.
+Compare `requestedModel` and `effectiveModel` on the receipt when present.
+An unsupported pair or a native mismatch stops submission. These controls
+do not alter account placement, delegated session grants or permissions.
+
 ## Regular ChatGPT conversations
 
 The [native ChatGPT transport](chatgpt/README.md) adds owner-local read, send

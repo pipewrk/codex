@@ -21,7 +21,7 @@ async function startLockHolder(directory,requestId){
  }
  child.kill('SIGKILL');throw Error('lock holder did not acquire the kernel lock');
 }
-async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placement=false,lostReply=false,historyMode='match',nativePermissionProfile=':workspace',staleResumeProfile=false,denySettings=false}={}){
+async function fixture(t,{modelMismatch=false,allowed=true,change=false,scopeMismatch=false,placement=false,lostReply=false,historyMode='match',nativePermissionProfile=':workspace',staleResumeProfile=false,denySettings=false}={}){
  const dir=await mkdtemp(join(tmpdir(),'member-work-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const store=createMemberReceiptStore(dir),threadId=randomUUID(),turnId=randomUUID(),calls=[];
  let identity='account-a',userId='user-a',entitled=allowed,submitted=null,profile=null,prompt=null,resumed=false;
@@ -30,6 +30,7 @@ async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placemen
  const rpc=async(method,params)=>{
   calls.push(method);
   switch(method){
+   case 'model/list':return params.cursor?{data:[{model:'gpt-6-luna',displayName:'Luna',supportedReasoningEfforts:[{reasoningEffort:'high'}]}]}:{nextCursor:'page2',data:[{hidden:true,model:'private'}]};
    case 'account/read':return {account:{type:'chatgpt'},userId};
    case 'account/rateLimits/read':if(params.threadId&&submitted&&!resumed)throw Error('thread not found: cold thread');return {accountId:identity,ordinaryUsageAllowed:entitled,rateLimits:{spendControlReached:false}};
    case 'project/list':return {data:[{id:'p',name:'Project',roots:[{path:roots[0]}]}]};
@@ -37,8 +38,8 @@ async function fixture(t,{allowed=true,change=false,scopeMismatch=false,placemen
    case 'thread/goal/get':return {goal:null};
    case 'thread/settings/update':if(denySettings)throw Error('managed policy denied');profile=params.permissions;staleResumeProfile=false;return {};
    case 'thread/resume':resumed=true;assert.equal(params.threadId,threadId);
-   case 'thread/start':assert.equal(params.approvalsReviewer,'auto_review');assert.equal(params.approvalPolicy,params.permissions===':workspace'?'on-request':'never');profile=resumed&&staleResumeProfile?':workspace':params.permissions;if(change)identity='account-b';return {thread:{id:threadId,projectId:'p'},cwd:roots[0],modelProvider:'openai',activePermissionProfile:{id:scopeMismatch?':read-only':profile},approvalPolicy:params.approvalPolicy,approvalsReviewer:params.approvalsReviewer,sandbox:profile===':danger-full-access'?{type:'dangerFullAccess'}:profile===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:roots};
-   case 'turn/start':{submitted=params.clientUserMessageId;prompt=params.input[0].text;const id=history.length?randomUUID():turnId;history.unshift({id,clientTurnId:submitted,status:'completed',items:[{type:'agentMessage',text:'audit result'},{type:'commandExecution',exitCode:0}]});if(lostReply)throw Error('lost submission response');return {turn:{id}};}
+   case 'thread/start':assert.equal(params.approvalsReviewer,'auto_review');assert.equal(params.approvalPolicy,params.permissions===':workspace'?'on-request':'never');profile=resumed&&staleResumeProfile?':workspace':params.permissions;if(change)identity='account-b';return {model:modelMismatch?'different':params.model,reasoningEffort:params.config?.model_reasoning_effort,thread:{id:threadId,projectId:'p'},cwd:roots[0],modelProvider:'openai',activePermissionProfile:{id:scopeMismatch?':read-only':profile},approvalPolicy:params.approvalPolicy,approvalsReviewer:params.approvalsReviewer,sandbox:profile===':danger-full-access'?{type:'dangerFullAccess'}:profile===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:roots};
+   case 'turn/start':{if(params.model){assert.equal(params.model,'gpt-6-luna');assert.equal(params.effort,'high')}submitted=params.clientUserMessageId;prompt=params.input[0].text;const id=history.length?randomUUID():turnId;history.unshift({id,clientTurnId:submitted,status:'completed',items:[{type:'agentMessage',text:'audit result'},{type:'commandExecution',exitCode:0}]});if(lostReply)throw Error('lost submission response');return {turn:{id}};}
    case 'thread/read':return {thread:{id:threadId,projectId:'p',status:{type:'notLoaded'}}};
    case 'thread/turns/list':{
     const turn=history[0];
@@ -314,6 +315,7 @@ test('restart leaves contradictory matching temporary thread receipts explicitly
 
 test('continue same native thread with inherited account and mode, pending capacity and immutable predecessor',async t=>{
  const f=await fixture(t);f.args.executionMode='implement';
+ Object.assign(f.args,{model:'gpt-6-luna',effort:'high'});
  const original=(await f.commission()).structuredContent;
  const args={projectId:f.args.projectId,requestId:randomUUID(),continueFrom:f.args.requestId,brief:'Finish the actual implementation'};
  const invoke=(a)=>f.work.callTool(caller,{name:'member_commission',arguments:a});
@@ -326,6 +328,8 @@ test('continue same native thread with inherited account and mode, pending capac
  assert.equal(accepted.status,'accepted');assert.equal(accepted.threadId,original.threadId);assert.notEqual(accepted.turnId,original.turnId);assert.equal(accepted.executionMode,'implement');assert.deepEqual(accepted.executor,original.executor);
  assert.equal((await invoke(args)).structuredContent.turnId,accepted.turnId);
  assert.equal(f.calls.filter(c=>c==='thread/start').length,1);assert.equal(f.calls.filter(c=>c==='thread/resume').length,1);assert.equal(f.calls.filter(c=>c==='turn/start').length,2);
+ assert.deepEqual(accepted.effectiveModel,{model:'gpt-6-luna',effort:'high'});
+ assert.deepEqual(accepted.requestedModel,original.requestedModel);
  assert.match(f.prompt(),/Continue the same assignment/);
  const observed=(await f.work.callTool(caller,{name:'member_result',arguments:{requestId:args.requestId}})).structuredContent;
  assert.equal(observed.deliveryStatus,'needs_review');assert.equal(observed.executionEvidence.successfulCommands,1);
@@ -445,4 +449,38 @@ test('ordinary continuation follows an existing owner-local successor on the sam
  assert.equal(second.status,'accepted',JSON.stringify(second));assert.equal(second.threadId,parent.threadId);assert.notEqual(second.turnId,first.turnId);
  assert.equal(f.calls.filter(c=>c==='thread/start').length,1);assert.equal(f.calls.filter(c=>c==='turn/start').length,3);
  assert.equal((await f.store.read(first.requestId)).nextRequestId,second.requestId);
+});
+
+test('owner capabilities, explicit settings, replay conflicts and pending resume',async t=>{
+ const f=await fixture(t,{allowed:false});
+ const caps=(await f.work.callTool(caller,{name:'member_capabilities',arguments:{}})).structuredContent;
+ assert.deepEqual(caps.models.map(m=>m.name),['Luna']);
+ assert.ok(caps.hostTools.includes('node'));
+ const selection={model:'gpt-6-luna',effort:'high'};
+ Object.assign(f.args,selection);
+ assert.equal((await f.commission()).structuredContent.status,'pending');
+ f.restoreAllowance();
+ const accepted=(await f.resume()).structuredContent;
+ assert.equal(accepted.status,'accepted');
+ assert.deepEqual(accepted.requestedModel,selection);
+ assert.deepEqual(accepted.effectiveModel,selection);
+ assert.match(f.prompt(),/Avoid recursive AGENTS/);
+ f.args.effort='low';
+ assert.equal((await f.commission()).structuredContent.status,'request_conflict');
+ assert.equal(f.calls.filter(x=>x==='turn/start').length,1);
+});
+
+test('invalid, unavailable and silently substituted models cannot start inference',async t=>{
+ const f=await fixture(t,{modelMismatch:true});
+ f.args.model='gpt-6-luna';
+ assert.equal((await f.commission()).structuredContent.status,'invalid_request');
+ f.args.effort='unknown';
+ assert.equal((await f.commission()).structuredContent.status,'unsupported_model_selection');
+ assert.ok(!f.calls.includes('thread/start'));
+ f.args.requestId=randomUUID();
+ f.args.effort='high';
+ const out=(await f.commission()).structuredContent;
+ assert.equal(out.status,'effective_model_mismatch');
+ assert.equal(out.effectiveModel.model,'different');
+ assert.ok(!f.calls.includes('turn/start'));
 });
