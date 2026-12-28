@@ -79,6 +79,58 @@ An owner needs a usable native Atlas account for this route. A valid
 Communications conversation grant continues to permit the existing messaging
 and event interfaces independently of Codex project registration.
 
+## Native Codex worker conversations
+
+A native Codex thread has its own inbox destination type, `native_codex`. It is
+not a regular ChatGPT conversation and must not be sent through the ChatGPT
+desktop. Use the connected Communications MCP under the existing thread owner's
+Pocket ID identity:
+
+```json
+{"inbox":"Estate Work Reuse","thread_id":"01a2bda1-f24d-74f1-b808-171719df17c3"}
+```
+
+This is the exact, existing worker thread. Registration performs read-only
+owner-local App Server validation and leaves its turns untouched. A prior
+**pending** registration against that same destination using `chat_id` is
+converted in place to `native_codex`, keeping the original inbox ID, label and
+message history. An active ChatGPT route cannot silently change kind. Existing
+ChatGPT clients continue using `chat_id`.
+
+The Codex member broker validates the current Unix account, existing ChatGPT
+inference-account binding and exact non-ephemeral native thread using its own
+App Server. No impersonation, cross-owner connection or project enrolment is
+introduced. A new worker-message delivery calls native `turn/start` on the
+**same existing thread**, using the stable Communications operation ID as
+`clientUserMessageId` and `communications-inbox` as the turn trigger. Native
+permissions, workspace, provider admission, approval and available capacity
+remain the thread's own. An existing active turn receives input under native
+turn semantics; an idle thread may start one model turn. No new thread or
+alternate executor is commissioned. Correspondence grants no execution
+permissions and cannot override a paused assignment's owner instructions.
+
+The message contains only the three opaque inbox/message/conversation IDs and
+directions to perform the normal `assistant_claim`. The sender's message body
+remains in Communications. The worker can also originate `assistant_send`
+with its exact owned worker inbox to Trix, Quip or another enrolled recipient.
+Recipient claims, correlated replies and final completion remain in the shared
+Communications journal. Native turn submission is not recipient acknowledgement.
+
+As with ChatGPT desktop delivery, the broker records a durable operation
+reservation before sending. A confirmed `turn/start` returns a submitted
+receipt containing the native turn ID. A disconnected or ambiguous submission
+remains uncertain across restart; `assistant_reconcile` inspects the original
+receipt without starting a turn or replaying the message. If a Codex thread
+is unavailable or its account changes, registration remains pending rather
+than substituting another worker. The original pending inbox is preserved.
+
+Production release order: publish the reviewed Codex adapter first, then the
+paired Communications MCP revision through their existing immutable release
+paths. Real acceptance requires the original Estate Work Reuse inbox to become
+active and that exact worker to send a correlated status update to Trix, with
+the recipient's claim and completion recorded. Source fixtures alone cannot
+establish that result.
+
 ## Inbox lifecycle
 
 | Tool | Purpose |

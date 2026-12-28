@@ -170,3 +170,51 @@ test('receipt-only inspection retains an uncertain native reservation without di
  assert.equal((await f.delivery.execute({...f.envelope,operation:'receipt'})).native_state,'uncertain');
  assert.equal(f.calls.some(c=>c[0]==='runtime'),false);
 });
+
+test('Codex routes validate and submit through the owner-native worker without opening the ChatGPT desktop',async t=>{
+ const f=await fixture(t);
+ f.route.delivery_kind='native_codex';
+ f.route.thread_id=f.route.chat_id;
+ delete f.route.chat_id;
+ const calls=f.calls;
+ const delivery=createCommunicationsDelivery({...f.options,
+  ensureRuntime:async()=>{throw Error('desktop must not start')},
+  openClient:async()=>{throw Error('ChatGPT desktop must not open')},
+  openCodexClient:async({assertCurrent})=>({
+   read:async id=>{await assertCurrent();calls.push(['codex-read',id]);return {thread:{id,status:{type:'idle'}}}},
+   send:async input=>{
+    await assertCurrent();calls.push(['codex-send',input]);
+    const store=f.openStore();
+    try{store.reserve(input);const value={status:'submitted',operationId:input.operationId,threadId:input.threadId,turnId:ids.chris};store.submitted(input.operationId,value);return value}finally{store.close()}
+   },close:async()=>{}
+  })
+ });
+ const ready=await delivery.execute({operation:'validate',subject:'jason',inbox_id:f.route.inbox_id});
+ assert.equal(ready.status,'validated');assert.equal(ready.thread_id,ids.jason);
+ assert.equal(calls.some(x=>x[0]==='codex-send'),false);
+ const sent=await delivery.execute(f.envelope);
+ assert.equal(sent.status,'submitted');
+ assert.equal(sent.delivery_kind,'native_codex');
+ assert.equal(sent.thread_id,ids.jason);
+ assert.equal(calls.find(x=>x[0]==='codex-send')?.[1].threadId,ids.jason);
+ f.route.message.state='claimed';
+ const duplicate=await delivery.execute(f.envelope);
+ assert.equal(duplicate.duplicate,true);
+ assert.equal(calls.filter(x=>x[0]==='codex-send').length,1);
+ const receipt=await delivery.execute({...f.envelope,operation:'receipt'});
+ assert.equal(receipt.native_state,'submitted');
+});
+test('Codex-route owner, target and transport cannot change between validation and dispatch',async t=>{
+ const f=await fixture(t);
+ f.route.delivery_kind='native_codex';
+ f.route.thread_id=f.route.chat_id;
+ delete f.route.chat_id;
+ const delivery=createCommunicationsDelivery({...f.options,
+  openCodexClient:async({assertCurrent})=>({
+   read:async id=>{f.route.thread_id=ids.chris;await assertCurrent();return {thread:{id}}},
+   send:async()=>{throw Error('must not send')},close:async()=>{}
+  })
+ });
+ await assert.rejects(delivery.execute({operation:'validate',subject:'jason',inbox_id:f.route.inbox_id}),{code:'route_changed'});
+ assert.equal(f.calls.some(x=>x[0]==='runtime'),false);
+});
