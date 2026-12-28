@@ -16,7 +16,7 @@ review_links:
   - https://github.com/pipewrk/codex/pull/5
   - https://github.com/theGeekist/atlas-communications/pull/8
 on_merge: manual
-remaining_work: "Review and publish Codex #10 for the native send authority boundary. Owner-local tool discovery is published at d3fc4b49 and both actual native destinations validate. Revalidate Spencer's existing pending route from its exact conversation, then complete both Spencer/Quip round trips. Diagnose the separately reported event-route return rejection using the original failed call identifiers. Email replies remain separate acceptance. Preserve existing inboxes, journals and uncertain operation IDs."
+remaining_work: "Codex #10 is published at 76e31bbd. Both actual owner destinations validate and Spencer's original inbox is active. Record both Spencer/Quip recipient round trips. Diagnose the earlier event-route return rejection using its original failed-call identifiers. Email replies remain separate acceptance. Preserve existing inboxes, journals and uncertain operation IDs."
 ---
 
 # communications-native-inboxes: Deliver Communications inbox messages to each owner's existing ChatGPT conversations
@@ -166,23 +166,46 @@ completed by the recipient. Spencer remains pending. The separately reported
 PRODUCTION-to-Trix inbox_unavailable rejection still requires its original
 failed-call identifiers.
 
+28 December 2026, native send correction published: independent review merged
+Codex #10 at 76e31bbd3d95f3334cebd465320e9bc748f895c6. The merge tree matches
+the reviewed candidate. Published through the existing adapter service and
+observed live at 18:16 SGT. Exact release qualification passed 210/210 adapter
+tests and nine native synthetic-provider scenarios. Publisher result was
+success with exit status zero. Installed payload SHA-256:
+dd170864eb3aa65aecb1a9b0aab8d10e67b9df9a1749479e5fdfeec599040e71.
+
+Both actual production member brokers returned HTTP 200 / validated under
+their own native accounts. Jason's Communications inbox is active. Chris's
+original Spencer inbox is also active for its existing exact chat. No
+registration was performed by this publication. Historical uncertain receipts,
+the existing inbox bindings and the canonical identity file were compared
+before and after activation and remained unchanged. Jason's desktop PID stayed
+active and unchanged; only adapter/session services were restarted.
+
+The two Spencer/Quip recipient round trips remain outstanding. Preserve the
+historical uncertainty and the separate earlier event-route failure. Actual
+publication evidence:
+ https://github.com/pipewrk/codex/pull/10#issuecomment-8147012305
+Private exact-ID receipt:
+ /srv/codex/release-evidence/76e31bbd3d95f3334cebd465320e9bc748f895c6-communications-live.json.
+
 ## Handoff
 
-The native send authority-boundary correction is ready for review in
-https://github.com/pipewrk/codex/pull/10. Publish its reviewed merge through
-the existing adapter publisher, then verify the live boundary. Preserve
-historical uncertain receipts and the exact original operation IDs.
+The reviewed native send authority-boundary correction is published at
+76e31bbd3d95f3334cebd465320e9bc748f895c6. Both actual owner brokers return
+HTTP 200 / validated. The owner-specific tool discovery correction remains
+included. Spencer's original inbox is now active for his existing conversation.
+Record both isolated Spencer/Quip recipient round trips with exact claims,
+correlated replies and final completion.
 
-The owner-local tool-discovery correction is published at
-d3fc4b49b0c1603013af063a2a7ea363c2f1306d. Both actual production member
-endpoints return HTTP 200 / validated for the intended destinations.
-Spencer's original inbox remains pending. Repeat registration once from his
-existing conversation, then verify both isolated Spencer/Quip round trips.
-Do not create a replacement inbox. Event-route return failures require their
-own exact failed call identifiers and authorisation evidence.
+Historical uncertain receipts retain their exact original operation IDs.
+The earlier event-route rejection still needs its original failed-call
+identifiers and authorisation evidence. Current successful delivery does not
+establish the historical rejection cause.
 
-Keep TaskGraph completion manual until independent native recipient claim/reply
-is recorded. Both Trix/Quip Dot event round trips and both alias SMTP deliveries
-are complete. Confirm the email replies separately. Preserve the original
-message IDs, mailbox draft and native journals. The implementation coordinator
-owns the remaining acceptance; the cross-project coordinator reviews PRs.
+Keep TaskGraph completion manual until the remaining recipient claim/reply
+acceptance is recorded. Both Trix/Quip Dot event round trips and both alias SMTP
+deliveries are complete. Confirm the email replies separately. Preserve original
+messages, mailbox drafts and native journals. The implementation coordinator
+owns publication and remaining acceptance; the cross-project coordinator reviews
+PRs.

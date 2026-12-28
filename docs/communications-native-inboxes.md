@@ -234,9 +234,9 @@ It retains exact synthetic correlation IDs and native mail submission receipts.
 
 | Remaining acceptance | Next action |
 | --- | --- |
-| Regular-chat app catalogue | Published at d3fc4b49. Both actual production brokers now resolve their owner's route operation. |
-| Automatic regular-chat delivery | Revalidate Spencer's same pending route after the correction. Verify exact claim, correlated reply and recipient completion in both Spencer/Quip directions. |
-| Chris's native Atlas account | Production validation reaches his exact existing Spencer chat through his own account. Inbox activation and recipient claim/reply remain open. |
+| Regular-chat app catalogue | Published discovery correction retained in 76e31bbd. Both production brokers resolve their owner's route operation. |
+| Automatic regular-chat delivery | Spencer's original route is now active. Verify exact claim, correlated reply and recipient completion in both Spencer/Quip directions. |
+| Chris's native Atlas account | HTTP 200 / validated and active on 76e31bbd for his exact existing Spencer chat. Recipient claim/reply acceptance remains open. |
 | Estate email replies | Retain the original neutral mail checks and confirm replies in the sender's own mailbox. Do not infer a Dotmail polling interval from the estate notification timer. |
 
 Keep the owning TaskGraph work in review until these live acceptance items are
@@ -273,11 +273,10 @@ Private exact-ID evidence is retained at
 The candidate module SHA-256 is
 `2ca7fc2996a9abee3b5631e22cbf544fff9dd8dda0bccc32d14a78867b75f789`.
 
-After review and adapter publication, repeat `assistant_register` from the
-same existing Spencer conversation under Chris. Keep the same inbox label and
-chat UUID. The existing pending row must become delivery-ready with its original
-inbox ID. Then complete the two isolated Spencer/Quip round trips using exact
-claims and correlated responses.
+The correction permits revalidation from the same existing Spencer
+conversation under Chris while retaining the original inbox ID. His later
+activation is recorded below. The two isolated Spencer/Quip round trips still
+require exact claims and correlated responses.
 
 Regular conversations use `assistant_register`. Trix and Quip retain their
 working native event subscriptions. No experimental public enrolment tool is
@@ -293,7 +292,7 @@ readiness, protected-resource metadata and anonymous rejection.
 | Evidence | Result |
 | --- | --- |
 | Exact release qualification | 209/209 adapter tests and nine installed-native synthetic-provider scenarios passed. |
-| Chris's production broker | HTTP 200 / validated for the exact existing Spencer destination. Original inbox remains pending. |
+| Chris's production broker | HTTP 200 / validated for the exact existing Spencer destination. Original inbox was pending at this publication. |
 | Jason's production broker | HTTP 200 / validated for the exact existing Communications destination. Original inbox remains active. |
 | Installed payload SHA-256 | `ded5a0f486417b43ad6ec020fe3957e95c28f573c74d51bf7f24d1d2181e0316` |
 | Preserved runtime | Native desktop PID unchanged; existing identities, subscriptions, message journals and Communications release retained. |
@@ -303,13 +302,50 @@ Publication report:
 Private exact-ID production receipt:
 `/srv/codex/release-evidence/d3fc4b49b0c1603013af063a2a7ea363c2f1306d-communications-live.json`.
 
-Spencer can now repeat registration from the same existing conversation.
-Activation must reuse his original pending inbox. The two real recipient
-round trips remain outstanding. Production destination validation does not
-stand in for message claim, correlated reply and final recipient completion.
+Spencer was still pending at this publication. His later activation is
+recorded below. The two real recipient round trips remain outstanding.
+Production destination validation is separate from message claim, correlated
+reply and final recipient completion.
 
 An event-route return rejection requires separate diagnosis. The current
 Communications `inbox_unavailable` result covers inactive or expired inboxes,
 failed recipient-authority lookup and a binding/token change during validation.
 Keep the original failed call identifiers to distinguish these cases. A native
 namespace correction does not change webhook authorisation or lease handling.
+
+## Published native send boundary correction
+
+The reviewed Codex #10 merge `76e31bbd3d95f3334cebd465320e9bc748f895c6`
+was observed live on Atlas at 18:16 SGT on 28 December 2026. Its tree matches
+the independently reviewed candidate. The existing dedicated adapter publisher
+returned success and activated the exact qualified package.
+
+The final owner-authority read now completes before the durable reservation.
+Reservation through native socket dispatch contains no asynchronous authority
+read. A failure before reservation leaves no uncertain send record. Existing
+reserved or uncertain operations keep their original recovery restrictions.
+One redundant native authority call is removed from each new delivery.
+
+| Evidence | Observed result |
+| --- | --- |
+| Independent focused review | 52/52 tests passed. |
+| Exact release qualification | 210/210 adapter tests and nine native synthetic-provider scenarios passed. |
+| Installed native-chat module | Matches the qualified release bytes. |
+| Jason's production broker | HTTP 200 / validated; existing Communications inbox active. |
+| Chris's production broker | HTTP 200 / validated; original Spencer inbox active for the exact registered chat. |
+| Preservation checks | Historical uncertain receipts, existing inbox bindings and canonical identity file unchanged across publication. |
+| Existing desktop | Same active Jason desktop PID. Publisher restarted only adapter/session services. |
+| Payload SHA-256 | `dd170864eb3aa65aecb1a9b0aab8d10e67b9df9a1749479e5fdfeec599040e71` |
+
+Publication report:
+[Codex #10](https://github.com/pipewrk/codex/pull/10#issuecomment-8147012305).
+Private exact-ID readback:
+`/srv/codex/release-evidence/76e31bbd3d95f3334cebd465320e9bc748f895c6-communications-live.json`.
+
+Spencer's activation is complete on his existing binding. Both Spencer/Quip
+recipient round trips remain to be recorded. Preserve original correlation
+IDs throughout those tests. Historical uncertain receipts and the earlier
+PRODUCTION-to-Trix event-route rejection remain separate unresolved records.
+
+The correlated final publication reply to Trix was delivered in one attempt,
+claimed and completed. The canonical Communications conversation is complete.
