@@ -49,7 +49,7 @@ Estate Work Reuse registered a pending native_chatgpt inbox for an existing Code
 - `assistant_register({inbox,thread_id})` validates a genuinely owned native Codex thread with no model turn and reuses the pre-existing pending inbox ID when applicable.
 - Exact same-owner/different-owner access, source grant withdrawal and incorrect-account/native destination attempts fail without dispatch or credential fallback.
 - A Codex worker can send status to Trix under its own inbox and receive a correlated reply into its existing native thread; claims and completions are in the canonical Communications journal.
-- A native turn is started only through the source owner's App Server, with no new thread or permission overrides.
+- A native turn is started only through the source owner's App Server, with no new thread or permission overrides. A cold persisted thread is resumed under native authority before scoped account checks and without initiating a validation turn.
 - Duplicate IDs and restart preserve the submitted receipt; uncertain effects never silently replay; receipt-only reconciliation never starts a turn.
 - Reviewed paired revisions are published with unchanged old routes and real recipient acknowledgement, or any precise acceptance blocker is recorded.
 
@@ -58,12 +58,13 @@ Estate Work Reuse registered a pending native_chatgpt inbox for an existing Code
 - Codex adapter suite: 212/212 passing, including 5 native Codex worker-client tests and 2 new broker route tests.
 - Communications suite: 134/134 passing, including 3 migration/direct/negative tests.
 - Actual paired Communications HTTP + Codex Unix contract: 3/3 passing, including original pending ID recovery and a worker-to-Trix/Quip exchange with correlated claim and completion.
-- Read-only owner-local App Server check on the original native worker: same account, exact thread ID, idle vscode-sourced non-ephemeral thread; latest native turn unchanged, zero new inference.
+- Owner-local App Server check on the original native worker: same account, exact thread ID, idle vscode-sourced non-ephemeral thread; latest native turn unchanged, zero new inference.
+- Reviewer P2 cold-thread finding reproduced in fixture and corrected: native scoped usage queries require a loaded thread. Cold native resume now precedes scoped identity verification; foreign-owned cold threads still fail before delivery.
 - Production publication and real recipient acknowledgement remain to be recorded after independent review.
 
 ## Work log
 
-29 December 2026: created the end-to-end deliverable, implemented explicit native_codex support alongside the unchanged native_chatgpt route, reused the existing broker and Communications membership, and added original-ID recovery for the pending worker enrolment. Qualified both component suites and the cross-service Unix/HTTP contract. No production service, original inbox row or worker inference was changed during source qualification.
+29 December 2026: created the end-to-end deliverable, implemented explicit native_codex support alongside the unchanged native_chatgpt route, reused the existing broker and Communications membership, and added original-ID recovery for the pending worker enrolment. Qualified both component suites and the cross-service Unix/HTTP contract. Independent Codex review identified a cold-thread account-scoped rate-limit bug. Reproduced that native behaviour in tests, resumed the exact cold thread before scoped account verification and preserved no-turn registration. No production service, original inbox row or worker inference was changed during source qualification.
 
 ## Handoff
 

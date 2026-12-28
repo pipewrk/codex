@@ -16,7 +16,10 @@ async function fixture(t){
  const rpc=async(method,args)=>{
   calls.push({method,args});
   if(method==='account/read')return {account:{type:'chatgpt'},userId:'owner'};
-  if(method==='account/rateLimits/read')return {accountId:args.threadId?scopedAccountId:accountId};
+  if(method==='account/rateLimits/read'){
+   if(args.threadId&&status==='notLoaded')throw Error('thread not found: '+args.threadId);
+   return {accountId:args.threadId?scopedAccountId:accountId};
+  }
   if(method==='thread/read')return {thread:{id:args.threadId,status:{type:status},source:'vscode',ephemeral:false,projectId:null}};
   if(method==='thread/resume'){status='idle';return {thread:{id:args.threadId}}}
   if(method==='turn/start'){if(failStart)throw Error('lost native reply');return {turn:{id:turnId}}}
@@ -51,13 +54,30 @@ test('a native Codex wakeup starts a turn on the same existing thread with no pe
  const receipts=f.openStore();
  try{assert.equal(receipts.lookup(input).receipt.turnId,turnId)}finally{receipts.close()}
 });
-test('idle unloaded original thread resumes without a replacement or altered permissions',async t=>{
+test('cold original thread validates after resume without starting a turn or altering permissions',async t=>{
+ const f=await fixture(t);f.setStatus('notLoaded');
+ const client=await f.make();
+ const read=await client.read(threadId);
+ assert.equal(read.thread.id,threadId);
+ assert.deepEqual(f.calls.filter(v=>v.method==='thread/resume').map(v=>v.args),[{threadId,excludeTurns:true}]);
+ assert.equal(f.calls.some(v=>v.method==='turn/start'),false);
+ const scoped=f.calls.findIndex(v=>v.method==='account/rateLimits/read'&&v.args.threadId);
+ const resume=f.calls.findIndex(v=>v.method==='thread/resume');
+ assert.ok(scoped>resume,'account-scoped validation must follow native resume');
+});
+test('cold original thread delivers on that same resumed instance without permission overrides',async t=>{
  const f=await fixture(t);f.setStatus('notLoaded');
  const receipt=await (await f.make()).send(input);
  assert.equal(receipt.status,'submitted');
  const resumes=f.calls.filter(v=>v.method==='thread/resume');
  assert.deepEqual(resumes.map(v=>v.args),[{threadId,excludeTurns:true}]);
  assert.equal(f.calls.filter(v=>v.method==='turn/start').length,1);
+});
+test('a cold foreign-owned thread remains denied after native resume and cannot start a turn',async t=>{
+ const f=await fixture(t);f.setStatus('notLoaded');f.setScopedAccount('foreign-owner');
+ await assert.rejects((await f.make()).read(threadId),{code:'not_authorised'});
+ assert.equal(f.calls.filter(v=>v.method==='thread/resume').length,1);
+ assert.equal(f.calls.filter(v=>v.method==='turn/start').length,0);
 });
 test('changed account ownership or withdrawn Communications authority prevents reservation and native turns',async t=>{
  const f=await fixture(t);f.setScopedAccount('foreign-owner');

@@ -90,8 +90,11 @@ Pocket ID identity:
 {"inbox":"Estate Work Reuse","thread_id":"01a2bda1-f24d-74f1-b808-171719df17c3"}
 ```
 
-This is the exact, existing worker thread. Registration performs read-only
-owner-local App Server validation and leaves its turns untouched. A prior
+This is the exact, existing worker thread. Registration performs owner-local
+App Server validation without starting an inference turn. If the thread is
+unloaded, the native broker resumes that *same* persisted thread before using
+the loaded-thread-scoped account-authorisation check. Existing turns are not
+replayed or advanced. A foreign account remains denied. A prior
 **pending** registration against that same destination using `chat_id` is
 converted in place to `native_codex`, keeping the original inbox ID, label and
 message history. An active ChatGPT route cannot silently change kind. Existing

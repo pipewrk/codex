@@ -26,12 +26,22 @@ export async function openNativeCodex({
   requireValue(uuid.test(threadId??''),'invalid_thread_id');
   const account=await rpc('account/read',{refreshToken:false});
   requireValue(account?.account?.type==='chatgpt'&&typeof account.userId==='string'&&account.userId,'not_authorised');
+  let {thread}=await rpc('thread/read',{threadId,includeTurns:false});
+  requireValue(thread?.id===threadId&&thread.ephemeral===false
+   &&['idle','active','notLoaded'].includes(thread.status?.type),'wrong_native_destination');
+  // Persisted readback can identify a cold thread without loading it, but the
+  // native scoped account endpoint requires a loaded runtime. Resume the SAME
+  // thread without starting any turn, then verify the account binding.
+  if(thread.status.type==='notLoaded'){
+   const resumed=await rpc('thread/resume',{threadId,excludeTurns:true});
+   requireValue(resumed?.thread?.id===threadId,'wrong_native_destination');
+   ({thread}=await rpc('thread/read',{threadId,includeTurns:false}));
+   requireValue(thread?.id===threadId&&thread.ephemeral===false
+    &&['idle','active'].includes(thread.status?.type),'wrong_native_destination');
+  }
   const base=await rpc('account/rateLimits/read',{excludeResetCreditDetails:true});
   const scoped=await rpc('account/rateLimits/read',{threadId,excludeResetCreditDetails:true});
   requireValue(typeof base?.accountId==='string'&&base.accountId&&base.accountId===scoped?.accountId,'not_authorised');
-  const {thread}=await rpc('thread/read',{threadId,includeTurns:false});
-  requireValue(thread?.id===threadId&&thread.ephemeral===false
-   &&['idle','active','notLoaded'].includes(thread.status?.type),'wrong_native_destination');
   return thread;
  };
  return {
@@ -46,14 +56,8 @@ export async function openNativeCodex({
     const previous=retained(receipts.lookup(input));
     if(previous)return previous;
     return await withRpc(async rpc=>{
-     let thread=await readOwned(rpc,input.threadId);
+     const thread=await readOwned(rpc,input.threadId);
      await assertCurrent();
-     if(thread.status.type==='notLoaded'){
-      const loaded=await rpc('thread/resume',{threadId:input.threadId,excludeTurns:true});
-      requireValue(loaded?.thread?.id===input.threadId,'wrong_native_destination');
-      thread=await readOwned(rpc,input.threadId);
-      await assertCurrent();
-     }
      requireValue(['idle','active'].includes(thread.status.type),'wrong_native_destination');
      // Recheck Communications, then native account/thread identity last.
      // No asynchronous work can change the checked authority between that
