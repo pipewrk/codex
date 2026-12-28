@@ -15,13 +15,7 @@ review_links:
   - https://github.com/theGeekist/atlas-hub/pull/9
   - https://github.com/pipewrk/codex/pull/6
 on_merge: manual
-remaining_work: "Review Codex #6, then publish the Codex adapter and trusted
-  control hook, Estate Operations and Communications through the existing
-  release sequence. Hub is published at 63d6c7e9. Verify actual account
-  repository discovery, repeated accepted-session authorisation and native
-  recipient delivery. Preserve original account ownership and grant state. Chris
-  native acceptance, both Trix/Quip Dot round trips and independent email
-  qualification remain outstanding."
+remaining_work: "Verify repeated accepted-session authorisation and native provider continuity through the actual accounts. Resolve the writable metadata observation from the broker's read-only namespace without weakening its protection. Publications and authenticated repository discovery are complete. The related Communications task retains app refresh, independent native recipient acceptance and email reply qualification."
 ---
 
 # federated-account-access: Use estate account authority for repositories and lasting work sessions
@@ -124,6 +118,13 @@ Jason reports that manual Codex project enrolment and repeated authorisation pre
   two repository-reference guards and their regression coverage; it does not
   repeat or supersede the merged messaging qualification.
 
+- Production publication on 28 December 2026: Codex 909945c11e0120d50762a83d8dbb083fc599db3d, Estate Operations 1ed48d05fdc3961cca67d7dd30640bf5e5755c89 and Communications 233f804373f8e680da978f7999a64332e79600f5.
+- Exact Codex release staging passed 200/200 adapter tests and 9/9 native synthetic-provider smoke scenarios. Existing Communications, joint-contract and estate source evidence was reused.
+- Live authenticated member_projects returned federated repositories without enrolment. The canonical reconciler projected the four existing members and their brokers are healthy.
+- Both original Dot round trips completed through actual Trix and Quip native events, exact claims, correlated replies and recipient completion. All four messages show delivered with one attempt.
+- Both mail aliases retain their intended Dotmail destinations and native SMTP delivery receipts. Reply receipt is still outstanding.
+- The native connected MCP returned Unknown tool for assistant_route after publication, with zero model turns. No regular-chat registration was fabricated.
+
 ## Work log
 
 28 December 2026: implemented in the three existing owning checkouts. No worker
@@ -152,21 +153,35 @@ review-only for this work. The Communications implementation coordinator owns
 publication and post-publication verification. Existing evidence is reused;
 no additional CI pipeline or worker is commissioned.
 
+28 December 2026, production publication: published Codex at 10:19:16 SGT,
+completed Estate Operations workforce reconciliation at 10:21:19 SGT and
+published Communications at 10:22:14 SGT. The existing publisher required a
+fresh Codex qualification receipt; 200 tests and nine native smoke scenarios
+passed. Retained source evidence covered unchanged dependencies. Preserved the
+installed native App Servers, inbox bindings, mail records and private grants.
+Normalised the estate release pointers to relative links to their same verified
+directories before promotion.
+
+Both actual Dot round trips are complete with exact recipient processing.
+Both alias tests reached their native Dotmail destinations. The regular-chat
+catalogue still needs refresh, and email replies remain outstanding. Exact
+correlation and mail submission evidence is retained in the private release
+receipt linked by docs/communications-native-inboxes.md.
+
 ## Handoff
 
-The review coordinator reviews the narrow dispatch correction.
-The Communications implementation coordinator owns publication after merge:
-Codex adapter and trusted control hook, Estate Operations, then Communications.
-The Hub consumer is already published. Continue publication without another
-owner confirmation. Verify live account discovery and reused session
-authorisation through the existing public paths.
+The reviewed release sequence is complete. Codex, Estate Operations,
+Communications and the previously published Hub are live. Authenticated
+repository discovery succeeds without custom project enrolment.
 
-The grant store remains private. New account-level rows cannot be consumed by
-an older runner after renewal; preserve them and use a forward fix if required.
-The old per-session rows are readable until renewed. Do not restore stale
-rotated credentials during rollback.
+Continue actual account acceptance for reused session authorisation and native
+provider continuity. The live writable field observes the broker's read-only
+namespace; qualify or correct this metadata without broadening its filesystem
+access. Source fixtures remain valid but do not replace independent account
+journeys.
 
-Remaining original work: publish and qualify the merged automatic
-Communications outbox route, Chris's independent native session, both actual
-Trix/Quip Dot round trips, independent estate alias email qualification and the
-complete onboarding journey. Keep these visible; this task does not close them.
+Keep the private grant store and original native pins. New account-level rows
+cannot be consumed by an older runner after renewal. Preserve them and use a
+forward fix if required. The related Communications task owns app refresh,
+independent native recipient acceptance and email replies. Its original Dot
+round trips and alias SMTP delivery checks are complete.

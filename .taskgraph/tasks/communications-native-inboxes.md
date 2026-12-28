@@ -14,12 +14,7 @@ review_links:
   - https://github.com/pipewrk/codex/pull/5
   - https://github.com/theGeekist/atlas-communications/pull/8
 on_merge: manual
-remaining_work: Reviewed publication of the paired Codex and Communications changes, the
-  reviewed Communications socket-group unit update, refresh of each owner's
-  existing app, real recipient claim/reply through each independent native
-  account, original Trix/Quip Dot round trips and independent estate email
-  qualification. Preserve live inbox IDs and native journals; do not resend
-  uncertain operations under replacement IDs.
+remaining_work: "Refresh each owner's existing Communications app, register the intended exact regular-chat destination and verify real recipient claim/reply through both independent native accounts. Chris's native Atlas acceptance and email replies remain open. Publication, original Trix/Quip Dot round trips and both alias SMTP deliveries are complete. Preserve the original inboxes, drafts, journals and uncertain operation IDs."
 ---
 
 # communications-native-inboxes: Deliver Communications inbox messages to each owner's existing ChatGPT conversations
@@ -78,6 +73,13 @@ The Atlas native desktop transport works, and workers already have their owner's
 - Existing installed Atlas App Server read Communications get_profile through Jason's native connected account in an empty context with zero model turns.
 - No live inbox mutation, new real message, deployment or native daemon restart was performed for this source slice.
 
+- Production publication on 28 December 2026: Codex 909945c11e0120d50762a83d8dbb083fc599db3d, Estate Operations 1ed48d05fdc3961cca67d7dd30640bf5e5755c89 and Communications 233f804373f8e680da978f7999a64332e79600f5.
+- Exact Codex release staging passed 200/200 adapter tests and 9/9 native synthetic-provider smoke scenarios. Existing Communications, joint-contract and estate source evidence was reused.
+- Live authenticated member_projects returned federated repositories without enrolment. The canonical reconciler projected the four existing members and their brokers are healthy.
+- Both original Dot round trips completed through actual Trix and Quip native events, exact claims, correlated replies and recipient completion. All four messages show delivered with one attempt.
+- Both mail aliases retain their intended Dotmail destinations and native SMTP delivery receipts. Reply receipt is still outstanding.
+- The native connected MCP returned Unknown tool for assistant_route after publication, with zero model turns. No regular-chat registration was fabricated.
+
 ## Work log
 
 28 December 2026: implemented the paired Communications and Codex route. Native grants remain with the existing platform connection. Added supported receipt-only reconciliation after identifying the lost-acknowledgement recovery gap. Source fixtures retain original messages and exercise both independent owner directions. The architecture and onboarding guides distinguish the two native delivery routes and the shared authority model.
@@ -87,17 +89,30 @@ review-only for this work. The Communications implementation coordinator owns
 publication and post-publication verification. Existing evidence is reused;
 no additional CI pipeline or worker is commissioned.
 
+28 December 2026, production publication: published Codex at 10:19:16 SGT,
+completed Estate Operations workforce reconciliation at 10:21:19 SGT and
+published Communications at 10:22:14 SGT. The existing publisher required a
+fresh Codex qualification receipt; 200 tests and nine native smoke scenarios
+passed. Retained source evidence covered unchanged dependencies. Preserved the
+installed native App Servers, inbox bindings, mail records and private grants.
+Normalised the estate release pointers to relative links to their same verified
+directories before promotion.
+
+Both actual Dot round trips are complete with exact recipient processing.
+Both alias tests reached their native Dotmail destinations. The regular-chat
+catalogue still needs refresh, and email replies remain outstanding. Exact
+correlation and mail submission evidence is retained in the private release
+receipt linked by docs/communications-native-inboxes.md.
+
 ## Handoff
 
-Codex #5 and Communications #8 are merged. The review coordinator reviews
-the outstanding Codex #6 dispatch correction. The Communications implementation
-coordinator owns publication after merge: Codex and its trusted control hook,
-Estate Operations, then Communications. Continue without another owner
-confirmation. Apply the reviewed Communications supplementary socket group
-through its existing canonical unit and installer, then refresh each owner's
-existing app.
+Publication is complete. Refresh the existing Communications app for each
+owner, then register each intended exact regular-chat conversation through the
+supported operation. The native connection still returned Unknown tool for
+assistant_route after publication, so no new registration has been claimed.
 
-Reuse the qualified source evidence. Keep TaskGraph completion manual until
-real recipient acceptance is recorded. Chris's own native account acceptance,
-the original Trix/Quip Dot round trips and independent estate email qualification
-remain outstanding. Do not resend an uncertain operation under a new ID.
+Keep TaskGraph completion manual until independent native recipient claim/reply
+is recorded. Both Trix/Quip Dot event round trips and both alias SMTP deliveries
+are complete. Confirm the email replies separately. Preserve the original
+message IDs, mailbox draft and native journals. The implementation coordinator
+owns the remaining acceptance; the cross-project coordinator reviews PRs.
