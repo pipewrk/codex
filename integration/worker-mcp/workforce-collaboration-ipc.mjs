@@ -1,5 +1,5 @@
 // Local coordinator-to-member collaboration. The root-owned broker socket
-// admits only the estate ingress service; the sponsor authenticates as
+// admits the estate services; this operation still requires its own sponsor\n// bearer. The sponsor authenticates as
 // themselves. No recipient bearer, inference login or runner grant is used.
 import {request} from 'node:http';
 import {operations} from './operations.mjs';

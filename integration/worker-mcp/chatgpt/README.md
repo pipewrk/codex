@@ -140,6 +140,13 @@ restarted sends, revocation and authenticated ingress-to-broker composition.
 
 ## Communications and onboarding
 
+The [automatic inbox integration](../../../docs/communications-native-inboxes.md)
+connects the existing Communications outbox to this transport. The member broker
+verifies opaque delivery IDs through its own connected Communications MCP and
+uses the same native receipt journal. See the guide for rollout, registration,
+retirement and remaining independent acceptance.
+
+
 Trix retains its existing message.created subscription. An owner-authorised
 controller can notify an exact regular conversation through that owner's
 native account. Quip retains Chris's independent authority. Correspondence
