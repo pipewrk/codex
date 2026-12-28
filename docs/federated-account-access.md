@@ -158,7 +158,16 @@ or desktop services. Health requires every projected adapter to be active.
 
 ## Release order and recovery
 
-Use the existing immutable publication mechanisms after review:
+The review coordinator provides independent review for these changes.
+The Communications implementation coordinator owns publication after merge,
+runtime reconciliation and live acceptance. Publish the reviewed dependencies
+through the existing mechanisms without another owner confirmation.
+
+Reuse qualified evidence for unchanged source. Additional verification covers
+affected behaviour and the existing release contract. Adapter-only publication
+does not require rebuilding the native Codex binaries.
+
+Use the existing immutable publication mechanisms in this order:
 
 1. Publish the Hub consumer. It accepts both the existing first-authorisation
    redirect and the new reused-authorisation result.

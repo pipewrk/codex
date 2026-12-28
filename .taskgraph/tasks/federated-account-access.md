@@ -147,12 +147,18 @@ had the same stale check. Both now follow the accepted reference contract.
 Exact subject, accepted-session, account, project, thread and receipt checks
 remain intact. No live subscription, service or provider account was changed.
 
+28 December 2026, owner clarification: the cross-project coordinator is
+review-only for this work. The Communications implementation coordinator owns
+publication and post-publication verification. Existing evidence is reused;
+no additional CI pipeline or worker is commissioned.
+
 ## Handoff
 
-The narrow dispatch correction is ready for the existing release coordinator.
-After review, publish the Codex adapter and trusted control hook, then Estate
-Operations and the compatible Communications outbox adapter. The Hub consumer
-is already published. Verify live account discovery and reused session
+The review coordinator reviews the narrow dispatch correction.
+The Communications implementation coordinator owns publication after merge:
+Codex adapter and trusted control hook, Estate Operations, then Communications.
+The Hub consumer is already published. Continue publication without another
+owner confirmation. Verify live account discovery and reused session
 authorisation through the existing public paths.
 
 The grant store remains private. New account-level rows cannot be consumed by
