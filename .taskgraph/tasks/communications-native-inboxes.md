@@ -11,6 +11,7 @@ decision_dependencies: []
 conflicts_with: []
 updated_at: "2026-12-28"
 review_links:
+  - https://github.com/pipewrk/codex/pull/8
   - https://github.com/pipewrk/codex/pull/5
   - https://github.com/theGeekist/atlas-communications/pull/8
 on_merge: manual
