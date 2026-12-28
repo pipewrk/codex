@@ -11,11 +11,12 @@ decision_dependencies: []
 conflicts_with: []
 updated_at: "2026-12-28"
 review_links:
+  - https://github.com/pipewrk/codex/pull/10
   - https://github.com/pipewrk/codex/pull/8
   - https://github.com/pipewrk/codex/pull/5
   - https://github.com/theGeekist/atlas-communications/pull/8
 on_merge: manual
-remaining_work: "Owner-local tool discovery is published at d3fc4b49 and both actual native destinations validate. Revalidate Spencer's existing pending route from its exact conversation, then complete both Spencer/Quip round trips. Diagnose the separately reported event-route return rejection using the original failed call identifiers. Email replies remain separate acceptance. Preserve existing inboxes, journals and uncertain operation IDs."
+remaining_work: "Review and publish Codex #10 for the native send authority boundary. Owner-local tool discovery is published at d3fc4b49 and both actual native destinations validate. Revalidate Spencer's existing pending route from its exact conversation, then complete both Spencer/Quip round trips. Diagnose the separately reported event-route return rejection using the original failed call identifiers. Email replies remain separate acceptance. Preserve existing inboxes, journals and uncertain operation IDs."
 ---
 
 # communications-native-inboxes: Deliver Communications inbox messages to each owner's existing ChatGPT conversations
@@ -140,7 +141,37 @@ receipt:
 Durable publication report:
  https://github.com/pipewrk/codex/pull/8#issuecomment-8143021820.
 
+28 December 2026, native send boundary correction: retained receipt inspection
+identified a separate failure classification gap. The final asynchronous
+owner-authority read occurred after the durable reservation. A failure there
+was recorded as uncertain before socket dispatch. A new regression failed
+against the previous source with send_outcome_unknown.
+
+Codex #10 completes authority checking before reservation and keeps reservation
+through socket dispatch synchronous. It removes one redundant native authority
+call per new send. The receipt schema, historical reservations and uncertain
+records remain unchanged. Focused native, broker, discovery and member-chat
+tests pass 52/52 with zero skips. Tests cover no-send authority withdrawal,
+same-ID recovery after restart, changed-payload rejection, concurrent
+duplicates, disconnected and timed-out sends, process loss and independent
+owner isolation. Recovery guidance is in integration/worker-mcp/chatgpt/README.md.
+Private red/green logs are retained under
+ /home/jasonnathan/.local/state/codex-adapter-qualification/native-send-authority-boundary/.
+
+Production remains d3fc4b49 pending review and publication of this correction.
+The historical uncertain receipts were inspected without replay or
+reclassification. Their original failure cause remains unproven. A fresh
+correlated publication reply to Trix was delivered in one attempt, claimed and
+completed by the recipient. Spencer remains pending. The separately reported
+PRODUCTION-to-Trix inbox_unavailable rejection still requires its original
+failed-call identifiers.
+
 ## Handoff
+
+The native send authority-boundary correction is ready for review in
+https://github.com/pipewrk/codex/pull/10. Publish its reviewed merge through
+the existing adapter publisher, then verify the live boundary. Preserve
+historical uncertain receipts and the exact original operation IDs.
 
 The owner-local tool-discovery correction is published at
 d3fc4b49b0c1603013af063a2a7ea363c2f1306d. Both actual production member

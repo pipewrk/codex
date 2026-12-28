@@ -61,6 +61,11 @@ reply before claiming recipient receipt.
 The private SQLite journal retains operation ID, exact destination, payload
 fingerprint, timestamps and native receipt. It stores no prompt body, token or
 cookie. A durable reservation precedes the send boundary.
+The final owner-authority check completes before that reservation. Reservation
+and native socket dispatch then run without an intervening asynchronous check.
+An authority failure before reservation leaves no send receipt. Once authority
+is current again, the same operation ID can be attempted. Existing reserved or
+uncertain records remain fenced; this correction does not reclassify them.
 
 An identical completed operation returns its original receipt before any
 desktop access. A changed message under the same ID is rejected. Reserved or
