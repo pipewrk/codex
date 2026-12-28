@@ -484,3 +484,32 @@ test('invalid, unavailable and silently substituted models cannot start inferenc
  assert.equal(out.effectiveModel.model,'different');
  assert.ok(!f.calls.includes('turn/start'));
 });
+
+test('corrected continuation replaces rejected selection without replay or fork',async t=>{
+ const f=await fixture(t);
+ const parent=(await f.commission()).structuredContent;
+ const rejected={...f.args,requestId:randomUUID(),continueFrom:f.args.requestId,model:'gpt-6-luna',effort:'unknown'};
+ const submit=async args=>(await f.work.callTool(caller,{name:'member_commission',arguments:args})).structuredContent;
+ assert.equal((await submit(rejected)).status,'unsupported_model_selection');
+ assert.equal((await submit({...rejected,effort:'high'})).status,'request_conflict');
+ const corrected={...rejected,requestId:randomUUID(),effort:'high'};
+ const child=await submit(corrected);
+ assert.equal(child.status,'accepted');
+ assert.equal(child.threadId,parent.threadId);
+ assert.equal((await submit(rejected)).status,'unsupported_model_selection');
+ assert.equal((await f.result()).structuredContent.nextRequestId,corrected.requestId);
+ assert.equal(f.calls.filter(x=>x==='thread/start').length,1);
+ assert.equal(f.calls.filter(x=>x==='turn/start').length,2);
+});
+
+test('effective model mismatch leaves continuation open for corrected native defaults',async t=>{
+ const f=await fixture(t,{modelMismatch:true});
+ const parent=(await f.commission()).structuredContent;
+ const next={...f.args,continueFrom:f.args.requestId};
+ const submit=async args=>(await f.work.callTool(caller,{name:'member_commission',arguments:{...next,...args,requestId:randomUUID()}})).structuredContent;
+ assert.equal((await submit({model:'gpt-6-luna',effort:'high'})).status,'effective_model_mismatch');
+ const child=await submit({});
+ assert.equal(child.status,'accepted');
+ assert.equal(child.threadId,parent.threadId);
+ assert.equal(f.calls.filter(x=>x==='turn/start').length,2);
+});

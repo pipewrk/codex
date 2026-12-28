@@ -278,7 +278,7 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
               latest=await store.read(latest.requestId);
               if(!latest.nextRequestId||latest.nextRequestId===r.requestId)break;
               const child=await store.read(latest.nextRequestId);
-              if(child&&!child.threadId&&!child.turnId&&['taskgraph_revision_changed','effective_scope_mismatch','no_authorised_binding'].includes(child.status))break;
+              if(child&&!child.threadId&&!child.turnId&&['taskgraph_revision_changed','effective_scope_mismatch','unsupported_model_selection','effective_model_mismatch','no_authorised_binding'].includes(child.status))break;
               if(!child||parent.nativeGoal||child.nativeGoal||child.status!=='accepted'||child.issuer!==parent.issuer||child.subject!==parent.subject||child.projectId!==parent.projectId||child.threadId!==parent.threadId||!uuid.test(child.turnId??'')||child.continuation?.threadId!==parent.threadId||child.continuation?.turnId!==latest.turnId||![parent.requestId,latest.requestId].includes(child.continuation?.requestId)||receiptOwner(child)!==receiptOwner(parent)||child.workerEvidence?.projectFingerprint!==parent.workerEvidence.projectFingerprint||!sameBinding(child.binding,priorRoute)||!sameTaskGraph(child.taskgraph,parent.taskgraph))
                 return result({status:'continuation_exists',requestId:latest.nextRequestId},true);
               latest=child;predecessorTurn=child.turnId;
