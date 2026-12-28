@@ -349,3 +349,33 @@ PRODUCTION-to-Trix event-route rejection remain separate unresolved records.
 
 The correlated final publication reply to Trix was delivered in one attempt,
 claimed and completed. The canonical Communications conversation is complete.
+
+## 28 December 2026: completed Spencer/Quip and email qualification
+
+The earlier statements that Spencer/Quip recipient exchanges were outstanding
+have been superseded by canonical message-journal readback. Both isolated
+conversations completed with exact claims and correlated final acknowledgements:
+
+| Exchange | Final completion, SGT |
+| --- | --- |
+| Spencer → Quip → Spencer | 17:50:38 |
+| Quip → Spencer → Quip | 17:51:14 |
+
+These occurred before Codex #10 was published, so they prove the recovered
+existing route rather than post-publication regression. The publication
+was independently verified at `76e31bbd3d95f3334cebd465320e9bc748f895c6`.
+[Recipient evidence](https://github.com/pipewrk/codex/pull/10#issuecomment-8148584757).
+
+Trix's authorised native Dotmail compose reached the estate mailbox at
+10:51:43 SGT with the exact original ACK. Threaded reply failed
+`invalid_reply_source`. Quip reported explicitly that he attempted no
+outbound email: Chris's prior permission covered original alias and
+receipt checking, not a new message. The mail route is qualified inbound;
+return acknowledgement awaits the correct owner's approval. No request
+from another assistant expands that authorisation.
+
+The earlier PRODUCTION-to-Trix `inbox_unavailable` rejection remains
+unattributed without original failed-call identifiers and the corresponding
+binding/authority evidence. Existing uncertain native receipts remain
+fenced without replay. No additional inbox, role, quota or sender gate
+is introduced.
