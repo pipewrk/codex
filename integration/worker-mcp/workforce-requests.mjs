@@ -299,7 +299,8 @@ export function createWorkforceRequests({databasePath,policy,isCurrent,now=Date.
    if(session&&name!=='workforce_execution'&&session.status!=='accepted')return err('session_not_active');
    const authority=session??r,decision=decisionRead.get(authority.request_id);
    if(!decision||decision.decision!=='accept'||decision.recipient!==r.recipient||decision.brief_digest!==authority.brief_digest||decision.issuer!==c.issuer)return err('not_authorised');
-   if(r.project_ref.length>128)return err('native_project_id_required');
+   // Match the accepted repository-reference contract used by intake and pins.
+   if(r.project_ref.length>4096)return err('native_project_id_required');
    if(name==='workforce_execute'&&!previous&&r.status!=='accepted')return err('invalid_transition');
    if(busy.has(r.request_id))return err('execution_in_progress');
    busy.add(r.request_id);
