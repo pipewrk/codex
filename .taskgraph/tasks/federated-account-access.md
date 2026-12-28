@@ -13,13 +13,15 @@ review_links:
   - https://github.com/pipewrk/codex/pull/4
   - https://github.com/theGeekist/estate-operations/pull/18
   - https://github.com/theGeekist/atlas-hub/pull/9
+  - https://github.com/pipewrk/codex/pull/6
 on_merge: manual
-remaining_work: Publish the reviewed Hub consumer, Codex adapter and trusted control hook,
-  then Estate Operations through existing release mechanisms. Verify actual
-  account repository discovery and repeated accepted-session authorisation.
-  Preserve native account ownership and grant state. Original automatic
-  Communications routing, Chris native acceptance, Dot round trips and mail
-  qualification remain separately outstanding.
+remaining_work: "Review Codex #6, then publish the Codex adapter and trusted
+  control hook, Estate Operations and Communications through the existing
+  release sequence. Hub is published at 63d6c7e9. Verify actual account
+  repository discovery, repeated accepted-session authorisation and native
+  recipient delivery. Preserve original account ownership and grant state. Chris
+  native acceptance, both Trix/Quip Dot round trips and independent email
+  qualification remain outstanding."
 ---
 
 # federated-account-access: Use estate account authority for repositories and lasting work sessions
@@ -107,6 +109,21 @@ Jason reports that manual Codex project enrolment and repeated authorisation pre
   project mutation and performed no inference. They do not prove Chris's
   independent provider login or the original ChatGPT recipient journey.
 
+- Corrective dispatch regression: long accessible repo:/ references previously
+  failed manual dispatch with native_project_id_required and left the background
+  runner at zero dispatches. Both paths now pass through the native project
+  resolver, exact owner/thread retention and private collaboration continuation.
+- Corrective focused command, run in integration/worker-mcp:
+  node --test federated-projects.test.mjs workforce-requests.test.mjs
+  workforce-collaboration.test.mjs session-runner.test.mjs
+  member-work.test.mjs member-activity.test.mjs: 73/73 passing, no skips.
+  This includes foreign-account rejection, revocation, duplicate continuation,
+  persistent pins and account-grant recovery. Native provider responses are
+  fixtures; this is source acceptance, not a live account delivery claim.
+- Existing Communications review evidence is retained. This correction changes
+  two repository-reference guards and their regression coverage; it does not
+  repeat or supersede the merged messaging qualification.
+
 ## Work log
 
 28 December 2026: implemented in the three existing owning checkouts. No worker
@@ -121,19 +138,35 @@ The guide docs/federated-account-access.md explains the complete flow and the
 relationship to Communications. The prior native-chatgpt-delivery task retains
 its deployed recipient acknowledgement and replay evidence.
 
+28 December 2026, release follow-up: Codex #4 and #5, Estate Operations #18,
+Hub #9 and Communications #8 are merged. Hub is published at 63d6c7e9.
+The independent review found an inherited dispatch defect: intake and pins
+accepted repository references up to 4,096 characters, but execution still
+applied the native-ID 128-character check. The private collaboration envelope
+had the same stale check. Both now follow the accepted reference contract.
+Exact subject, accepted-session, account, project, thread and receipt checks
+remain intact. No live subscription, service or provider account was changed.
+
+28 December 2026, owner clarification: the cross-project coordinator is
+review-only for this work. The Communications implementation coordinator owns
+publication and post-publication verification. Existing evidence is reused;
+no additional CI pipeline or worker is commissioned.
+
 ## Handoff
 
-Source qualification is complete. The three linked PRs are open for review. Publish
-after review in this order: compatible Hub consumer, Codex adapter plus trusted
-control hook, Estate Operations projection. Verify live account discovery and
-reused session authorisation through the existing public paths.
+The review coordinator reviews the narrow dispatch correction.
+The Communications implementation coordinator owns publication after merge:
+Codex adapter and trusted control hook, Estate Operations, then Communications.
+The Hub consumer is already published. Continue publication without another
+owner confirmation. Verify live account discovery and reused session
+authorisation through the existing public paths.
 
 The grant store remains private. New account-level rows cannot be consumed by
 an older runner after renewal; preserve them and use a forward fix if required.
 The old per-session rows are readable until renewed. Do not restore stale
 rotated credentials during rollback.
 
-Remaining original work: automatic Communications outbox delivery to native
-ChatGPT conversations, Chris's independent native session, both actual Trix/Quip
-Dot round trips, independent estate alias email qualification and the complete
-onboarding journey. Keep these visible; this task does not close them.
+Remaining original work: publish and qualify the merged automatic
+Communications outbox route, Chris's independent native session, both actual
+Trix/Quip Dot round trips, independent estate alias email qualification and the
+complete onboarding journey. Keep these visible; this task does not close them.

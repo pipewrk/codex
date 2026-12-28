@@ -5,11 +5,11 @@ through Codex. The estate owns membership and RBAC. Unix permissions determine
 which repository locations the account can read or change. Codex records a
 native project when work needs one.
 
-Status: candidate implementation, 28 December 2026. The reviewed native ChatGPT
-delivery release is already live. The federation and account-renewal changes
-described here require the linked Codex, Estate Operations and Hub releases.
-Live acceptance is recorded in
+The federation and account-renewal implementation is merged. Production
+publication and actual account acceptance are recorded in
 [the owning task](../.taskgraph/tasks/federated-account-access.md).
+The Hub consumer is published; the remaining components follow the release
+order below after review of the repository-reference dispatch correction.
 
 ## What changes for a member
 
@@ -67,6 +67,12 @@ Each accessible Git root has a `repo:/absolute/path` reference. The result shows
 whether the root is writable and whether an exact native context already
 exists. These are repository locations: two bind mounts can expose the same
 underlying checkout through different paths.
+
+The accepted repository reference remains the assignment's exact project
+address through manual dispatch, background dispatch, activity and continuation.
+Its existing 4,096-character input contract applies at each of those boundaries.
+The native project ID is retained separately in the receipt. Dispatch must not
+apply the shorter native-ID validation to a repository path or truncate it.
 
 The discovery index is not an access allowlist. An explicitly selected
 accessible Git root also resolves. `taskgraph:<id>` remains available for a
@@ -152,7 +158,16 @@ or desktop services. Health requires every projected adapter to be active.
 
 ## Release order and recovery
 
-Use the existing immutable publication mechanisms after review:
+The review coordinator provides independent review for these changes.
+The Communications implementation coordinator owns publication after merge,
+runtime reconciliation and live acceptance. Publish the reviewed dependencies
+through the existing mechanisms without another owner confirmation.
+
+Reuse qualified evidence for unchanged source. Additional verification covers
+affected behaviour and the existing release contract. Adapter-only publication
+does not require rebuilding the native Codex binaries.
+
+Use the existing immutable publication mechanisms in this order:
 
 1. Publish the Hub consumer. It accepts both the existing first-authorisation
    redirect and the new reused-authorisation result.
@@ -160,8 +175,12 @@ Use the existing immutable publication mechanisms after review:
    hook through `deploy/install-authority.sh`.
 3. Publish Estate Operations. Its existing workforce reconciliation projects
    the canonical members and federation path, then reloads adapters once.
-4. Refresh the connector catalogue if needed. Qualify repository discovery and
-   repeated accepted-session activation under the actual accounts.
+4. Publish the merged Communications outbox adapter once the compatible Codex
+   endpoint and member authority are active. Follow the
+   [native inbox guide](communications-native-inboxes.md).
+5. Refresh the connector catalogue if needed. Qualify repository discovery,
+   repeated accepted-session activation and exact-recipient delivery under the
+   actual accounts.
 
 The estate adapter leaves configuration untouched until both the new Codex
 module and its trusted control hook are installed. No native daemon restart,
@@ -187,10 +206,13 @@ session. Both consume the existing Pocket ID identity. Their API resource
 grants remain separate; a Communications bearer is not a Codex bearer.
 
 The Atlas native delivery tools and Jason's recipient acknowledgement are
-already qualified. The automatic Communications outbox route into those tools
-is separate remaining work. Chris's independent native session, both actual
-Trix/Quip Dot round trips and the estate email route still need their own live
-acceptance. Email correspondence does not grant execution authority.
+already qualified. The automatic Communications outbox route is merged in
+[Codex #5](https://github.com/pipewrk/codex/pull/5) and
+[Communications #8](https://github.com/theGeekist/atlas-communications/pull/8).
+Its production publication and actual recipient delivery remain outstanding.
+Chris's independent native session, both actual Trix/Quip Dot round trips and
+the estate email route still need their own live acceptance. Email
+correspondence does not grant execution authority.
 
 The federation adapter gives those routes a consistent account authority. It
 does not replace verified native Dot event subscriptions or make Trix the sole

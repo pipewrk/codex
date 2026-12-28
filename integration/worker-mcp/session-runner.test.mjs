@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
@@ -16,10 +16,12 @@ const policy={issuer,resource,permission,scopes:['openid','groups',permission],r
 const [a,b,c]=members.map(m=>({issuer,subject:m.subject})),runner={...b,runner:true};
 const call=(w,actor,name,args={})=>w.callTool(actor,{name,arguments:args});
 const owner='a'.repeat(64),projectFingerprint='b'.repeat(64);
-test('two participant service journey: own PKCE delegation, persistent pin, silent execution, observation, report and close',async t=>{
+test('long repository service journey: own PKCE delegation, persistent pin, silent execution, observation, report and close',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'session-runner-'));
  t.after(()=>rm(dir,{recursive:true,force:true}));
  let clock=1000000,usage='ordinary_allowed',ownerId=owner,dispatches=0,reads=0,admissions=0,refreshes=0,turnStatus='completed',failureCode=null,rejectGrant=false,recoveryTransportAvailable=true,recoveryPosts=0,goalFlags=[];
+ const projectRoot=join(dir,'accessible-'+ 'a'.repeat(70),'repository-'+ 'b'.repeat(70)),projectRef='repo:'+projectRoot;
+ await mkdir(join(projectRoot,'.git'),{recursive:true});assert.ok(projectRef.length>128);
  const now=()=>clock;
  const w=createWorkforceRequests({databasePath:join(dir,'work.sqlite'),policy,isCurrent:()=>true,now});
  const recoverySocket=join(dir,'recovery.sock');
@@ -27,12 +29,12 @@ test('two participant service journey: own PKCE delegation, persistent pin, sile
  recoveryServer.listen(recoverySocket);await once(recoveryServer,'listening');
  const reportRecovery=async e=>{recoveryPosts++;return recoveryTransportAvailable?reportGrantFailure(e,{socketPath:recoverySocket}):false};
  const native=createMemberSessionRunner({issuer,subject:b.subject,directory:dir,isCurrent:()=>true,workerFactory:opts=>({
-   async observeBinding(projectId){assert.equal(projectId,'project-b');admissions++;return {ownerFingerprint:ownerId,projectFingerprint,status:usage};},
+   async observeBinding(projectId){assert.equal(projectId,projectRef);admissions++;return {ownerFingerprint:ownerId,projectFingerprint,status:usage};},
    async execute({receipt,brief,persist,checkAuthority}){
     assert.equal(opts.expectedOwner,owner);assert.equal(opts.expectedProject,projectFingerprint);
     await checkAuthority();dispatches++;
     if(ownerId!==owner){await persist('account_mismatch');return;}
-    assert.equal(receipt.projectId,'project-b');assert.match(brief,/Review/);goalFlags.push(receipt.nativeGoal===true);
+    assert.equal(receipt.projectId,projectRef);assert.match(brief,/Review/);goalFlags.push(receipt.nativeGoal===true);
     await persist('creating');await persist('thread_created',{threadId:randomUUID()});await persist('submitting');await persist('accepted',{turnId:randomUUID(),workerEvidence:{ownerFingerprint:owner,projectFingerprint}});
    },
    async result({checkAuthority}){await checkAuthority();reads++;return {turnStatus,output:'Independent native report',...(failureCode?{failureCode}:{})};}
@@ -52,7 +54,7 @@ test('two participant service journey: own PKCE delegation, persistent pin, sile
  async function post(actor,path,input){const res=await fetch('http://127.0.0.1:'+svc.server.address().port+path,{method:'POST',headers:{authorization:'Bearer '+actor,'content-type':'application/json'},body:JSON.stringify(input)});return {status:res.status,data:await res.json()};}
  try{
   await listen();
-  await call(w,a,'workforce_request',{requestId:sessionId,recipient:'b',projectRef:'project-b',brief:'Review the project documentation independently'});
+  await call(w,a,'workforce_request',{requestId:sessionId,recipient:'b',projectRef,brief:'Review the project documentation independently'});
   assert.equal(w.createRunnerChallenge(b,sessionId).isError,true);
   await call(w,b,'workforce_accept',{requestId:sessionId,decision:'accept'});
   assert.equal(w.createRunnerChallenge(a,sessionId).isError,true);

@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createWorkforceRequests} from './workforce-requests.mjs';
 import {createMemberSessionRunner} from './member-session-runner.mjs';
 import {createMemberActivity} from './member-activity.mjs';
 import {createNativeWorker} from './native-worker.mjs';
+import {createFederatedProjects} from './federated-projects.mjs';
 import {createDirectMemberWork,createMemberReceiptStore} from './member-work.mjs';
 import {createCollaborationHandler,collaborationTransport} from './workforce-collaboration-ipc.mjs';
 import {createServer} from 'node:http';
@@ -15,12 +16,16 @@ import {once} from 'node:events';
 
 const issuer='fixture',sponsor={issuer,subject:'sponsor'},recipient={issuer,subject:'recipient'},other={issuer,subject:'other'},runner={...recipient,runner:true};
 const policy={issuer,members:[sponsor,recipient,other].map(c=>({username:c.subject,subject:c.subject}))};
-async function fixture(t,{shared=true,manual=false,runnerStarted=false}={}){
+async function fixture(t,{shared=true,manual=false,runnerStarted=false,longRepository=false}={}){
  const dir=await mkdtemp(join(tmpdir(),'workforce-collaboration-'));
  t.after(()=>rm(dir,{recursive:true,force:true}));
  const dbPath=join(dir,'requests.sqlite');
  let at=100000,active=true,lost=false,readFailure=false,account='own-account',steers=0,starts=0,observations=0,wrongSnapshot=false;
- const threadId=randomUUID(),turnId=randomUUID(),nextTurnId=randomUUID();let latest=turnId,turnStarts=0;const roots=['/fixture/project'],nativeProject='recipient-project';
+ const threadId=randomUUID(),turnId=randomUUID(),nextTurnId=randomUUID();let latest=turnId,turnStarts=0;const roots=[longRepository?join(dir,'accessible-'+ 'a'.repeat(70),'repository-'+ 'b'.repeat(70)):'/fixture/project'],nativeProject='recipient-project';
+ if(longRepository)await mkdir(join(roots[0],'.git'),{recursive:true});
+ const projectRef=longRepository?'repo:'+roots[0]:nativeProject;
+ const federation=longRepository?createFederatedProjects({readPolicy:async()=>({roots}),ownRepositories:dir,listChildren:async()=>[]}):undefined;
+ let projectCreated=!longRepository;
  const history=[
    {id:'agent-1',type:'agentMessage',text:'Implementing a verified change'},
    {id:'private-user',type:'userMessage',content:[{type:'text',text:'PRIVATE PROMPT'}]},
@@ -32,6 +37,8 @@ async function fixture(t,{shared=true,manual=false,runnerStarted=false}={}){
   switch(method){
    case 'account/read':return {account:{type:'chatgpt'},userId:'recipient-user'};
    case 'account/rateLimits/read':return {accountId:account,ordinaryUsageAllowed:true,rateLimits:{spendControlReached:false}};
+   case 'project/list':return {data:projectCreated?[{id:nativeProject,roots:roots.map(path=>({path}))}]:[],nextCursor:null};
+   case 'project/create':assert.deepEqual(p.roots,roots.map(path=>({path})));assert.equal(p.metadata['estate.repository'],projectRef);projectCreated=true;return {project:{id:nativeProject,roots:p.roots}};
    case 'project/read':return {project:{id:nativeProject,roots:roots.map(path=>({path}))}};
    case 'thread/start':starts++;return {thread:{id:threadId,projectId:nativeProject},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:p.permissions},approvalPolicy:p.approvalPolicy,approvalsReviewer:p.approvalsReviewer,sandbox:p.permissions===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'dangerFullAccess'}};
    case 'thread/resume':return {thread:{id:threadId,projectId:nativeProject},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:p.permissions},approvalPolicy:p.approvalPolicy,approvalsReviewer:p.approvalsReviewer,sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:roots}};
@@ -43,15 +50,15 @@ async function fixture(t,{shared=true,manual=false,runnerStarted=false}={}){
    default:throw Error(method);
   }
  };
- const native=createMemberSessionRunner({issuer,subject:recipient.subject,memberName:'recipient',directory:dir,isCurrent:()=>true,workerFactory:opts=>createNativeWorker({...opts,withRpc:fn=>fn(rpc),resolveRoots:async()=>roots}),activityFactory:opts=>createMemberActivity({...opts,withRpc:fn=>fn(rpc)})});
+ const native=createMemberSessionRunner({issuer,subject:recipient.subject,memberName:'recipient',directory:dir,isCurrent:()=>true,workerFactory:opts=>createNativeWorker({...opts,withRpc:fn=>fn(rpc),resolveRoots:async()=>roots,federation}),activityFactory:opts=>createMemberActivity({...opts,withRpc:fn=>fn(rpc)})});
  let w=createWorkforceRequests({databasePath:dbPath,policy,isCurrent:()=>true,now:()=>at});
  t.after(()=>{w.close();native.close()});
  const store=createMemberReceiptStore(dir);
- const own=createDirectMemberWork({issuer,subject:recipient.subject,memberName:'recipient',store,isCurrent:()=>true,withRpc:fn=>fn(rpc),resolveRoots:async()=>roots});
+ const own=createDirectMemberWork({issuer,subject:recipient.subject,memberName:'recipient',store,isCurrent:()=>true,worker:createNativeWorker({withRpc:fn=>fn(rpc),resolveRoots:async()=>roots,federation})});
  const socketPath=join(dir,'collaboration.sock');
  let transport;
  if(manual){
-  const handler=createCollaborationHandler({issuer,subject:recipient.subject,memberName:'recipient',store,isCurrent:()=>true,authenticate:async token=>[sponsor,recipient,other].find(c=>c.subject===token),activityFactory:opts=>createMemberActivity({...opts,withRpc:fn=>fn(rpc)}),workerFactory:opts=>createNativeWorker({...opts,withRpc:fn=>fn(rpc),resolveRoots:async()=>roots})});
+  const handler=createCollaborationHandler({issuer,subject:recipient.subject,memberName:'recipient',store,isCurrent:()=>true,authenticate:async token=>[sponsor,recipient,other].find(c=>c.subject===token),activityFactory:opts=>createMemberActivity({...opts,withRpc:fn=>fn(rpc)}),workerFactory:opts=>createNativeWorker({...opts,withRpc:fn=>fn(rpc),resolveRoots:async()=>roots,federation})});
   const server=createServer(async(req,res)=>{if(!await handler(req,res)){res.writeHead(404);res.end();}});
   server.listen(socketPath);await once(server,'listening');
   t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));});
@@ -61,7 +68,7 @@ async function fixture(t,{shared=true,manual=false,runnerStarted=false}={}){
   ...(actor===recipient?own:{}),collaborate:(_subject,envelope)=>transport(actor,envelope)
  }:null);
  const sessionId=randomUUID(),requestId=randomUUID();
- const offer={requestId:sessionId,recipient:'recipient',projectRef:nativeProject,brief:'Deliver project outcome',executionMode:'implement',shareWorkerActivity:shared};
+ const offer={requestId:sessionId,recipient:'recipient',projectRef,brief:'Deliver project outcome',executionMode:'implement',shareWorkerActivity:shared};
  assert.equal((await call(sponsor,'workforce_request',offer)).structuredContent.status,'pending');
  assert.equal((await call(recipient,'workforce_accept',{requestId:sessionId,decision:'accept'})).structuredContent.status,'accepted');
  if(!manual||runnerStarted){
@@ -70,7 +77,8 @@ async function fixture(t,{shared=true,manual=false,runnerStarted=false}={}){
  }
  await call(sponsor,'workforce_session_job',{sessionId,requestId,brief:'Implement and verify'});
  const tick=()=>call(runner,'workforce_runner_tick',{sessionId});
- assert.equal((await (manual&&!runnerStarted?call(recipient,'workforce_execute',{requestId}):tick())).structuredContent.status,'accepted');
+ const dispatched=await (manual&&!runnerStarted?call(recipient,'workforce_execute',{requestId}):tick());
+ assert.equal(dispatched.structuredContent.status,'accepted',JSON.stringify(dispatched));
  const activity=(actor=sponsor)=>call(actor,'workforce_activity',{requestId});
  const queue=(args={},actor=sponsor)=>call(actor,'workforce_steer',{requestId,expectedTurnId:turnId,messageId:randomUUID(),message:'Please finish the verification.',...args});
  return {offer,sessionId,requestId,threadId,turnId,call,activity,queue,tick,native,transport,
@@ -225,4 +233,34 @@ test('recipient steers their own shared active assignment using the same native 
  const f=await fixture(t,{manual:true,runnerStarted:true});
  const sent=await f.queue({},recipient);assert.equal(sent.structuredContent.status,'accepted',JSON.stringify(sent));
  assert.equal(f.steers(),1);assert.equal(f.starts(),1);
+});
+
+test('long repository reference retains native owner and thread through manual and runner dispatch, collaboration and continuation',async t=>{
+ for(const runnerStarted of [false,true]){
+  const f=await fixture(t,{manual:true,runnerStarted,longRepository:true});
+  assert.ok(f.offer.projectRef.startsWith('repo:/'));
+  assert.ok(f.offer.projectRef.length>128&&f.offer.projectRef.length<4096);
+  const activity=await f.activity();
+  assert.equal(activity.isError,false,JSON.stringify(activity));
+  assert.equal(activity.structuredContent.executionReceipt.projectId,f.offer.projectRef);
+  assert.ok(activity.structuredContent.activity,JSON.stringify(activity.structuredContent));
+  assert.equal(activity.structuredContent.executionReceipt.nativeProjectId,'recipient-project');
+  assert.equal(f.starts(),1);
+  assert.equal((await f.activity(other)).isError,true);
+  f.setActive(false);
+  const childId=randomUUID();
+  assert.equal((await f.call(sponsor,'workforce_session_job',{sessionId:f.sessionId,requestId:childId,
+   brief:'Continue the long repository assignment',continueFrom:f.requestId})).structuredContent.status,'accepted');
+  const continued=await f.call(sponsor,'workforce_execute',{requestId:childId});
+  assert.equal(continued.structuredContent.status,'accepted',JSON.stringify(continued));
+  assert.equal(continued.structuredContent.projectId,f.offer.projectRef);
+  assert.equal(continued.structuredContent.threadId,f.threadId);
+  assert.equal(continued.structuredContent.turnId,f.nextTurnId);
+  assert.equal(f.turnStarts(),2);
+  assert.equal((await f.call(sponsor,'workforce_execute',{requestId:childId})).structuredContent.turnId,f.nextTurnId);
+  assert.equal(f.turnStarts(),2);
+  assert.equal((await f.call(other,'workforce_execution',{requestId:childId})).isError,true);
+  await f.call(recipient,'workforce_session_revoke',{sessionId:f.sessionId});
+  assert.equal((await f.call(sponsor,'workforce_execution',{requestId:childId})).isError,true);
+ }
 });

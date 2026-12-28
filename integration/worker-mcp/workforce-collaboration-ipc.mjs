@@ -34,7 +34,7 @@ export function createCollaborationHandler({issuer,subject,memberName,store,isCu
    const v=JSON.parse(Buffer.concat(chunks));
    if(!exact(v,['authority','operation','arguments'])||!exact(v.authority,['sessionId','requestId','sender','recipient','projectRef','threadId','turnId','accountRef'])||!['activity','steer','result','continue','resume'].includes(v.operation))return reply(403,{status:'not_authorised'});
    const a=v.authority,observe=v.operation==='activity';
-   if(a.recipient!==subject||!str(a.sender,255)||![a.sender,a.recipient].includes(actor.subject)||![a.sessionId,a.requestId,a.threadId,a.turnId].every(uuid)||!str(a.projectRef,128)||!/^codex-[a-f0-9]{12}$/.test(a.accountRef))return reply(403,{status:'not_authorised'});
+   if(a.recipient!==subject||!str(a.sender,255)||![a.sender,a.recipient].includes(actor.subject)||![a.sessionId,a.requestId,a.threadId,a.turnId].every(uuid)||!str(a.projectRef,4096)||!/^codex-[a-f0-9]{12}$/.test(a.accountRef))return reply(403,{status:'not_authorised'});
    if(['result','continue','resume'].includes(v.operation)){
     // The private ingress verifies the accepted session and its exact child.
     // Reuse the original owner-local receipt and binding; the actor remains

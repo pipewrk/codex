@@ -82,6 +82,22 @@ The Atlas native desktop transport works, and workers already have their owner's
 
 28 December 2026: implemented the paired Communications and Codex route. Native grants remain with the existing platform connection. Added supported receipt-only reconciliation after identifying the lost-acknowledgement recovery gap. Source fixtures retain original messages and exercise both independent owner directions. The architecture and onboarding guides distinguish the two native delivery routes and the shared authority model.
 
+28 December 2026, owner clarification: the cross-project coordinator is
+review-only for this work. The Communications implementation coordinator owns
+publication and post-publication verification. Existing evidence is reused;
+no additional CI pipeline or worker is commissioned.
+
 ## Handoff
 
-Ready for paired PR review. Publish the reviewed Codex adapter before Communications. Apply the reviewed Communications supplementary socket group through its existing canonical unit and installer, then refresh each owner's existing app. Keep TaskGraph completion manual until real recipient acceptance is recorded. Chris's own native account acceptance, the original Trix/Quip Dot round trips and independent estate email qualification remain outstanding. Do not resend an uncertain operation under a new ID.
+Codex #5 and Communications #8 are merged. The review coordinator reviews
+the outstanding Codex #6 dispatch correction. The Communications implementation
+coordinator owns publication after merge: Codex and its trusted control hook,
+Estate Operations, then Communications. Continue without another owner
+confirmation. Apply the reviewed Communications supplementary socket group
+through its existing canonical unit and installer, then refresh each owner's
+existing app.
+
+Reuse the qualified source evidence. Keep TaskGraph completion manual until
+real recipient acceptance is recorded. Chris's own native account acceptance,
+the original Trix/Quip Dot round trips and independent estate email qualification
+remain outstanding. Do not resend an uncertain operation under a new ID.
