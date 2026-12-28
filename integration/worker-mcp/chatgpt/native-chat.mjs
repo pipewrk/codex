@@ -91,8 +91,7 @@ export async function openNativeChat({
     if (!requiredId(sourceThreadId) || started.thread.ephemeral !== true || started.thread.turns?.length) {
       throw new NativeChatError('invalid_native_context', 'The native server did not provide an empty ephemeral context.');
     }
-    const invoke = async (tool, args, operationId = randomUUID()) => {
-      await assertCurrent();
+    const dispatch = async (tool, args, operationId = randomUUID()) => {
       const requestId = randomUUID();
       const reply = await desktop.pipe.request('tools/call', {
         arguments: args,
@@ -109,7 +108,8 @@ export async function openNativeChat({
     };
     const read = async (threadId, {includeTurns = false, turnLimit = 1} = {}) => {
       if (!threadIdPattern.test(threadId)) throw new NativeChatError('invalid_thread_id', 'An exact existing ChatGPT conversation UUID is required.');
-      const results = await invoke('read_thread', {
+      await assertCurrent();
+      const results = await dispatch('read_thread', {
         threadId, includeTurns, includeOutputs: includeTurns, turnLimit,
         maxOutputCharsPerItem: includeTurns ? 2000 : 0
       });
@@ -135,12 +135,14 @@ export async function openNativeChat({
         if (retained) return retained;
         // Only a new operation depends on fresh native destination validation.
         const recipient = (await read(threadId)).thread;
+        // Finish the final authority read before reserving. No asynchronous
+        // work may intervene between reservation and native socket dispatch.
         await assertCurrent();
-      const reservation = receipts.reserve(input);
+        const reservation = receipts.reserve(input);
         const raced = retainedSubmission(reservation.existing);
         if (raced) return raced;
         try {
-          const results = await invoke('send_message_to_thread', {threadId, prompt}, operationId);
+          const results = await dispatch('send_message_to_thread', {threadId, prompt}, operationId);
           if (!results.some(result => result.threadId === threadId)) {
             throw new Error('The native response did not identify the requested destination.');
           }

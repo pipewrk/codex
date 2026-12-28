@@ -314,16 +314,33 @@ test('wrong native home is rejected before creating a caller context', async t =
   assert.equal(f.calls.filter(call => call.method === 'tools/call').length, 0);
 });
 
-test('authority withdrawal during destination read prevents the send boundary', async t => {
-  let current = true;
-  const f = await fixture(t, {beforeReadReply: () => { current = false; }});
-  const client = await f.open({assertCurrent: () => { if (!current) throw new Error('authority withdrawn'); }});
+test('authority withdrawal before reservation permits the same ID after recovery', async t => {
+  let current = true, withdrawOnRead = true;
+  const f = await fixture(t, {beforeReadReply: () => { if (withdrawOnRead) current = false; }});
+  const assertCurrent = async () => {
+    await Promise.resolve();
+    if (!current) throw new Error('authority withdrawn');
+  };
+  let client = await f.open({assertCurrent});
   await assert.rejects(client.send(message), /authority withdrawn/);
   assert.equal(f.sends, 0);
   const store = openReceiptStore(f.receiptPath);
   assert.equal(store.read(message.operationId), null);
   store.close();
   await client.close();
+
+  current = true;
+  withdrawOnRead = false;
+  client = await f.open({assertCurrent});
+  try {
+    const receipt = await client.send(message);
+    assert.equal(receipt.operationId, message.operationId);
+    assert.equal(receipt.status, 'submitted');
+    assert.equal(f.sends, 1);
+    assert.deepEqual(await client.send(message), {...receipt, duplicate: true});
+    await assert.rejects(client.send({...message, prompt: 'Changed payload'}), {code: 'operation_conflict'});
+    assert.equal(f.sends, 1);
+  } finally { await client.close(); }
 });
 
 test('two clients racing the same durable operation dispatch at most once', async t => {
@@ -334,4 +351,24 @@ test('two clients racing the same durable operation dispatch at most once', asyn
   assert.ok(results.some(result => result.status === 'fulfilled' && result.value.status === 'submitted'));
   for (const result of results) if (result.status === 'rejected') assert.equal(result.reason.code, 'send_outcome_unknown');
   await first.close(); await second.close();
+});
+
+test('authority checks finish before the durable send reservation', async t => {
+  const f = await fixture(t);
+  let authorityChecks = 0;
+  const client = await f.open({assertCurrent: async () => {
+    authorityChecks++;
+    const store = openReceiptStore(f.receiptPath);
+    try {
+      if (store.read(message.operationId)) {
+        throw new Error('Authority failed before socket dispatch after a premature reservation.');
+      }
+    } finally { store.close(); }
+  }});
+  try {
+    const sent = await client.send(message);
+    assert.equal(sent.status, 'submitted');
+    assert.ok(authorityChecks > 1);
+    assert.equal(f.sends, 1);
+  } finally { await client.close(); }
 });
