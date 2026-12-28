@@ -1,14 +1,25 @@
 ---
 id: "communications-native-inboxes"
 permid: "pg:9696a2d6-50ad-4cd4-beae-c63dab98d25e"
-title: "Deliver Communications inbox messages to each owner's existing ChatGPT conversations"
+title: "Deliver Communications inbox messages to each owner's existing ChatGPT
+  conversations"
 stage: "engineering"
-status: in_progress
+status: review
 priority: "normal"
 depends_on: []
 decision_dependencies: []
 conflicts_with: []
 updated_at: "2026-12-28"
+review_links:
+  - https://github.com/pipewrk/codex/pull/5
+  - https://github.com/theGeekist/atlas-communications/pull/8
+on_merge: manual
+remaining_work: Reviewed publication of the paired Codex and Communications changes, the
+  reviewed Communications socket-group unit update, refresh of each owner's
+  existing app, real recipient claim/reply through each independent native
+  account, original Trix/Quip Dot round trips and independent estate email
+  qualification. Preserve live inbox IDs and native journals; do not resend
+  uncertain operations under replacement IDs.
 ---
 
 # communications-native-inboxes: Deliver Communications inbox messages to each owner's existing ChatGPT conversations
