@@ -15,7 +15,7 @@ review_links:
   - https://github.com/pipewrk/codex/pull/5
   - https://github.com/theGeekist/atlas-communications/pull/8
 on_merge: manual
-remaining_work: "Review and publish the owner-local Communications tool-discovery correction, then revalidate Spencer's existing pending route from its exact conversation and complete both Spencer/Quip round trips. The candidate validates the actual Jason and Chris native destinations. Initial route publication, Trix/Quip Dot round trips and both alias SMTP deliveries are complete; email replies remain separate acceptance. Preserve existing inboxes, drafts, journals and uncertain operation IDs."
+remaining_work: "Owner-local tool discovery is published at d3fc4b49 and both actual native destinations validate. Revalidate Spencer's existing pending route from its exact conversation, then complete both Spencer/Quip round trips. Diagnose the separately reported event-route return rejection using the original failed call identifiers. Email replies remain separate acceptance. Preserve existing inboxes, journals and uncertain operation IDs."
 ---
 
 # communications-native-inboxes: Deliver Communications inbox messages to each owner's existing ChatGPT conversations
@@ -122,15 +122,33 @@ chat validated while its inbox remained active. No messages, inference turns,
 new subscriptions or production promotion occurred. Exact private evidence:
  /srv/codex/release-evidence/communications-owner-discovery-20261228.json.
 
+28 December 2026, reviewed publication: Codex #8 was merged at d3fc4b49.
+Published the exact merge through codex-adapter-publish@ with the installed
+dedicated deploy identity. Required release qualification passed 209/209
+adapter tests and nine native synthetic-provider scenarios. The installed
+payload SHA-256 is
+ded5a0f486417b43ad6ec020fe3957e95c28f573c74d51bf7f24d1d2181e0316.
+The publisher verified activation, adapter readiness, protected-resource
+metadata and anonymous rejection. Both actual production Unix endpoints
+returned HTTP 200 / validated for Chris's Spencer destination and Jason's
+existing Communications destination. Native desktop PID was unchanged.
+
+No existing subscription or message was changed during publication. Spencer
+remained pending; real recipient claim/reply remains outstanding. Private
+receipt:
+ /srv/codex/release-evidence/d3fc4b49b0c1603013af063a2a7ea363c2f1306d-communications-live.json.
+Durable publication report:
+ https://github.com/pipewrk/codex/pull/8#issuecomment-8143021820.
+
 ## Handoff
 
-The initial route publication is complete. Review and publish the owner-local
-tool-discovery correction before revalidating Spencer's existing pending route.
-The actual candidate validates both Jason's and Chris's exact destinations.
-Spencer's namespace differs from the old hard-coded broker name; the current
-native catalogue already contains the required tool. Repeat registration once
-from his existing conversation after publication, then verify both isolated
-Spencer/Quip round trips. Do not create a replacement inbox.
+The owner-local tool-discovery correction is published at
+d3fc4b49b0c1603013af063a2a7ea363c2f1306d. Both actual production member
+endpoints return HTTP 200 / validated for the intended destinations.
+Spencer's original inbox remains pending. Repeat registration once from his
+existing conversation, then verify both isolated Spencer/Quip round trips.
+Do not create a replacement inbox. Event-route return failures require their
+own exact failed call identifiers and authorisation evidence.
 
 Keep TaskGraph completion manual until independent native recipient claim/reply
 is recorded. Both Trix/Quip Dot event round trips and both alias SMTP deliveries

@@ -234,9 +234,9 @@ It retains exact synthetic correlation IDs and native mail submission receipts.
 
 | Remaining acceptance | Next action |
 | --- | --- |
-| Regular-chat app catalogue | Publish the reviewed owner-local discovery correction described below. Both actual catalogues contain the route operation; their namespaces differ. |
+| Regular-chat app catalogue | Published at d3fc4b49. Both actual production brokers now resolve their owner's route operation. |
 | Automatic regular-chat delivery | Revalidate Spencer's same pending route after the correction. Verify exact claim, correlated reply and recipient completion in both Spencer/Quip directions. |
-| Chris's native Atlas account | Candidate validation reaches his exact existing Spencer chat through his own account. Production activation and recipient claim/reply remain open. |
+| Chris's native Atlas account | Production validation reaches his exact existing Spencer chat through his own account. Inbox activation and recipient claim/reply remain open. |
 | Estate email replies | Retain the original neutral mail checks and confirm replies in the sender's own mailbox. Do not infer a Dotmail polling interval from the estate notification timer. |
 
 Keep the owning TaskGraph work in review until these live acceptance items are
@@ -283,3 +283,33 @@ Regular conversations use `assistant_register`. Trix and Quip retain their
 working native event subscriptions. No experimental public enrolment tool is
 needed for this correction. The separate Codex read/send/receipt tools remain
 the supported direct native-chat operations; they are not inbox registration.
+
+## Published discovery correction
+
+The reviewed merge `d3fc4b49b0c1603013af063a2a7ea363c2f1306d` is published on
+Atlas. The existing dedicated adapter publisher verified activation, adapter
+readiness, protected-resource metadata and anonymous rejection.
+
+| Evidence | Result |
+| --- | --- |
+| Exact release qualification | 209/209 adapter tests and nine installed-native synthetic-provider scenarios passed. |
+| Chris's production broker | HTTP 200 / validated for the exact existing Spencer destination. Original inbox remains pending. |
+| Jason's production broker | HTTP 200 / validated for the exact existing Communications destination. Original inbox remains active. |
+| Installed payload SHA-256 | `ded5a0f486417b43ad6ec020fe3957e95c28f573c74d51bf7f24d1d2181e0316` |
+| Preserved runtime | Native desktop PID unchanged; existing identities, subscriptions, message journals and Communications release retained. |
+
+Publication report:
+[Codex #8](https://github.com/pipewrk/codex/pull/8#issuecomment-8143021820).
+Private exact-ID production receipt:
+`/srv/codex/release-evidence/d3fc4b49b0c1603013af063a2a7ea363c2f1306d-communications-live.json`.
+
+Spencer can now repeat registration from the same existing conversation.
+Activation must reuse his original pending inbox. The two real recipient
+round trips remain outstanding. Production destination validation does not
+stand in for message claim, correlated reply and final recipient completion.
+
+An event-route return rejection requires separate diagnosis. The current
+Communications `inbox_unavailable` result covers inactive or expired inboxes,
+failed recipient-authority lookup and a binding/token change during validation.
+Keep the original failed call identifiers to distinguish these cases. A native
+namespace correction does not change webhook authorisation or lease handling.
