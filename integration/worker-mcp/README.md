@@ -15,6 +15,14 @@ account. Each member retains independent authority and state. Public rollout
 and independent member acceptance are recorded with the owning task; no native
 cloud-task enrolment or Communications subscription is implied.
 
+## Federated account access
+
+The [account authority guide](../../docs/federated-account-access.md) describes
+the candidate adapter for automatic repository availability and reusable account
+authorisation. It consumes the existing estate workforce and Unix permissions.
+Native work contexts are created when accepted work needs them. The guide also
+records the three-repository deployment order and grant-store compatibility.
+
 ## Responsibilities and current deployment
 
 The [current evidence inventory](../../docs/federated-workers-current.md)
@@ -35,9 +43,10 @@ broker and original-recipient session runner:
 - `commission.mjs`, `workforce-binding.mjs` and restricted native inspection
   remain earlier candidate/test seams, not an alternative deployed executor.
 
-Direct member work selects its own native project. Review remains the
-compatibility default; explicitly select implementation to perform actual
-workspace changes. The accepted recipient session pins owner/project/mode,
+Direct member work selects an accessible repository or its existing native
+project. Review and implementation describe the assignment's intent. Both use
+the configured native host execution profile. The accepted recipient session
+pins owner/project,
 permits durable jobs and continuation, and can opt in to collaboration and
 TaskGraph evidence. Native execution and project grants remain authoritative.
 A temporary capacity denial does not switch accounts or replay an uncertain
@@ -51,15 +60,18 @@ runtime contracts; it does not change the deployed API.
 
 ### Deployment-owned identity policy
 
-Copy `identity.example.json` as a template for the root-owned
-`/etc/atlas-codex/identity.json`. Reconcile values with the existing Pocket ID
-resource, exact delegated client grants and explicitly enrolled Unix members.
-Do not put live subject identifiers or credentials into the portable package.
-The directory must be root-owned and not group/other writable; the regular
-file must be root-owned and readable by the individual brokers, with no
-group/other write access. The ingress and each broker load the same file,
-verify live membership independently and reject stale revisions until a
-controlled service restart. Native daemon accounts are unaffected.
+The root-owned `/etc/atlas-codex/identity.json` retains the existing Pocket ID
+resource and exact delegated grants. When federation is activated, the estate
+workforce reconciler derives its members, administrator group and policy path
+from canonical authority. `identity.example.json` remains a deployment template.
+It is not an additional membership registry.
+
+The directory and regular file must be root-owned with no group/other writes.
+The ingress and member brokers verify the original token and current projection
+independently. Membership changes are read live. Changes to the authentication
+contract require an adapter reload through the fixed installed hook. See the
+account authority guide for rollout and recovery. Keep live identifiers and
+credentials out of the portable package.
 
 
 ## Qualification and acceptance

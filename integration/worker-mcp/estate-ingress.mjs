@@ -6,15 +6,14 @@ import {createRecoveryIngress} from './session-recovery.mjs';
 import {publishWorkNotifications} from './workforce-notifications.mjs';
 import {createWorkerMcpHttp} from './http.mjs';
 import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
-import {readIdentityPolicy,currentIdentityPolicy,memberForSubject,brokerSocket} from './identity-policy.mjs';
+import {createIdentityPolicyView,memberForSubject,brokerSocket} from './identity-policy.mjs';
 import {createWorkforceRequests} from './workforce-requests.mjs';
 import {brokerTools,composeIngressTools} from './ingress-tools.mjs';
 import {collaborationTransport} from './workforce-collaboration-ipc.mjs';
 import {loadHostRoutes,createHostPins,hostAwareBroker} from './host-dispatch.mjs';
 import {createWorkforceBrowser,createWorkforceHubAuthenticator} from './workforce-browser.mjs';
-const policy=readIdentityPolicy(),{resource,issuer,scopes}=policy;
-const isCurrent=()=>currentIdentityPolicy(policy);
-const auth=createPocketIdAuthenticator({policy,isCurrent});
+const {policy,isCurrent}=createIdentityPolicyView(),{resource,issuer,scopes}=policy;
+const auth=createPocketIdAuthenticator({policy,isCurrent,reportUnavailable:true});
 const authority=new URL(resource);
 const local=createWorkforceRequests({databasePath:join(process.env.STATE_DIRECTORY,'work-requests.sqlite'),policy,isCurrent});
 // Each installed host owns its own infrastructure identity and route projection.
