@@ -10,7 +10,7 @@ import {createHostBrokerTools} from './host-transport.mjs';
 import {operations} from './operations.mjs';
 const host=/^[a-z][a-z0-9-]{0,63}$/;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const direct=new Set(['runtime_status','account_usage','member_projects','member_project_context','member_commission','member_resume','member_result','member_activity','member_steer']);
+const direct=new Set(['runtime_status','account_usage','member_projects','member_capabilities','member_project_context','member_commission','member_resume','member_result','member_activity','member_steer']);
 const fail=(status,reason,hostId)=>({structuredContent:{status,reason,...(hostId?{hostId}:{})},content:[{type:'text',text:JSON.stringify({status,reason,...(hostId?{hostId}:{})})}],isError:true});
 export function parseHostRoutes(bytes,policy,{localHostId='atlas'}={}){
  const cfg=JSON.parse(bytes);

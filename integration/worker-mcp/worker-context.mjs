@@ -9,9 +9,9 @@ import {outcomeGuidance} from './commissioning-contract.mjs';
 
 // A bounded host inventory, not a claim that each command is available
 // inside every native sandbox. Never include the environment or credentials.
-async function hostTools(){
+export async function hostTools(){
  const paths=(process.env.PATH??'').split(delimiter).filter(isAbsolute).slice(0,64);
- const names=['bash','git','gh','rg','node','npm','bun','python3','cargo','rustc','make','tg','flock','termix','ssh','systemctl','curl'];
+ const names=['bash','git','gh','wrangler','rg','node','npm','bun','python3','cargo','rustc','make','tg','flock','termix','ssh','systemctl','curl'];
  return (await Promise.all(names.map(async name=>{
   for(const path of paths){
    const file=join(path,name);
@@ -33,15 +33,17 @@ export async function workerContext({mode,roots,nativePermissionProfile=':worksp
  const sourcePaths=project.instructions?.map(x=>x.path).filter(x=>typeof x==='string')??[];
  return [
   outcomeGuidance,
+  'Read required guidance once. Resolve only governing ancestors and paths to affected files. Avoid recursive AGENTS.md searches and sibling scans unless explicitly assigned. Start with the closest relevant source or failing check. Batch independent reads and filter output. Reuse unchanged evidence.',
+  nativePermissionProfile!==':read-only'?'Use exec_command for local work. Prefer authorised gh, project Wrangler and Termix CLI where available. Use connectors for capabilities missing locally. Never route around a denial.':'',
   'Native execution context: '+JSON.stringify({host:actual.host,user:actual.user,platform:actual.platform,cwd:root,workspaceRoots:roots,mode,nativePermissionProfile}),
-  nativePermissionProfile===':danger-full-access'?'Your native shell runs directly as the enrolled host Unix user in the canonical checkout, with networking and native host tools available subject to real OS and managed policy. Use the actual host tools appropriate to the assignment. No routine sandbox escalation is necessary.':nativePermissionProfile===':workspace'?'Use native exec_command in the actual host checkout. For necessary host operations outside the workspace sandbox, request native reviewed execution using sandbox_permissions: require_escalated and a specific justification. The native auto-review decision remains authoritative; this is not root elevation. Do not substitute a remote shell connector.':'Use native shell in the configured host profile; respect actual native policy.',
-  available.length?'Tools observed in the executing broker PATH: '+available.map(t=>t.name+' ('+t.path+')').join(', ')+'. Check availability and version in your native shell when relevant; broker visibility is not a guarantee of sandbox behaviour.':'',
+  nativePermissionProfile===':danger-full-access'?'Direct host shell in the canonical checkout. Use existing Unix grants. No routine sandbox escalation is necessary.':nativePermissionProfile===':workspace'?'For necessary host operations beyond the workspace use sandbox_permissions: require_escalated with a specific justification. Respect review. Unix elevation is separate.':'Stay within the native read-only profile.',
+  available.length?'Broker PATH (broker visibility is not a guarantee of sandbox access): '+available.map(t=>t.name+' ('+t.path+')').join(', '):'',
   'Consult applicable project instructions and relevant materials. Project instruction discovery: '+project.contextOutcome+(sourcePaths.length?'; sources: '+sourcePaths.join(', '):'')+'.',
   estate?'Read /srv/atlas-estate/ATLAS-RUNTIME-OPERATIONS.md for the actual estate execution and coordination procedures.':'',
   skill?'Use the installed TaskGraph worker skill /opt/taskgraph/current/worker-skill/SKILL.md and native tg CLI for the task.':'',
   taskgraph?'TaskGraph task: '+taskgraph.taskId+'; task revision: '+taskgraph.taskRevision+'; repository revision: '+taskgraph.repositoryRevision+'. Read the native task and its governing context before working. Do not mutate task lifecycle.':'',
   continuation?'Continue the same assignment using the existing thread context. Address the remaining work and verify the outcome; preserve earlier evidence.':'',
-  'Verify the outcome using evidence appropriate to the assignment. Distinguish a genuine problem from a runner/environment failure. Inspect actual errors and use available authorised alternatives. Accept independently supplied verification with attribution rather than repeating it unnecessarily. Do not claim unperformed checks passed. A completed turn is not acceptance. Report exact evidence, unresolved work and genuine blockers without exposing private credentials or unrelated data.',
+  'Verify each criterion. Distinguish a genuine problem from a runner/environment failure. Report attributed evidence, remaining gaps and blockers without secrets. Turn completion is not acceptance.',
   'Assignment from the commissioner:',brief
  ].filter(Boolean).join('\n\n');
 }

@@ -1,6 +1,6 @@
 import {isRepositoryRef,listNativeProjects} from './federated-projects.mjs';
 import {readNativeContext} from './native-context-reader.mjs';
-import {workerContext} from './worker-context.mjs';
+import {workerContext,hostTools} from './worker-context.mjs';
 import {readNativeTurnUsage} from './native-usage.mjs';
 import {assignmentGoalObjective,goalDigest,goalMetrics,matchingGoal,readNativeGoalTrace} from './native-goal.mjs';
 // Native Codex worker implementation. The workforce coordinator knows only
@@ -97,9 +97,29 @@ export async function resolveNativeProject(rpc,ref,{resolveRoots=validRoots,read
   if(await readKey(roots[0])!==key)throw Error('canonical project changed');
   return {project,roots};
 }
+export async function visibleModels(rpc){
+  const models=[], seen=new Set();
+  let cursor;
+  do {
+    const page=await rpc('model/list',{includeHidden:false,...(cursor?{cursor}:{})});
+    for(const m of page.data){
+      if(!m.hidden)models.push({model:m.model,name:m.displayName,specialty:m.modelSpecialty,
+        efforts:m.supportedReasoningEfforts.map(e=>e.reasoningEffort),defaultEffort:m.defaultReasoningEffort});
+    }
+    cursor=page.nextCursor;
+    if(cursor&&seen.has(cursor))throw Error('repeated model cursor');
+    seen.add(cursor);
+  }while(cursor);
+  return models;
+}
+
 export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null,expectedProject=null,readTaskGraph=inspectTaskGraph,readKey=readProjectKey,now=Date.now,nativePermissionProfile=defaultNativeExecutionProfile,readGoalTrace=readNativeGoalTrace,federation=null}={}) {
   const resolveProject=(rpc,ref,options={})=>federation?federation.resolve(rpc,ref,{...options,resolveNative:()=>resolveNativeProject(rpc,ref,{resolveRoots,readKey})}):resolveNativeProject(rpc,ref,{resolveRoots,readKey});
   return Object.freeze({
+    async capabilities(){
+      const [models,tools]=await Promise.all([withRpc(visibleModels),hostTools()]);
+      return {models,hostTools:tools.map(t=>t.name),nativePermissionProfile};
+    },
     async listProjects(){
       try{return await withRpc(async rpc=>{
         if(federation)return federation.list(rpc);
@@ -164,6 +184,14 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         if(canonicalProjectRef(r.projectId)&&r.taskgraph&&r.taskgraph.projectId!==r.projectId.slice('taskgraph:'.length)){await persist('effective_scope_mismatch');return;}
         const projectFingerprint=hash(JSON.stringify({projectId:project.id,roots}));
         if((expectedProject!==null&&expectedProject!==projectFingerprint)||(r.workerEvidence?.projectFingerprint&&r.workerEvidence.projectFingerprint!==projectFingerprint)){await persist('effective_scope_mismatch');return}
+        const requested=r.selection;
+        if(requested){
+          const models=await visibleModels(rpc);
+          if(!models.some(m=>m.model===requested.model&&m.efforts.includes(requested.effort))){
+            await persist('unsupported_model_selection');return;
+          }
+        }
+        const settings=requested?{model:requested.model,config:{model_reasoning_effort:requested.effort}}:{};
         const mode=r.executionMode??'review';
         // The host member's native execution profile is independent of
         // assignment intent. Old receipts retain the effective profile they
@@ -202,14 +230,14 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           try{state=await previousTurn()}catch{state='native_thread_unavailable'}
           if(state!=='ready'){await persist('pending',{pendingReason:state,workerEvidence,...graphEvidence});return;}
           await checkAuthority();
-          try{t=await rpc('thread/resume',{threadId:r.continuation.threadId,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,...approvals,excludeTurns:true});}
+          try{t=await rpc('thread/resume',{...settings,threadId:r.continuation.threadId,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,...approvals,excludeTurns:true});}
           catch{await persist('pending',{pendingReason:'native_thread_unavailable',workerEvidence,...graphEvidence});return;}
           threadId=t?.thread?.id;
           if(threadId!==r.continuation.threadId){await persist('effective_scope_mismatch');return;}
         }else{
           await persist('creating',{workerEvidence,...graphEvidence});
           await checkAuthority();
-          t=await rpc('thread/start',{projectId:project.id,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,...approvals,ephemeral:false});
+          t=await rpc('thread/start',{...settings,projectId:project.id,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,...approvals,ephemeral:false});
           if(!uuid.test(t?.thread?.id??''))throw Error('native thread unavailable');
           threadId=t.thread.id;
           await persist('thread_created',{threadId});
@@ -226,11 +254,15 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
             if(await previousTurn()!=='ready'||(await rpc('thread/goal/get',{threadId})).goal?.status==='active'||(await observe(threadId)).identity!==first.identity)throw Error('thread changed');
             await checkAuthority();
             await rpc('thread/settings/update',{threadId,permissions:permission,...approvals});
-            t=await rpc('thread/resume',{threadId,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,...approvals,excludeTurns:true});
+            t=await rpc('thread/resume',{...settings,threadId,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,...approvals,excludeTurns:true});
           }catch{await persist('effective_scope_mismatch',{workerEvidence});return;}
         }
         if(!sameNativeProject(t)||!sameNativeProfile(t)){
           await persist('effective_scope_mismatch',{workerEvidence});return;
+        }
+        if(typeof t.model==='string')workerEvidence.effectiveModel={model:t.model,effort:t.reasoningEffort??null};
+        if(requested&&(t.model!==requested.model||t.reasoningEffort!==requested.effort)){
+          await persist('effective_model_mismatch',{workerEvidence});return;
         }
         const current=await observe(threadId);
         if(current.identity!==first.identity){if(r.continuation)await persist('pending',{pendingReason:'account_mismatch',workerEvidence,...graphEvidence});else await persist('account_mismatch');return}
@@ -254,7 +286,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           }
           const objective=assignmentGoalObjective(r.requestId,brief);
           goalBinding={objectiveDigest:goalDigest(objective),createdAt:null};
-          await persist('submitting',{threadId,goalBinding});
+          await persist('submitting',{threadId,goalBinding,workerEvidence});
           await checkAuthority();
           if(existing){
             const cleared=await rpc('thread/goal/clear',{threadId,origin:'user'});
@@ -264,9 +296,9 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           if(!matchingGoal(prepared,goalBinding,threadId)||prepared.status!=='paused')throw Error('native goal not prepared');
           goalBinding={...goalBinding,createdAt:prepared.createdAt};
           await persist('submitting',{threadId,goalBinding});
-        }else await persist('submitting',r.continuation?{threadId}:{});
+        }else await persist('submitting',{threadId,workerEvidence});
         await checkAuthority();
-        const turn=await rpc('turn/start',{threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:prompt}]});
+        const turn=await rpc('turn/start',{...requested,threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:prompt}]});
         if(typeof turn?.turn?.id!=='string'||!turn.turn.id)throw Error('native turn unavailable');
         // Persist the initial turn before activating the native Goal. A
         // lost activation reply is reconciled by readback, never replayed.
