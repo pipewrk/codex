@@ -178,8 +178,9 @@ running. The CLI returned the marker in 59.9 seconds, including the
 requested fixture sleep. Three managed metadata reads took 0.26, 0.45
 and 2.60 seconds. The installed CLI reported 13 enabled MCP
 registrations. The daemon read back 79 installed plugins, 78 enabled,
-and 322 enabled skills for the same trusted project. A complete live
-MCP tool inventory timed out. Live Desktop attachment and Android write
+and 322 enabled skills for the same trusted project. A targeted hosted
+`codex_apps` read exposed 2,337 tools. A complete live MCP tool inventory
+timed out. Live Desktop attachment and Android write
 and steer need an installed-client check. The active standalone Astra
 process held the exact thread's native writer lock and stayed with its
 existing owner. The
