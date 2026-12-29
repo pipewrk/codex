@@ -108,6 +108,58 @@ acceptance remain open. The candidate is in
 [Fedora release and rollback procedure](../../integration/worker-mcp/deploy/README.md#fedora-member-route).
 No production policy or service was changed.
 
+29 December 2026 — Live Fedora enrollment. Published the reviewed
+`3f60b291807e0188075c26a5d08be9e7d007b6a1` adapter through the existing
+publisher and installed the identical Fedora payload with SHA-256
+`b2806cc13cc10718b515b48339cf2c79b2bc70333815b4673592aab7670932ca`.
+The stage passed 231 adapter checks and the installed-native smoke.
+Atlas retained `a432419689ef4b16bb7251eacfb5b77a3303b3f4` as previous.
+Protected metadata returned HTTP 200 and anonymous Atlas MCP returned 401.
+The Fedora socket rejected a non-Atlas source and its app-layer endpoint
+returned 401 to an anonymous Atlas peer. The native App Server PIDs on
+both hosts stayed stable.
+
+The existing authenticated member saw Atlas and Fedora in `member_hosts`
+and read each host's native capabilities. Fedora resolved the existing
+trusted Garmin legacy checkout. Its first context request found a missing
+`/usr/local/bin/agents-md-resolver`. The same root-owned, verified resolver
+used by Atlas was qualified against the exact Fedora root and its out-of-root
+denial, then installed. Authenticated project context returned the exact
+`AGENTS.md` source and the same Fedora Unix identity before and after native
+registration.
+
+One owner-authorized, read-only test reached the actual Fedora native
+worker through `member_commission`. The dispatch receipt arrived in
+12.8 seconds. The first assistant response was 22.5 seconds after native
+turn start, and the turn completed in 40.4 seconds. `member_result`
+retained the exact Fedora thread and turn, one successful shell command,
+zero file changes, and the expected host, owner, root and Git revision.
+The live request used the owner's existing authority. The alternate-subject
+denial was qualified with signed fixtures.
+
+An explicit Atlas lookup of that receipt failed with `host_conflict`.
+Withdrawing the single peer record for 2.6 seconds removed Fedora from
+discovery while authenticated Atlas capabilities remained healthy. The
+existing Fedora receipt returned `unknown_host` during withdrawal. The
+Fedora receiver was stopped with its socket active. Restoring the identical
+record let the socket launch a fresh broker and return the same completed
+receipt in 8.6 seconds. Replaying the same commission returned its
+original identifiers in 1.1 seconds. Fedora retained one receipt and one
+native turn. Live Atlas adapter rollback remains available through the
+verified previous release.
+
+The native report returned through the authenticated Codex MCP. The Fedora
+broker's native inbox validator loaded the original saved test thread from
+`notLoaded`, verified its scoped account, and completed in 6.1 seconds.
+The trace contained no new thread or turn submission. The native default
+list found the commissioned thread by exact ID. Fedora worker-owned delivery
+through Communications V2 remains pending the
+separately authenticated host-aware validation hop. The receiver's private
+TCP interface continues to reject the Atlas Unix callback path. Preserve
+the existing pending inboxes and verify an original worker-owned send
+after the Communications release. Actual Desktop attachment, Android
+deep links, and live reboot acceptance remain separate.
+
 ## Handoff
 
 Continue from the native brief and original evidence. Do not infer human acceptance from deployment or test passes.
