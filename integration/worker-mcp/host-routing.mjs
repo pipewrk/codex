@@ -1,12 +1,28 @@
-// Pure host selection contract. Infrastructure identity, Termix connection
+// Pure host selection contract. Infrastructure identity, connection
 // identity, and the authenticated member subject are separate values. This module
 // chooses a route; an injected transport remains responsible for execution.
+import {isIP} from 'node:net';
 const bounded = value => typeof value === 'string' && value.length > 0 && value.length <= 128 && !/[\x00-\x20\x7f]/.test(value);
 const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const deny = reason => Object.freeze({ allowed: false, reason });
 
+export function tailnetConnectionRef(address, port) {
+  if (typeof address !== 'string' || isIP(address) !== 4) return null;
+  const [first, second] = address.split('.').map(Number);
+  if (first !== 100 || second < 64 || second > 127 ||
+      !Number.isSafeInteger(port) || port < 1024 || port > 65535) return null;
+  return `tailnet:${address}:${port}`;
+}
+
+export function isRemoteConnectionRef(value) {
+  if (Number.isSafeInteger(value)) return value > 0;
+  if (typeof value !== 'string') return false;
+  const [, address, port] = value.split(':');
+  return value === tailnetConnectionRef(address, Number(port));
+}
+
 function connectionRef(value) {
-  return value === null || (Number.isSafeInteger(value) && value > 0);
+  return value === null || isRemoteConnectionRef(value);
 }
 
 /** Validate and freeze an explicit host/member routing registry. */
@@ -56,7 +72,7 @@ export function resolveHostRoute(registry, { memberId, hostId } = {}) {
   return Object.freeze({ allowed: true, route: Object.freeze({ memberId, hostId: selectedHostId, connectionRef: routes[0].connectionRef }) });
 }
 
-/** Retain the selected infrastructure and Termix connection in an operation receipt. */
+/** Retain the selected infrastructure and connection in an operation receipt. */
 export function retainHostRouteReceipt(receipt, route) {
   if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) || !route?.allowed ||
       !exact(route.route, ['memberId', 'hostId', 'connectionRef']) || !bounded(route.route.memberId) ||

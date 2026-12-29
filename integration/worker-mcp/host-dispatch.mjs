@@ -2,10 +2,8 @@
 // member-local authority. Durable host pins are routing metadata, not grants.
 import {DatabaseSync} from 'node:sqlite';
 import {request} from 'node:http';
-import {lstatSync,readFileSync} from 'node:fs';
-import {dirname} from 'node:path';
-import {isIP} from 'node:net';
-import {createHostRegistry,resolveHostRoute} from './host-routing.mjs';
+import {createHostRegistry,resolveHostRoute,tailnetConnectionRef} from './host-routing.mjs';
+import {readTrustedPolicyFile} from './identity-policy.mjs';
 import {createHostBrokerTools} from './host-transport.mjs';
 import {operations} from './operations.mjs';
 const host=/^[a-z][a-z0-9-]{0,63}$/;
@@ -17,17 +15,22 @@ export function parseHostRoutes(bytes,policy,{localHostId='atlas'}={}){
  if(!host.test(localHostId)||cfg?.schemaVersion!==1||!Array.isArray(cfg.routes)||cfg.routes.length>128)throw Error('invalid host configuration');
  const subjects=new Set(policy.members.map(m=>m.subject)),seen=new Set(),routes=[];
  for(const r of cfg.routes){
-  if(!r||Object.keys(r).sort().join(',')!=='address,connectionRef,hostId,port,subject'||!host.test(r.hostId)||r.hostId===localHostId||!subjects.has(r.subject)||!Number.isSafeInteger(r.connectionRef)||r.connectionRef<1||isIP(r.address)!==4||!/^100\./.test(r.address)||Number(r.address.split('.')[1])<64||Number(r.address.split('.')[1])>127||!Number.isSafeInteger(r.port)||r.port<1024||r.port>65535)throw Error('invalid remote host route');
+  if(!r||typeof r!=='object')throw Error('invalid remote host route');
+  const keys=Object.keys(r).sort().join(',');
+  const peer=tailnetConnectionRef(r.address,r.port);
+  const existing=keys==='address,connectionRef,hostId,port,subject'&&Number.isSafeInteger(r.connectionRef)&&r.connectionRef>0;
+  const direct=keys==='address,hostId,port,subject';
+  if((!existing&&!direct)||typeof r.hostId!=='string'||!host.test(r.hostId)||r.hostId===localHostId||!subjects.has(r.subject)||!peer)throw Error('invalid remote host route');
   const key=r.subject+'\0'+r.hostId;
-  if(seen.has(key))throw Error('ambiguous remote member route');seen.add(key);routes.push(Object.freeze({...r}));
+  if(seen.has(key))throw Error('ambiguous remote member route');
+  seen.add(key);
+  routes.push(Object.freeze({...r,connectionRef:existing?r.connectionRef:peer}));
  }
  return Object.freeze(routes);
 }
 export function loadHostRoutes(policy,path='/etc/atlas-codex/hosts.json',{localHostId='atlas'}={}){
  try{
-  const d=lstatSync(dirname(path)),f=lstatSync(path);
-  if(d.uid!==0||d.mode&0o022||!f.isFile()||f.uid!==0||f.mode&0o022||f.size>65536)throw Error('untrusted host configuration');
-  return parseHostRoutes(readFileSync(path),policy,{localHostId});
+  return parseHostRoutes(readTrustedPolicyFile(path,{maxBytes:65536}),policy,{localHostId});
  }catch(e){if(e.code==='ENOENT')return [];throw e}
 }
 export function sendPrivateBroker({address,port}) {
@@ -55,14 +58,16 @@ export function createHostPins(databasePath){
 }
 export function hostAwareBroker({caller,token,member,atlas,routes,pins,localHostId='atlas',sendFactory=sendPrivateBroker}){
  if(!host.test(localHostId))throw Error('invalid local infrastructure host');
- const remote=routes.filter(r=>r.subject===caller.subject);
+ // A rejected configuration withdraws remote routing for this request only.
+ // Keep serving the local broker while operators replace the route file.
+ const remote=(routes??[]).filter(r=>r.subject===caller.subject);
  if(remote.some(r=>r.hostId===localHostId))throw Error('local infrastructure host cannot be a remote route');
  const registry=createHostRegistry({hosts:[{hostId:localHostId,online:true},...remote.map(r=>({hostId:r.hostId,online:true}))],members:[{memberId:caller.subject,routes:[{hostId:localHostId,connectionRef:null},...remote.map(r=>({hostId:r.hostId,connectionRef:r.connectionRef}))]}]});
  const select=hostId=>resolveHostRoute(registry,{memberId:caller.subject,hostId});
  // Route registries model the local host without a Termix SSH connection ID.
  // Retained pins still use a stable internal binding, preserving Atlas rows
  // written by the earlier dispatcher and distinguishing each host's local OS
- // identity from member-specific remote Termix connections.
+ // identity from the configured member's remote connection.
  const pinConnectionRef=route=>route.connectionRef===null
   ?(localHostId==='atlas'?'atlas-local:':'host-local:'+localHostId+':')+member.username
   :String(route.connectionRef);
@@ -83,6 +88,7 @@ export function hostAwareBroker({caller,token,member,atlas,routes,pins,localHost
    if(c.runner)return atlas.callTool(c,params);
    if(params.name==='member_hosts'){
     if(Object.keys(params.arguments??{}).length)return fail('invalid_request','member_hosts accepts no arguments');
+    if(routes===null)return fail('host_unavailable','host_registry_unavailable');
     const data={hosts:registry.hosts.map(h=>({hostId:h.hostId,reachability:'not_checked'}))};
     return {structuredContent:data,content:[{type:'text',text:JSON.stringify(data)}]};
    }
@@ -95,6 +101,7 @@ export function hostAwareBroker({caller,token,member,atlas,routes,pins,localHost
    const retained=id?pins.read(c,id):null,previous=parent?pins.read(c,parent):null;
    const selected=explicit??retained?.hostId??(parent?previous?.hostId??localHostId:undefined)??localHostId;
    if(retained&&retained.hostId!==selected||parent&&(previous?.hostId??localHostId)!==selected)return fail('host_conflict','request or continuation belongs to original host',retained?.hostId??previous?.hostId??localHostId);
+   if(routes===null&&selected!==localHostId)return fail('host_unavailable','host_registry_unavailable',selected);
    const choice=select(selected);
    if(!choice.allowed)return fail('host_unavailable',choice.reason,selected);
    const route=choice.route;

@@ -830,10 +830,10 @@ native trust state. Never remove unrelated hook entries.
 ### Host-local and cross-host routing (Atlas and Fedora)
 
 Stable infrastructure `hostId` uses the same `atlas`/`fedora` naming as
-Termix. For remote routes, `connectionRef` carries the member's numeric
-Termix connection ID separately from the fixed private receiving address and
-port; a local route has no remote connection reference. This is not an
-additional identity grant. Each installed
+Termix. A remote route can retain its numeric Termix `connectionRef`, or omit
+it when the adapter directly connects to a fixed Tailnet peer. Direct routes
+pin the configured peer address and port. Both use the same bearer and local
+member verification. Each installed
 ingress defaults to its configured local infrastructure ID (Atlas remains the
 backward-compatible default). Its owner-controlled `hosts.json` maps only
 subjects in that host's root-owned identity policy to fixed private receiving
@@ -851,7 +851,11 @@ supported failover ingress is currently commissioned. Fedora cannot currently
 serve client requests independently when Atlas is unavailable. Do not publish
 or advertise the Tailnet member-broker listener as a user MCP endpoint.
 
-`member_hosts` reports registered hosts, not live health. Direct native tools
+`member_hosts` reports registered hosts, not live health. The ingress reads
+the trusted route file on each authenticated request. Replace it atomically to
+add or withdraw a route; an invalid file returns `host_registry_unavailable`
+for host discovery and remote operations while local operations continue.
+Direct native tools
 accept optional `hostId`, defaulting to the current ingress host (Atlas for
 the existing resource); `member_projects` selects the actual host catalogue.
 Commissioning durably pins the original request to
@@ -874,7 +878,9 @@ If a Fedora worker service is commissioned, keep the existing /srv/codex-remote
 home and native App Server intact, and link candidate unit files there to the
 installed immutable release. No worker unit or Fedora identity-policy
 projection is currently installed. Keep the two hosts' native App Servers and
-independent model account identities intact.
+independent model account identities intact. Follow the
+[Fedora enrollment and rollback procedure](deploy/README.md#fedora-member-route)
+for the current shared-ingress topology.
 
 
 ## Native Goal commissioning candidate — 20 December
