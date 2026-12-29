@@ -160,6 +160,33 @@ the existing pending inboxes and verify an original worker-owned send
 after the Communications release. Actual Desktop attachment, Android
 deep links, and live reboot acceptance remain separate.
 
+29 December 2026 — Managed continuity. Fedora's managed daemon reported
+the registered host connected. An ordinary standalone `exec resume` process
+owned the affected thread while the managed daemon reported `notLoaded`.
+Its persisted Goal completed through a Code Mode custom tool result.
+The original broker could not correlate that shape with the terminal
+Goal turn. The candidate uses the current native Goal update and the exact
+owner-validated turn window, keeps changed or active Goals fenced, and
+projects an existing native writer as a pending continuation.
+
+The installed-native synthetic smoke verified receipt, original account,
+project and thread through a completed Goal continuation. A single real
+remote Exec resume of the existing harmless Fedora fixture returned its
+marker. A second managed client observed that exact thread active on
+the same project and workspace, while the original managed daemon stayed
+running. The CLI returned the marker in 59.9 seconds, including the
+requested fixture sleep. Three managed metadata reads took 0.26, 0.45
+and 2.60 seconds. The installed CLI reported 13 enabled MCP
+registrations. The daemon read back 79 installed plugins, 78 enabled,
+and 322 enabled skills for the same trusted project. A targeted hosted
+`codex_apps` read exposed 2,337 tools. A complete live MCP tool inventory
+timed out. Live Desktop attachment and Android write
+and steer need an installed-client check. The active standalone Astra
+process held the exact thread's native writer lock and stayed with its
+existing owner. The
+[managed CLI runbook](../../integration/README.md#managed-cli-attachment-and-thread-handoff)
+records the launcher and native version boundaries.
+
 ## Handoff
 
 Continue from the native brief and original evidence. Do not infer human acceptance from deployment or test passes.

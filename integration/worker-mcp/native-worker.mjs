@@ -40,13 +40,20 @@ export function openOwnRpc({respondToApprovals=true}={}) {
       try{const m=JSON.parse(raw);
         if(m.method){if(m.id!==undefined){if(respondToApprovals)ws.send(JSON.stringify({id:m.id,error:{code:-32000,message:'No additional approval granted by autonomous worker'}}));stop()}else for(const listener of listeners)listener(m);return}
         const p=pending.get(m.id);if(!p)return;
-        pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error('native request rejected')):p.resolve(m.result);
+        pending.delete(m.id);clearTimeout(p.timer);
+        if(m.error){
+          const error=Error('native request rejected');
+          if(p.resumeThread&&m.error.code===-32600&&m.error.message===`thread ${p.resumeThread} already has an active writer`)
+            error.code='native_thread_writer_busy';
+          p.reject(error);
+        }else p.resolve(m.result);
       }catch{stop()}
     });
     const rpc=(method,params)=>new Promise((resolve,reject)=>{
       if(ended||ws.readyState!==WS.OPEN)return reject(Error('native unavailable'));
       const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error('native deadline exceeded'));stop()},Math.max(1,Math.min(operations.commissionRpcTimeoutMs,deadline-Date.now())));
-      pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));
+      const resumeThread=method==='thread/resume'?params?.threadId:null;
+      pending.set(id,{resolve,reject,timer,resumeThread});ws.send(JSON.stringify({id,method,params}));
     });
     try{
       await new Promise((resolve,reject)=>{ws.once('open',resolve);ws.once('error',reject);ws.once('close',()=>reject(Error('native closed')))});
@@ -230,7 +237,12 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           const page=await rpc('thread/turns/list',{threadId:thread.id,limit:1,sortDirection:'desc'});
           const latest=page?.data?.[0];
           if(latest?.id!==r.continuation.turnId)return 'native_thread_advanced';
-          return ['completed','failed','interrupted','cancelled'].includes(latest.status)?'ready':'native_thread_busy';
+          if(!['completed','failed','interrupted','cancelled'].includes(latest.status))return 'native_thread_busy';
+          if(r.continuation.goalBinding){
+            const {goal}=await rpc('thread/goal/get',{threadId:thread.id});
+            if(goal?.status!=='complete'||!matchingGoal(goal,r.continuation.goalBinding,thread.id))return 'native_goal_predecessor_changed';
+          }
+          return 'ready';
         };
         if(r.continuation){
           // Loading an existing thread is not a new inference submission.
@@ -241,7 +253,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           if(state!=='ready'){await persist('pending',{pendingReason:state,workerEvidence,...graphEvidence});return;}
           await checkAuthority();
           try{t=await rpc('thread/resume',{...settings,threadId:r.continuation.threadId,cwd:roots[0],runtimeWorkspaceRoots:roots,permissions:permission,...approvals,excludeTurns:true});}
-          catch{await persist('pending',{pendingReason:'native_thread_unavailable',workerEvidence,...graphEvidence});return;}
+          catch(error){await persist('pending',{pendingReason:error.code==='native_thread_writer_busy'?error.code:'native_thread_unavailable',workerEvidence,...graphEvidence});return;}
           threadId=t?.thread?.id;
           if(threadId!==r.continuation.threadId){await persist('effective_scope_mismatch');return;}
         }else{
@@ -353,7 +365,12 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         // Reattach the same native thread if needed; never create a replacement.
         if(thread.status?.type==='active')return {status:'blocked',reason:'native_thread_busy'};
         await checkAuthority();
-        const attached=await rpc('thread/resume',{threadId:r.threadId,excludeTurns:true});
+        let attached;
+        try{attached=await rpc('thread/resume',{threadId:r.threadId,excludeTurns:true});}
+        catch(error){
+          if(error.code==='native_thread_writer_busy')return {status:'blocked',reason:error.code};
+          throw error;
+        }
         if(attached?.thread?.id!==r.threadId||attached.thread.projectId!==project.id||attached.activePermissionProfile?.id!==r.nativePermissionProfile)return {status:'effective_scope_mismatch'};
         const next=await observe(r.threadId);
         if(next.owner!==owner||next.status!=='ordinary_allowed')return {status:'blocked',reason:next.owner!==owner?'account_mismatch':next.status};
@@ -423,7 +440,21 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
             if(!found)return unavailable('native_goal_turn_unavailable');
             turn=found;
           }
-          const delivered=goal.status==='complete'&&trace?.completion?.turnId===turn.id&&turn.status==='completed';
+          // Code Mode can wrap the native Goal tool in a custom tool result.
+          // The model can print arbitrary output there. Instead, correlate
+          // the current durable native Goal update with the exact latest
+          // terminal turn in the owner-validated Goal lineage.
+          let completionTurnId=trace?.completion?.turnId;
+          if(!completionTurnId&&currentGoal?.status==='complete'&&matchesCommission(anchorTurn,r.requestId)&&
+             trace?.turnIds[0]===anchorTurn.id&&trace.turnIds.at(-1)===turn.id&&turn.status==='completed'&&
+             [currentGoal.updatedAt,turn.startedAt,turn.completedAt].every(Number.isSafeInteger)&&
+             turn.startedAt<=currentGoal.updatedAt&&currentGoal.updatedAt<=turn.completedAt){
+            const {goal:latestGoal}=await rpc('thread/goal/get',{threadId:r.threadId});
+            if(!matchingGoal(latestGoal,r.goalBinding,r.threadId)||latestGoal.status!=='complete'||
+               latestGoal.updatedAt!==currentGoal.updatedAt)return unavailable('native_goal_binding_changed');
+            completionTurnId=turn.id;
+          }
+          const delivered=goal.status==='complete'&&completionTurnId===turn.id&&turn.status==='completed';
           const assignmentStatus=delivered?'complete':goal.status==='active'||goal.status==='complete'&&turn.status==='inProgress'?'running':goal.status==='complete'?'reconciliation_required':'blocked';
           goalObservation={goalStatus:goal.status,assignmentStatus,goalTelemetry:goal,latestTurnId:turn.id,nativeTurnStatus:turn.status??'unknown',goalTurnIds:ids,...(delivered?{completionTurnId:turn.id}:{}),...(assignmentStatus==='blocked'?{goalReason:'native_goal_'+goal.status}:assignmentStatus==='reconciliation_required'?{goalReason:'native_goal_completion_unverified'}:{})};
           // Compatibility turnStatus is the assignment result boundary for

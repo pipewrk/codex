@@ -111,6 +111,55 @@ Atlas uses native daemon management. Fedora retains its direct-launch watchdog, 
 
 Reconcile Fedora's launch requirements with native settings before replacing its watchdog. Copying the Atlas service definition would risk losing Desktop capabilities.
 
+### Managed CLI attachment and thread handoff
+
+On the host that owns the thread, use its existing private App Server
+socket. For Codex 0.178, the ordinary TUI and non-interactive continuation
+commands are:
+
+```sh
+codex_native="$HOME/.codex/packages/app-server-daemon/current/bin/codex"
+"$codex_native" --remote unix:// resume "$THREAD_ID"
+"$codex_native" exec --remote unix:// --json resume "$THREAD_ID" "$PROMPT"
+```
+
+Non-interactive remote resume requires the exact thread UUID. It inherits
+the existing server-side workspace, trust, approval policy and account.
+Set a model or reasoning effort only when the owner requested a change.
+Use native project commissioning or the managed interactive client to
+start new work in a checkout. The installed remote Exec start uses the
+daemon's default working directory. Its standalone `review` and `exec
+review` commands lack managed attachment in this version. Use a review
+prompt on the existing thread for a managed non-interactive review.
+
+The [personal launcher](codex-shared-cli.py) defaults interactive sessions
+and `exec resume` to the private managed socket. For automatic Exec
+attachment, it omits the creation-only `--thread-source` option in either
+value form and keeps the source stored on the existing thread. It
+preserves explicitly selected native remote or Cloud modes. Use a distinct
+Codex home for standalone fixtures. After review, replace the existing
+launcher at `/srv/codex-remote/bin/codex-shared-cli` atomically and retain
+the prior launcher for rollback. The existing personal entry point stays in place.
+The launcher update itself requires no App Server restart.
+
+When another process holds the native writer lease, reconcile the exact
+owner and wait for its authorized turn to finish. A managed reader can
+report `notLoaded` or project a persisted turn as interrupted while
+the original standalone process still owns it. Preserve the native thread
+and request identity. After the lease releases, resume the same thread
+under the original managed daemon for the remaining authorized work.
+The member broker retains a blocked continuation as pending with
+`native_thread_writer_busy`.
+
+Check `remoteControl/status/read` on the private socket for the registered
+host and connection state. Compare effective `config/read`, `plugin/installed`,
+`skills/list` and bounded `mcpServerStatus/list` for the intended project.
+Record configured versus connected tools separately. Open Desktop through
+the owner launcher to qualify its configured Unix attachment and Desktop
+bridge. Check Android on the matching host while a managed turn is active
+to verify that the same thread is writable there. The native registration
+and catalogue are separate evidence from either client.
+
 ## Inspect, transfer or recover a package
 
 The transfer command stages and verifies a complete package without activating it:

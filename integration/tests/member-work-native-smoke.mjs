@@ -385,7 +385,11 @@ try{
     // Exercise the actual member broker Goal lifecycle with the installed
     // native binary, including an intermediate Stop before completion.
     const goalStore=createMemberReceiptStore(receipts);
-    const goalWorker=createNativeWorker({withRpc:fn=>fn(rpc),readGoalTrace:args=>readNativeGoalTrace({...args,home})});
+    let wrappedGoalCompletion=false;
+    const goalWorker=createNativeWorker({withRpc:fn=>fn(rpc),readGoalTrace:async args=>{
+      const trace=await readNativeGoalTrace({...args,home});
+      return wrappedGoalCompletion&&trace?{...trace,completion:null}:trace;
+    }});
     const goalWork=createDirectMemberWork({...caller,store:goalStore,worker:goalWorker,hookObserver,isCurrent:()=>true});
     const goalRequestId=randomUUID(),goalArgs={requestId:goalRequestId,projectId:project.id,brief:'Demonstrate native Goal continuation through the original member request until completion is verified.',nativeGoal:true};
     let releaseGoal;
@@ -403,6 +407,12 @@ try{
       assert.equal(interim.assignmentStatus,'running');assert.notEqual(interim.deliveryStatus,'needs_review');
       assert.equal(interim.turnId,goalReceipt.turnId);
       assert.equal(await hookObserver.read(goalRequestId),null);
+      const prematureId=randomUUID();
+      const premature=(await goalWork.callTool(caller,{name:'member_commission',arguments:{
+        requestId:prematureId,continueFrom:goalRequestId,projectId:project.id,brief:'Review the completed Goal.',nativeGoal:false
+      }})).structuredContent;
+      assert.equal(premature.reason,'native_goal_not_complete');
+      assert.equal(await goalStore.read(prematureId),null);
     }finally{releaseGoal()}
     await wait(m=>m.method==='thread/goal/updated'&&m.params.goal?.threadId===goalThread&&m.params.goal?.status==='complete');
     const goalTurns=events.filter(m=>m.method==='turn/started'&&m.params.threadId===goalThread);
@@ -442,6 +452,25 @@ try{
     assert.deepEqual(goalTriggers.slice(1),['goal','goal']);
     assert.deepEqual(violations,[]);
     console.log('PASS native goal without a budget: automatic continuation, native completion tool, usage observed; accounted tokens '+finalGoal.tokensUsed);
+
+    goalFixtureActive=false;
+    // Keep the real native Goal and turn timestamps. Model the Code Mode
+    // history projection, which omits the direct Goal tool result.
+    wrappedGoalCompletion=true;
+    const reviewArgs={requestId:randomUUID(),continueFrom:goalRequestId,projectId:project.id,
+      brief:'Review the completed synthetic Goal and return a read-only result.',nativeGoal:false};
+    const review=(await goalWork.callTool(caller,{name:'member_commission',arguments:reviewArgs})).structuredContent;
+    assert.equal(review.status,'accepted',JSON.stringify(review));
+    assert.equal(review.threadId,goalThread);
+    assert.notEqual(review.turnId,goalReceipt.turnId);
+    await wait(m=>m.method==='turn/completed'&&m.params.threadId===goalThread&&m.params.turn.id===review.turnId);
+    const reviewReceipt=await goalStore.read(reviewArgs.requestId);
+    assert.equal(reviewReceipt.continuation.turnId,observed.completionTurnId);
+    assert.equal(reviewReceipt.workerEvidence.ownerFingerprint,fingerprint);
+    assert.equal(reviewReceipt.workerEvidence.nativeProjectId,project.id);
+    assert.equal((await rpc('thread/goal/get',{threadId:goalThread})).goal.createdAt,finalGoal.createdAt);
+    assert.equal((await goalWork.callTool(caller,{name:'member_commission',arguments:reviewArgs})).structuredContent.turnId,review.turnId);
+    console.log('PASS managed continuation of wrapped Goal completion reuses the original owner, project and thread');
 
 
 
