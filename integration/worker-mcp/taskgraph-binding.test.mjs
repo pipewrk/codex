@@ -33,13 +33,13 @@ test('session jobs preserve task revision, block duplicate live attempts, use re
    case 'account/rateLimits/read':return {accountId:'fixture-own-account',ordinaryUsageAllowed:true,rateLimits:{spendControlReached:false}};
    case 'project/read':return {project:{id:'native-project',roots:roots.map(path=>({path}))}};
    case 'thread/start':starts++;if(driftOnStart)graphState='taskgraph_revision_changed';return {thread:{id:threadId,projectId:'native-project'},cwd:roots[0],runtimeWorkspaceRoots:roots,modelProvider:'openai',activePermissionProfile:{id:p.permissions},approvalPolicy:p.approvalPolicy,approvalsReviewer:p.approvalsReviewer,sandbox:p.permissions===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'dangerFullAccess'}};
-   case 'turn/start':turns++;assert.match(p.input[0].text,/TaskGraph task: fixture\/task/);return {turn:{id:turnId}};
+   case 'turn/start':turns++;assert.match(p.input[0].text,/TaskGraph task: fixture\/task at "plan\/task.md"/);return {turn:{id:turnId}};
    case 'thread/read':return {thread:{id:threadId,projectId:'native-project',status:{type:'notLoaded'}}};
    case 'thread/turns/list':return {data:[{id:turnId,status:'completed',items:[{type:'agentMessage',text:'Verified result'}]}]};
    default:throw Error(method);
   }
  };
- const native=createMemberSessionRunner({issuer,subject:b.subject,directory:dir,isCurrent:()=>true,workerFactory:opts=>createNativeWorker({...opts,withRpc:fn=>fn(rpc),resolveRoots:async()=>roots,readTaskGraph:async(root,ref)=>{checks++;assert.equal(root,roots[0]);assert.deepEqual(ref,binding);return graphState}})});
+ const native=createMemberSessionRunner({issuer,subject:b.subject,directory:dir,isCurrent:()=>true,workerFactory:opts=>createNativeWorker({...opts,withRpc:fn=>fn(rpc),resolveRoots:async()=>roots,readTaskGraph:async(root,ref,onVerified)=>{onVerified?.("plan/task.md");checks++;assert.equal(root,roots[0]);assert.deepEqual(ref,binding);return graphState}})});
  const w=createWorkforceRequests({databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true});
  const call=(actor,name,args={})=>w.callTool(actor,{name,arguments:args},actor.runner?native:null);
  try{
@@ -109,11 +109,14 @@ test('installed native TaskGraph CLI enforces actual repository, task revision a
  git('add','.');git('commit','-qm','fixture');
  const ref=(id,body)=>({projectId:config.project.id,taskId:graph.id+'/'+id,taskRevision:createHash('sha256').update(body).digest('hex'),repositoryRevision:git('rev-parse','HEAD').trim()});
  const b=ref('base',base),c=ref('child',child);
- assert.equal(await inspectTaskGraph(root,b),'ready');
- assert.equal(await inspectTaskGraph(root,c),'taskgraph_blocked');
+ const verified=[];
+ assert.equal(await inspectTaskGraph(root,b,p=>verified.push(p)),'ready');
+ assert.deepEqual(verified,[join('.taskgraph',graph.tasksRoot,'base.md')]);
+ assert.equal(await inspectTaskGraph(root,c,p=>verified.push(p)),'taskgraph_blocked');
  assert.equal(await inspectTaskGraph(root,{...b,projectId:'wrong'}),'taskgraph_unavailable');
  await writeFile(join(folder,'base.md'),base+'\nChanged.\n');
- assert.equal(await inspectTaskGraph(root,b),'taskgraph_revision_changed');
+ assert.equal(await inspectTaskGraph(root,b,p=>verified.push(p)),'taskgraph_revision_changed');
+ assert.equal(verified.length,1);
 });
 
 test('cross-session claims survive restart, withdrawn undispatched work releases, uncertain dispatch stays held',async t=>{

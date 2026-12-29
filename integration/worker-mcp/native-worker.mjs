@@ -213,7 +213,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           await persist('effective_scope_mismatch');return;
         }
         const workerEvidence={ownerFingerprint:first.identity,projectFingerprint,nativeProjectId:project.id,provider:'chatgpt',accountObservedAt:now()};
-        const graphCheck=()=>r.taskgraph?readTaskGraph(roots[0],r.taskgraph):Promise.resolve('ready');
+        const graphCheck=onVerified=>r.taskgraph?readTaskGraph(roots[0],r.taskgraph,onVerified):Promise.resolve('ready');
         await checkAuthority();
         const graph=await graphCheck();
         if(graph==='taskgraph_revision_changed'){await persist(graph,{workerEvidence});return}
@@ -280,12 +280,13 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         await checkAuthority();
         // Re-read after native thread creation. A changed task is not a
         // licence to submit the old brief; retain the original thread receipt.
-        if(await graphCheck()!=='ready'){if(r.continuation)await persist('taskgraph_revision_changed',{workerEvidence,...graphEvidence});else await persist('reconciliation_required');return}
+        let taskPath;
+        if(await graphCheck(path=>{taskPath=path})!=='ready'){if(r.continuation)await persist('taskgraph_revision_changed',{workerEvidence,...graphEvidence});else await persist('reconciliation_required');return}
         if(r.continuation){
           const state=await previousTurn().catch(()=> 'native_thread_unavailable');
           if(state!=='ready'){await persist('pending',{pendingReason:state,workerEvidence,...graphEvidence});return;}
         }
-        const prompt=await workerContext({mode,roots,nativePermissionProfile:permission,taskgraph:r.taskgraph,continuation:r.continuation,brief});
+        const prompt=await workerContext({mode,roots,taskPath,nativePermissionProfile:permission,taskgraph:r.taskgraph,continuation:r.continuation,brief});
         let goalBinding;
         if(r.nativeGoal){
           const existing=(await rpc('thread/goal/get',{threadId})).goal;

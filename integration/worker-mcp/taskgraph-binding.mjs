@@ -16,7 +16,7 @@ export const canonicalTaskGraph=b=>Object.fromEntries(fields.map(k=>[k,b[k]]));
 export const sameTaskGraph=(a,b)=>a==null&&b==null||validTaskGraph(a)&&validTaskGraph(b)&&fields.every(k=>a[k]===b[k]);
 export const graphReasons=new Set(['taskgraph_blocked','taskgraph_revision_changed','taskgraph_unavailable']);
 const inside=(root,p)=>{const rel=relative(root,p);return !!rel&&!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('../')};
-export async function inspectTaskGraph(root,b){
+export async function inspectTaskGraph(root,b,onVerified){
  if(!validTaskGraph(b))return 'taskgraph_unavailable';
  try{
   if(await realpath(root)!==root)return 'taskgraph_unavailable';
@@ -36,6 +36,8 @@ export async function inspectTaskGraph(root,b){
   if(!inside(root,path)||createHash('sha256').update(await readFile(path)).digest('hex')!==b.taskRevision)return 'taskgraph_revision_changed';
   if((await git())[1]!==head)return 'taskgraph_revision_changed';
   if(out.blockers.length||!['proposed','ready','claimed','in_progress'].includes(task.status))return 'taskgraph_blocked';
+  // Only the validated, project-relative location crosses into the launch prompt.
+  onVerified?.(relative(root,path));
   return 'ready';
  }catch{return 'taskgraph_unavailable'}
 }
