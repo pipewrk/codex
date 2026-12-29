@@ -133,11 +133,13 @@ review` commands lack managed attachment in this version. Use a review
 prompt on the existing thread for a managed non-interactive review.
 
 The [personal launcher](codex-shared-cli.py) defaults interactive sessions
-and `exec resume` to the private managed socket. It preserves explicitly
-selected native remote or Cloud modes. Use a distinct Codex home for
-standalone fixtures. After review, replace the existing launcher at
-`/srv/codex-remote/bin/codex-shared-cli` atomically and retain the prior
-launcher for rollback. The existing personal entry point stays in place.
+and `exec resume` to the private managed socket. For automatic Exec
+attachment, it omits the creation-only `--thread-source` option in either
+value form and keeps the source stored on the existing thread. It
+preserves explicitly selected native remote or Cloud modes. Use a distinct
+Codex home for standalone fixtures. After review, replace the existing
+launcher at `/srv/codex-remote/bin/codex-shared-cli` atomically and retain
+the prior launcher for rollback. The existing personal entry point stays in place.
 The launcher update itself requires no App Server restart.
 
 When another process holds the native writer lease, reconcile the exact

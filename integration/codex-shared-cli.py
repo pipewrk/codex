@@ -10,7 +10,7 @@ VALUE_OPTIONS = {
     "-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env",
     "--env", "-i", "--image", "-m", "--model", "-p", "--profile", "-s", "--sandbox",
     "-C", "--cd", "--add-dir", "-a", "--ask-for-approval", "--local-provider", "--color",
-    "-o", "--output-last-message", "--output-schema", "--cyber-access-program",
+    "-o", "--output-last-message", "--output-schema", "--cyber-access-program", "--thread-source",
 }
 ADMIN_COMMANDS = {
     "login", "logout", "mcp", "plugin", "app-server", "remote-control", "completion",
@@ -35,6 +35,19 @@ def argument_parts(argv):
         skip_value = is_option and option in VALUE_OPTIONS and "=" not in argument
 
 
+def managed_resume_arguments(argv, command_index, parts):
+    # Thread source applies to new or forked threads. The remote daemon keeps the
+    # existing thread's source and validates the exact UUID on Exec resume.
+    sources = [index for index, option, is_option in parts if is_option and option == "--thread-source"]
+    if len(sources) == 1 and sources[0] > command_index:
+        start = sources[0]
+        if "=" in argv[start]:
+            argv = argv[:start] + argv[start + 1:]
+        elif start + 1 < len(argv) and not argv[start + 1].startswith("-"):
+            argv = argv[:start] + argv[start + 2:]
+    return [*argv[:command_index + 1], "--remote", "unix://", *argv[command_index + 1:]]
+
+
 def managed_arguments(argv, *, socket, distinct_home=False):
     parts = list(argument_parts(argv))
     options = {value for _, value, is_option in parts if is_option}
@@ -57,7 +70,7 @@ def managed_arguments(argv, *, socket, distinct_home=False):
                 "Start new project work through the native broker or the managed interactive client."
             )
         if socket.is_socket():
-            return [*argv[:index + 1], "--remote", "unix://", *argv[index + 1:]]
+            return managed_resume_arguments(argv, index, parts)
     elif socket.is_socket():
         return ["--remote", "unix://", *argv]
 
