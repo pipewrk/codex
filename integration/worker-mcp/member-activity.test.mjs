@@ -71,7 +71,7 @@ test('harness defaults describe actual host, workspace and instruction sources w
  const opts={identity:()=>({host:'atlas',user:'member',platform:'linux'}),context:async()=>({contextOutcome:'resolved',instructions:[{path:'/work/AGENTS.md'}]}),exists:async()=>true,tools:async()=>[{name:'node',path:'/usr/bin/node'},{name:'flock',path:'/usr/bin/flock'}]};
  const brief='Fix the defect',taskgraph={taskId:'p/t',taskRevision:'a',repositoryRevision:'b'};
  const p=await workerContext({mode:'implement',roots:['/work'],taskgraph,brief},opts);
- assert.match(p,/"host":"atlas","user":"member"/);assert.match(p,/sandbox_permissions: require_escalated/);assert.match(p,/Own the complete assigned outcome/);assert.match(p,/do not end the turn at an intermediate milestone/);assert.match(p,/\/work\/AGENTS.md/);assert.match(p,/worker-skill\/SKILL.md/);assert.ok(p.endsWith(brief));assert.match(p,/node \(\/usr\/bin\/node\)/);assert.match(p,/broker visibility is not a guarantee/);assert.match(p,/genuine problem from a runner\/environment failure/);assert.match(p,/Continue independent deliverable work/);
+ assert.match(p,/"host":"atlas","user":"member"/);assert.match(p,/sandbox_permissions: require_escalated/);assert.match(p,/Own the complete assigned outcome/);assert.match(p,/do not end the turn at an intermediate milestone/);assert.match(p,/\/work\/AGENTS.md/);assert.match(p,/worker-skill\/SKILL.md/);assert.ok(p.endsWith(brief));assert.match(p,/node, flock/);assert.ok(!p.includes("/usr/bin/node"));assert.match(p,/broker visibility is not a guarantee/);assert.match(p,/genuine problem from a runner\/environment failure/);assert.match(p,/Continue independent deliverable work/);
  const review=await workerContext({mode:'review',roots:['/work'],brief},opts);
  assert.match(review,/Honour explicit review-only or other actual constraints in the brief; remediate findings/);assert.match(review,/complete assigned outcome/);assert.ok(!review.includes('worker-skill/SKILL.md'));
 });
@@ -120,4 +120,13 @@ test('native Goal successors are visible and steerable only with verified assign
  assert.equal((await f.call('member_steer',steer)).structuredContent.accepted,true);
  f.setTrace({turnIds:[turnId,otherTurn],conflict:true});
  assert.equal((await f.call('member_steer',{...steer,messageId:randomUUID()})).isError,true);
+});
+
+test('read-only launch batches local reads without assuming tool availability or widening authority',async()=>{
+ const opts={context:async()=>{throw Error('unavailable')},exists:async()=>false,tools:async()=>[]};
+ const prompt=await workerContext({roots:['/work'],mode:'review',nativePermissionProfile:':read-only',brief:'Check the change'},opts);
+ assert.match(prompt,/one bounded exec_command per scope/);
+ assert.match(prompt,/Stay within the native read-only profile/);
+ assert.match(prompt,/context_unavailable/);
+ assert.doesNotMatch(prompt,/Broker PATH|require_escalated|TaskGraph task|tg context/);
 });
