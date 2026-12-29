@@ -838,9 +838,9 @@ ingress defaults to its configured local infrastructure ID (Atlas remains the
 backward-compatible default). Its owner-controlled `hosts.json` maps only
 subjects in that host's root-owned identity policy to fixed private receiving
 endpoints. The receiving member broker independently verifies the original
-resource bearer and its local Unix identity. The candidate Fedora member
-receiver unit is restricted to Atlas's Tailnet address; that unit is not
-currently installed. Runner and cross-member grants are not forwarded.
+resource bearer and its local Unix identity. The Fedora member receiver
+unit is restricted to Atlas's Tailnet address. Runner and cross-member
+grants are not forwarded.
 
 The source supports a host-local ingress process when installed with
 `CODEX_INFRASTRUCTURE_ID=fedora`, its own identity policy, local member
@@ -874,13 +874,13 @@ denial, and retained-pin recovery after reopening its SQLite database.
 
 The private receiver reuses the existing member broker and enrolment script.
 It is an immutable adapter release with host-local receipts and hook state.
-If a Fedora worker service is commissioned, keep the existing /srv/codex-remote
-home and native App Server intact, and link candidate unit files there to the
-installed immutable release. No worker unit or Fedora identity-policy
-projection is currently installed. Keep the two hosts' native App Servers and
-independent model account identities intact. Follow the
+Fedora serves the owner-scoped route from its installed immutable adapter,
+with the unit and policy references discoverable from `/srv/codex-remote`.
+The receiver uses the existing native App Server and local identity. Follow the
 [Fedora enrollment and rollback procedure](deploy/README.md#fedora-member-route)
-for the current shared-ingress topology.
+for the shared-ingress topology and the
+[commissioning acceptance task](../../.taskgraph/tasks/commissioning-acceptance.md)
+for the latest verified deployment.
 
 
 ## Native Goal commissioning candidate — 20 December

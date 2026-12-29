@@ -68,7 +68,13 @@ account. It has no client ingress of its own.
    `/etc/atlas-codex/identity.json` bind the same authorised Pocket ID
    subject. Provision only the member's own Fedora repository projection and
    effective native execution profile. Keep credentials and state separately
-   on each host. Run native systemd and SELinux validation and start only the
+   on each host. Verify the root-owned
+   `/usr/local/bin/agents-md-resolver` from the
+   [native governing context contract](../README.md#native-governing-context)
+   on Fedora. Qualify it against the exact project root and check that it
+   rejects a path outside that root. Project discovery can succeed while
+   `member_project_context` reports `context_unavailable` if the executable
+   is missing. Run native systemd and SELinux validation and start only the
    receiver socket. Verify the listening address, source restriction and
    that anonymous requests are denied. Fedora's existing enabled user
    watchdog and lingering own daemon startup.
