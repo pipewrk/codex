@@ -64,6 +64,9 @@ export function createCommunicationsDelivery({
         delivery_kind: route.delivery_kind, state: route.state, member: route.member
       };
       if (envelope.operation === 'authorise') return {...proof, status: 'authorised'};
+      if (envelope.operation === 'deliver' && route.delivery_kind === 'native_codex') {
+        return {...proof, status: 'recipient_pull_only', message_id: envelope.message_id};
+      }
       const send = ['deliver', 'receipt'].includes(envelope.operation) ? {
         threadId: route.delivery_kind === 'native_codex' ? route.thread_id : route.chat_id,
         operationId: 'communications:' + route.inbox_id + ':' + envelope.message_id,

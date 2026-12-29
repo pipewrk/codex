@@ -171,38 +171,40 @@ test('receipt-only inspection retains an uncertain native reservation without di
  assert.equal(f.calls.some(c=>c[0]==='runtime'),false);
 });
 
-test('Codex routes validate and submit through the owner-native worker without opening the ChatGPT desktop',async t=>{
+test('native Codex validates the exact thread and leaves incoming messages pull-only',async t=>{
  const f=await fixture(t);
  f.route.delivery_kind='native_codex';
  f.route.thread_id=f.route.chat_id;
  delete f.route.chat_id;
- const calls=f.calls;
  const delivery=createCommunicationsDelivery({...f.options,
   ensureRuntime:async()=>{throw Error('desktop must not start')},
   openClient:async()=>{throw Error('ChatGPT desktop must not open')},
   openCodexClient:async({assertCurrent})=>({
-   read:async id=>{await assertCurrent();calls.push(['codex-read',id]);return {thread:{id,status:{type:'idle'}}}},
-   send:async input=>{
-    await assertCurrent();calls.push(['codex-send',input]);
-    const store=f.openStore();
-    try{store.reserve(input);const value={status:'submitted',operationId:input.operationId,threadId:input.threadId,turnId:ids.chris};store.submitted(input.operationId,value);return value}finally{store.close()}
-   },close:async()=>{}
+   read:async id=>{await assertCurrent();f.calls.push(['codex-read',id]);return {thread:{id,status:{type:'idle'}}}},
+   close:async()=>{}
   })
  });
  const ready=await delivery.execute({operation:'validate',subject:'jason',inbox_id:f.route.inbox_id});
- assert.equal(ready.status,'validated');assert.equal(ready.thread_id,ids.jason);
- assert.equal(calls.some(x=>x[0]==='codex-send'),false);
- const sent=await delivery.execute(f.envelope);
- assert.equal(sent.status,'submitted');
- assert.equal(sent.delivery_kind,'native_codex');
- assert.equal(sent.thread_id,ids.jason);
- assert.equal(calls.find(x=>x[0]==='codex-send')?.[1].threadId,ids.jason);
- f.route.message.state='claimed';
- const duplicate=await delivery.execute(f.envelope);
- assert.equal(duplicate.duplicate,true);
- assert.equal(calls.filter(x=>x[0]==='codex-send').length,1);
- const receipt=await delivery.execute({...f.envelope,operation:'receipt'});
- assert.equal(receipt.native_state,'submitted');
+ assert.equal(ready.status,'validated');
+ assert.equal(ready.thread_id,ids.jason);
+ assert.deepEqual(f.calls.filter(x=>x[0]==='codex-read'),[['codex-read',ids.jason]]);
+ const noDispatch=createCommunicationsDelivery({...f.options,
+  ensureRuntime:async()=>{throw Error('desktop must not start')},
+  openClient:async()=>{throw Error('ChatGPT desktop must not open')},
+  openCodexClient:async()=>{throw Error('Codex must not be contacted for delivery')}
+ });
+ const message={inbox_id:f.route.inbox_id,message_id:f.envelope.message_id,conversation_id:f.route.message.conversation_id};
+ const retained={threadId:ids.jason,operationId:'communications:'+message.inbox_id+':'+message.message_id,prompt:inboxWakeup(message)};
+ assert.equal((await noDispatch.execute(f.envelope)).status,'recipient_pull_only');
+ const receipt={...f.envelope,operation:'receipt'};
+ assert.equal((await noDispatch.execute(receipt)).native_state,'not_found');
+ const store=f.openStore();
+ try{
+  store.reserve(retained);
+  store.submitted(retained.operationId,{...retained,turnId:ids.chris});
+ }finally{store.close()}
+ assert.equal((await noDispatch.execute(f.envelope)).status,'recipient_pull_only');
+ assert.equal((await noDispatch.execute(receipt)).native_state,'submitted');
 });
 test('Codex-route owner, target and transport cannot change between validation and dispatch',async t=>{
  const f=await fixture(t);

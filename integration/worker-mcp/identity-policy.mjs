@@ -51,14 +51,14 @@ export function parseIdentityPolicy(bytes) {
 export const brokerSocket=member=>join('/run/atlas-codex-mcp',member.username+'.sock');
 export const memberForUser=(policy,user)=>policy.members.find(m=>m.username===user.username&&m.uid===user.uid);
 export const memberForSubject=(policy,subject)=>policy.members.find(m=>m.subject===subject);
-export function readTrustedPolicyFile(path) {
+export function readTrustedPolicyFile(path, {maxBytes=Infinity}={}) {
     // Both services use the fixed root-controlled path. No caller override.
     const dir=lstatSync(dirname(path));
     if(!dir.isDirectory()||dir.uid!==0||(dir.mode&0o022))throw Error('Untrusted policy directory');
     const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
     try {
         const st=fstatSync(fd);
-        if(!st.isFile()||st.uid!==0||(st.mode&0o022))throw Error('Untrusted identity policy');
+        if(!st.isFile()||st.uid!==0||(st.mode&0o022)||st.size>maxBytes)throw Error('Untrusted identity policy');
         const bytes=readFileSync(fd);
         return bytes;
     }finally{closeSync(fd)}

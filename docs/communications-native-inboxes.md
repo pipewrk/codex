@@ -434,3 +434,19 @@ unattributed without original failed-call identifiers and the corresponding
 binding/authority evidence. Existing uncertain native receipts remain
 fenced without replay. No additional inbox, role, quota or sender gate
 is introduced.
+## Native Codex validation across hosts
+
+The local Codex broker validates exact owner-thread bindings on its own
+App Server. Incoming native Codex correspondence is pull-only. The broker
+rejects a wakeup dispatch for that route kind while preserving explicit
+lookup of historical delivery receipts. Worker-owned `assistant_send` and
+the recipient's existing ChatGPT or Dot delivery are independent.
+
+The deployed Communications V2 callback selects the Atlas Unix broker by
+member subject. A thread stored only on Fedora requires an authenticated
+validation hop to the Fedora member broker. Keep the caller's current
+Communications authorization and the exact thread binding, and restrict the
+remote effect to validation. Do not forward the Unix callback as an
+unauthenticated HTTP endpoint. The
+[Fedora member route](../integration/worker-mcp/deploy/README.md#fedora-member-route)
+has the joint acceptance procedure.

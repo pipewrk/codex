@@ -54,6 +54,60 @@ Production adapter is deployed and fixture-qualified; actual independent member 
 
 19 December 2026 — Deployed adapter 2933b24f; fixture-tested queue, recovery, task binding and claims. Live independent recipient run pending.
 
+29 December 2026 — Fedora route investigation. Live Atlas adapter
+`a432419689ef4b16bb7251eacfb5b77a3303b3f4` returned only `atlas` in
+`member_hosts` and `unknown_host` for Fedora projects and capabilities.
+There was no Atlas `hosts.json` or Fedora member receiver/policy. The
+existing Fedora watchdog and App Server were active. Its private WebSocket
+read both original Garmin worker threads and confirmed matching scoped and
+unscoped native account identities. Both were saved `exec` threads with
+exact CWDs and no native project association. Exact `thread/list` with
+`sourceKinds: ["exec"]` found both. Default interactive listing omitted
+both. Neither checkout was an exact root in the eight native projects.
+The installed launcher declares a shared Unix socket. Actual Desktop
+attachment and Android deep links still require client acceptance.
+
+The existing fixed-peer broker uses Tailnet HTTP with Pocket ID
+verification, independently of Termix SSH. Termix had only the Atlas
+profile, and Fedora's effective sshd had no OPKSSH verifier. The candidate
+adds direct peer records to the existing root-owned host projection and
+preserves pins for numeric references. An isolated receiver using fixture
+OAuth and the actual Fedora daemon listed the exact assigned repository
+through the federated reference and resolved its governing context while
+it was still unregistered. The separate live provider callback still
+addresses only the Atlas Unix broker by subject, so provider-routed
+Fedora inbox enrollment and the original worker's Trix send remain open.
+The Atlas coordinator's own native inbox enrolled and its progress message
+was delivered and claimed by Trix.
+
+Three established Tailnet pings measured 5 ms each. Three fresh authorised
+SSH no-ops took 660–880 ms. Fedora local WebSocket initialize took 8–56 ms
+and model-list responses 23–57 ms. Fixture-bearer project listing and
+context through the Fedora loopback MCP receiver took 296 ms and 92 ms.
+Three capability responses took 151–244 ms. The candidate Codex
+validator proved the two exact Fedora inbox destinations locally in
+678–849 ms. A disposable Fedora App Server using the installed binary
+became ready in 1,196 ms, rejected attachment after stop, and reached
+readiness in 256 ms on relaunch. The live daemon's PID stayed unchanged.
+The existing Fedora boot journal showed supervisor activation 20 seconds
+after the last boot and daemon startup another 9 seconds later. These
+measurements do not establish live MCP dispatch, mobile recovery or
+first-model-response latency.
+
+Candidate verification passed 85 focused adapter checks on Atlas and
+both fixed-peer receiver checks on Fedora. The existing isolated native
+commissioning fixture passed eight scenarios in 66.2 seconds using
+Fedora's installed 0.178.0 binary and a synthetic provider. Optional Pulse
+projection skipped because the native TaskGraph CLI contract was absent
+in the runner.
+
+Release enrollment, real same-member MCP commissioning, the paired
+Communications callback validation, and production reconnect/rollback
+acceptance remain open. The candidate is in
+[Codex PR #18](https://github.com/pipewrk/codex/pull/18). Use the
+[Fedora release and rollback procedure](../../integration/worker-mcp/deploy/README.md#fedora-member-route).
+No production policy or service was changed.
+
 ## Handoff
 
 Continue from the native brief and original evidence. Do not infer human acceptance from deployment or test passes.

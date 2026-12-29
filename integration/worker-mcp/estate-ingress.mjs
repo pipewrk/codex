@@ -19,7 +19,7 @@ const local=createWorkforceRequests({databasePath:join(process.env.STATE_DIRECTO
 // Each installed host owns its own infrastructure identity and route projection.
 // Atlas is the backward-compatible default; no remote identity policy is shared.
 const localHostId=process.env.CODEX_INFRASTRUCTURE_ID??'atlas';
-const routes=loadHostRoutes(policy,undefined,{localHostId}),pins=createHostPins(join(process.env.STATE_DIRECTORY,'host-pins.sqlite'));
+const pins=createHostPins(join(process.env.STATE_DIRECTORY,'host-pins.sqlite'));
 const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate:auth,maxRequestBytes:1024*1024,
  validateRequest:req=>{
    if(req.headers.host!==authority.host&&req.headers.host!==authority.host+':443')return {status:404,error:'not_found'};
@@ -27,12 +27,15 @@ const server=createWorkerMcpHttp({resource,issuer,scopes,authenticate:auth,maxRe
  },
  prepareTools:(caller,token)=>{
    const member=memberForSubject(policy,caller.subject);
-   return member?composeIngressTools(local,{...hostAwareBroker({caller,token,member,atlas:brokerTools({socketPath:brokerSocket(member),token}),routes,pins,localHostId}),
+   if(!member)return null;
+   let routes;
+   try{routes=loadHostRoutes(policy,undefined,{localHostId})}catch{routes=null}
+   return composeIngressTools(local,{...hostAwareBroker({caller,token,member,atlas:brokerTools({socketPath:brokerSocket(member),token}),routes,pins,localHostId}),
     collaborate:(recipient,envelope)=>{
      const target=memberForSubject(policy,recipient);
      if(!target||!isCurrent()||caller.runner)throw Error('collaboration unavailable');
      return collaborationTransport({socketPath:brokerSocket(target),token})(envelope);
-    }}):null;
+    }});
  }});
 server.requestTimeout=operations.requestTimeoutMs;
 server.headersTimeout=operations.headersTimeoutMs;

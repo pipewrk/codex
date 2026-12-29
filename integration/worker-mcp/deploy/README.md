@@ -44,6 +44,80 @@ new canonical location. The running adapter was
 `68a52ee04c2804096469a31256c1f2f260a24fa3`. A cold-start/rollback
 qualification is separate; no new candidate is implied by relocation.
 
+## Fedora member route
+
+The existing Atlas resource `https://codex.realtasia.sg/mcp` remains the client
+ingress. The Fedora receiver accepts that resource's original Pocket ID bearer
+only from the existing Atlas Tailnet peer. It verifies the exact issuer,
+audience, client, scopes, current membership and Fedora Unix binding before
+the member broker connects to the owner's private App Server. The receiver
+adds a broker process and uses the existing Fedora daemon, user supervisor and
+account. It has no client ingress of its own.
+
+1. Coordinate the immutable adapter release and Fedora enrollment through
+   the existing Codex Release coordinator. Record the existing Atlas
+   selector, resource metadata and anonymous challenge, Fedora daemon PID,
+   native version and private socket owner. Verify both Tailnet addresses
+   against the enrolled nodes. Keep the peer address restriction in the
+   [socket](../systemd/fedora-codex-member.socket) and
+   [service](../systemd/fedora-codex-member.service) aligned with that inventory.
+2. Install the verified adapter payload and its member receiver unit pair
+   through Fedora's existing `/srv/codex-remote` service home. Verify the
+   service's working directory resolves to those immutable bytes and that
+   `User`, the local UID and the root-controlled
+   `/etc/atlas-codex/identity.json` bind the same authorised Pocket ID
+   subject. Provision only the member's own Fedora repository projection and
+   effective native execution profile. Keep credentials and state separately
+   on each host. Run native systemd and SELinux validation and start only the
+   receiver socket. Verify the listening address, source restriction and
+   that anonymous requests are denied. Fedora's existing enabled user
+   watchdog and lingering own daemon startup.
+3. After the reviewed Atlas adapter is live, atomically publish the
+   root-owned `/etc/atlas-codex/hosts.json` for the existing member. A direct
+   peer entry has `subject`, `hostId`, `address` and `port` under
+   `{"schemaVersion":1,"routes":[...]}`. Keep any existing records and their
+   numeric `connectionRef` values. A direct entry derives its pin from the
+   private peer endpoint and does not create a Termix SSH profile.
+4. Through the same authenticated MCP client verify Atlas and Fedora in
+   `member_hosts`, then Fedora's `member_capabilities` and exact
+   `member_project_context`. Use the project's existing native ID or its
+   exact `repo:` reference from `member_projects` if it has yet to be
+   registered. Let accepted work create that project through the existing
+   native path. Use a fresh, bounded owner-commissioned request and capture
+   dispatch, first native receipt and completion times. Verify original
+   account, Fedora workspace, native thread and result. Check that a
+   different member cannot select Fedora, an anonymous receiver call is
+   denied, a conflicting host is rejected, and replay of the same request
+   returns the original receipt. Preserve project trust prompts and
+   permissions. Never replay either of the existing Garmin jobs.
+5. Communications enrollment also needs its own member-authorised route to
+   Fedora. The current Communications V2 adapter locates the Atlas Unix
+   receiver by subject and cannot validate a thread stored only on Fedora.
+   Qualify the paired provider change with the Communications owner before
+   claiming acceptance. Retain the existing inbox binding on retry, validate
+   the exact saved thread in its original host, and verify a worker-owned
+   message through Trix's delivered receipt. Confirm incoming Codex messages
+   are pull-only and that a registration or delivery attempt creates no turn.
+   Leave regular ChatGPT and Dot delivery on their current routes.
+
+To withdraw the host route, atomically restore the prior Atlas route file
+or remove just the Fedora record. Check Atlas through its existing resource
+and confirm the affected Fedora request stays pinned. Disable the Fedora
+receiver socket and stop its broker if rolling back Fedora. Keep the native
+daemon, receipts, hooks and subscriptions. If the candidate Atlas adapter
+itself fails, use the existing publisher to restore the verified previous
+adapter. After recovery, restore the same member and endpoint and reconcile
+retained receipts before retrying an uncertain operation.
+
+The Desktop launcher already supports a shared private Unix socket on
+Fedora. Qualify it in a Desktop idle window by reopening the existing user
+launcher, confirming its exact socket attachment and verifying both Desktop
+and Android Remote Control against the same daemon. The TUI
+`codex://threads/<id>` link resolves against the selected native runtime.
+Android link handling and presentation require a separate client check.
+Use the existing Fedora runbook for the live reboot and remote reconnect
+check in an agreed maintenance window.
+
 ## Stage a reproducible release
 
 Run as the existing source owner, using a new persistent private output

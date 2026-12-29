@@ -56,8 +56,43 @@ test('host-local ingress defaults to itself and can select Atlas without changin
  assert.match((await tools.listTools(caller)).tools[0].inputSchema.properties.hostId.description,/Defaults to this ingress host \(fedora\)/);
 });
 
-test('route records require a numeric member-specific Termix connection ID',()=>{
+test('explicit route references must be numeric native Termix connection IDs',()=>{
  assert.throws(()=>parseHostRoutes(JSON.stringify({schemaVersion:1,routes:[{subject:caller.subject,hostId:'fedora',connectionRef:'jasonjn-profile',address:'100.99.59.98',port:18847}]}),{members:[member]}),/invalid remote host route/);
+});
+
+test('fixed peer registration enables remote dispatch and withdrawal preserves the original request pin',async t=>{
+ const pins=createHostPins(':memory:');t.after(()=>pins.close());
+ const requestId=randomUUID(),forwarded=[],local=[];
+ const atlas={callTool:async(_c,p)=>{
+  local.push(p.name);
+  return {structuredContent:{status:p.name==='member_result'?'not_found':'available'}};
+ }};
+ const peer={subject:caller.subject,hostId:'fedora',address:'100.99.59.98',port:18847};
+ const parse=(record=peer)=>parseHostRoutes(JSON.stringify({schemaVersion:1,routes:[record]}),{members:[member]});
+ for(const patch of [{subject:'other'},{address:'100.128.0.1'},{port:22},{connectionRef:'tailnet:100.99.59.98:18847'}]) {
+  assert.throws(()=>parse({...peer,...patch}),/invalid remote host route/);
+ }
+ const make=routes=>hostAwareBroker({caller,token:'original',member,atlas,routes,pins,sendFactory:target=>async({request})=>{
+  assert.equal(target.address,peer.address);
+  assert.equal(request.headers.authorization,'Bearer original');
+  const rpc=JSON.parse(request.body);
+  forwarded.push(rpc.params.name);
+  return {statusCode:200,body:JSON.stringify({jsonrpc:'2.0',id:rpc.id,result:{structuredContent:{status:'accepted'}}})};
+ }});
+ const invoke=(routes,name,args={})=>make(routes).callTool(caller,{name,arguments:args});
+ assert.equal((await invoke([], 'member_hosts')).structuredContent.hosts.length,1);
+ assert.equal((await invoke(null,'member_hosts')).structuredContent.reason,'host_registry_unavailable');
+ assert.equal((await invoke(null,'member_projects')).structuredContent.hostId,'atlas');
+ const active=parse();
+ assert.equal((await invoke(active,'member_hosts')).structuredContent.hosts.length,2);
+ assert.equal((await invoke(active,'member_commission',{requestId,hostId:'fedora'})).structuredContent.status,'accepted');
+ assert.deepEqual(pins.read(caller,requestId),{hostId:'fedora',connectionRef:'tailnet:100.99.59.98:18847'});
+ assert.equal((await invoke(null,'member_result',{requestId})).structuredContent.reason,'host_registry_unavailable');
+ assert.equal((await invoke([],'member_result',{requestId})).structuredContent.reason,'unknown_host');
+ assert.equal((await invoke(parse({...peer,port:18848}),'member_result',{requestId})).structuredContent.status,'host_conflict');
+ assert.equal((await invoke(active,'member_result',{requestId})).structuredContent.status,'accepted');
+ assert.deepEqual(forwarded,['member_commission','member_result']);
+ assert.deepEqual(local,['member_projects','member_result']);
 });
 
 test('local receipt pins keep the deployed Atlas connection binding across dispatcher revisions',async t=>{
