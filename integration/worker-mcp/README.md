@@ -829,6 +829,14 @@ native trust state. Never remove unrelated hook entries.
 
 ### Host-local and cross-host routing (Atlas and Fedora)
 
+For a completed native Goal wrapped by Code Mode, the broker verifies the
+current matching Goal and its completion update within the exact terminal
+turn in the owner-validated native lineage. The replacement Goal or a
+newer turn cannot inherit an earlier request's continuation authority.
+Use the retained request ID as `continueFrom` and keep its original host
+and project. The [managed CLI handoff procedure](../README.md#managed-cli-attachment-and-thread-handoff)
+covers standalone writer ownership and client attachment.
+
 Stable infrastructure `hostId` uses the same `atlas`/`fedora` naming as
 Termix. A remote route can retain its numeric Termix `connectionRef`, or omit
 it when the adapter directly connects to a fixed Tailnet peer. Direct routes
