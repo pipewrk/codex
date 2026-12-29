@@ -15,7 +15,7 @@ updated_at: "2026-12-29"
 
 ## Objective
 
-Enable an existing native Codex worker thread to retain a Communications inbox, receive owner-authorised wakeups, and send exact correlated status updates to Trix and other inboxes without introducing another worker, account or message registry.
+Enable an existing native Codex worker thread to retain a Communications inbox, claim incoming correspondence, and send exact correlated status updates to Trix and other inboxes under its existing authority.
 
 ## Why this exists
 
@@ -33,7 +33,8 @@ Estate Work Reuse registered a pending native_chatgpt inbox for an existing Code
 - Add native Codex worker thread as an explicit destination kind in existing Communications.
 - Reuse a pending failed ChatGPT registration under its original inbox ID, without silently retyping active routes.
 - Preserve the existing Pocket ID member mapping, owner-local native account/thread validation, source permissions and account context.
-- Deliver opaque wakeups through the original Codex thread using its native turn interface, with durable exact-ID reservation, unknown-outcome fencing and receipt-only reconciliation.
+- Keep incoming Codex correspondence pull-only. Preserve historical receipts and unknown-outcome fencing.
+- Validate and read current authority for the exact inbox and thread under the original member's native connection on the selected host.
 - Preserve bidirectional direct conversations and rooms, native claims and final acknowledgement.
 - Provide source, migration, negative and cross-repository contract tests, owner onboarding and reviewed immutable release acceptance.
 
@@ -49,7 +50,7 @@ Estate Work Reuse registered a pending native_chatgpt inbox for an existing Code
 - `assistant_register({inbox,thread_id})` validates a genuinely owned native Codex thread with no model turn and reuses the pre-existing pending inbox ID when applicable.
 - Exact same-owner/different-owner access, source grant withdrawal and incorrect-account/native destination attempts fail without dispatch or credential fallback.
 - A Codex worker can send status to Trix under its own inbox and receive a correlated reply into its existing native thread; claims and completions are in the canonical Communications journal.
-- A native turn is started only through the source owner's App Server, with no new thread or permission overrides. A cold persisted thread is resumed under native authority before scoped account checks and without initiating a validation turn.
+- A cold persisted thread may be loaded under native authority before scoped account checks. Validation and incoming correspondence leave inference turns under the worker's existing controls.
 - Duplicate IDs and restart preserve the submitted receipt; uncertain effects never silently replay; receipt-only reconciliation never starts a turn.
 - Reviewed paired revisions are published with unchanged old routes and real recipient acknowledgement, or any precise acceptance blocker is recorded.
 
@@ -65,6 +66,25 @@ Estate Work Reuse registered a pending native_chatgpt inbox for an existing Code
 ## Work log
 
 29 December 2026: created the end-to-end deliverable, implemented explicit native_codex support alongside the unchanged native_chatgpt route, reused the existing broker and Communications membership, and added original-ID recovery for the pending worker enrolment. Qualified both component suites and the cross-service Unix/HTTP contract. Independent Codex review identified a cold-thread account-scoped rate-limit bug. Reproduced that native behaviour in tests, resumed the exact cold thread before scoped account verification and preserved no-turn registration. No production service, original inbox row or worker inference was changed during source qualification.
+
+29 December 2026 — Host-aware validation candidate. The live Communications
+bridge resolved the caller's subject only to an Atlas Unix broker. The live
+Fedora peer correctly excluded the old private handler and the ordinary MCP
+transport verified a different resource grant. The candidate keeps the
+existing owner socket and adds a fixed-peer, purpose-bound workload assertion
+for native Codex validation and current authority readback. The receiver
+uses the selected member's existing native Communications connection.
+
+The 36 focused Codex tests passed. An isolated signed transport over
+authorized SSH and a Fedora loopback fixture used the real owner-connected
+daemons and canonical Communications rows. The original Estate Work Reuse
+Atlas row was already active and returned exact current-authority proof.
+Both original Fedora registrations remained pending and returned exact
+validation proofs on their original saved threads. An authorization request
+for a pending Fedora inbox was refused. Production deployment still needs
+the per-member Atlas signing credential and its Fedora public trust anchor,
+followed by the paired Communications V2 rollout and a real worker-owned
+report to Trix.
 
 ## Handoff
 

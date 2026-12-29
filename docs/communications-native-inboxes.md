@@ -442,11 +442,58 @@ rejects a wakeup dispatch for that route kind while preserving explicit
 lookup of historical delivery receipts. Worker-owned `assistant_send` and
 the recipient's existing ChatGPT or Dot delivery are independent.
 
-The deployed Communications V2 callback selects the Atlas Unix broker by
-member subject. A thread stored only on Fedora requires an authenticated
-validation hop to the Fedora member broker. Keep the caller's current
-Communications authorization and the exact thread binding, and restrict the
-remote effect to validation. Do not forward the Unix callback as an
-unauthenticated HTTP endpoint. The
-[Fedora member route](../integration/worker-mcp/deploy/README.md#fedora-member-route)
-has the joint acceptance procedure.
+### Communications V2 consumer contract
+
+Use the existing root-controlled Atlas member socket for the authenticated
+Communications owner. For native Codex only, send
+`POST /internal/communications-codex-validation` with content type
+`application/json`. Select the exact owner and original host from the
+Communications binding or the original pending registration's host evidence.
+An existing hostless row can be validated on its evidenced host. Submit
+one host per operation. Keep the existing ChatGPT and Dot contracts.
+
+```json
+{
+  "operation": "validate",
+  "issuer": "https://id.realtasia.sg",
+  "subject": "example-owner",
+  "inbox_id": "sub_example",
+  "thread_id": "11111111-1111-4111-8111-111111111111",
+  "delivery_kind": "native_codex",
+  "hostId": "fedora"
+}
+```
+
+A successful HTTP 200 echoes all six identity fields exactly and adds
+`status`, `state`, and the canonical `member` value.
+`validate` returns `validated` for a pending or active binding.
+`authorise` returns `authorised` for an active binding and rechecks the
+current Communications grant and exact native owner-thread identity. If
+the owner-native `assistant_route` result carries `host_id`, the broker
+also verifies it against the selected host. Record the verified host with
+the existing inbox ID on successful enrollment and preserve it for future
+authorization. Compare the entire proof with the requested, still-current
+row before activating or authorizing the inbox. Missing or mismatched
+fields, HTTP 400/403, and temporary HTTP 503 all leave the binding unproven.
+Keep the pending row for explicit owner revalidation. Never retry a
+validation against an alternate host based on a failed proof.
+
+The Atlas broker forwards explicit remote selections over the existing
+fixed member peer route. Inside Codex, the same member's Atlas broker signs
+a 30-second Ed25519 assertion for this operation, this envelope, and the
+receiving host. The Fedora member broker verifies the fixed Atlas peer,
+the provisioned public key, the service issuer and audience, and its
+current local Unix member binding. It reads the canonical inbox under the
+owner's existing native Communications connection and validates the exact
+saved thread against the native account on Fedora. A cold thread may be
+loaded on its original daemon for its account-scoped read. Verification
+uses no inference turn, wakeup, message payload, or Codex or Communications
+resource bearer on the peer hop.
+
+Roll out and qualify the credential binding and both member adapters first.
+V2 can then exercise the original pending IDs through its exact native
+registration path. Verify an original worker's correlated report reaches
+Trix, prove a pull-only incoming message starts no Codex turn, and check
+an existing ChatGPT and Dot delivery. The
+[member credential and rollback procedure](../integration/worker-mcp/deploy/README.md#native-codex-validation-across-hosts)
+owns the deployment boundary.

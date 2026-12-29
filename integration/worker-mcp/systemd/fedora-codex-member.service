@@ -9,6 +9,7 @@ User=jasonjn
 WorkingDirectory=/opt/codex/worker-mcp/current
 ExecStart=/usr/bin/node estate-member.mjs
 Environment=CODEX_MEMBER_PEER=100.98.11.88
+Environment=CODEX_INFRASTRUCTURE_ID=fedora
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
