@@ -124,6 +124,42 @@ Android link handling and presentation require a separate client check.
 Use the existing Fedora runbook for the live reboot and remote reconnect
 check in an agreed maintenance window.
 
+### Native Codex validation across hosts
+
+Use the existing Atlas member Unix socket and Fedora member peer service.
+The validation endpoint expects a workload assertion on the peer hop,
+separate from both human resource grants. Only enroll an originating
+Atlas member broker and its verified Fedora Unix binding.
+
+1. Generate an Ed25519 key locally on Atlas with the estate's existing
+   administrator authority. Store the PKCS#8 private key in a root-owned
+   directory under `/etc/atlas-codex` with mode 0700 and keep the key at
+   mode 0600. Load that file through a drop-in on the exact Atlas member
+   broker instance with `LoadCredential=communications-validation-key:<absolute-key-path>`.
+   The Communications service keeps its existing Unix access and receives
+   no signing key.
+2. Export only the matching public PEM and install it as
+   `/etc/atlas-codex/communications-validation.<Fedora Unix username>.pub`
+   with root ownership and no group or other write. Verify the same
+   authorized subject in both current member mappings. Apply the reviewed
+   Fedora receiver unit with `CODEX_INFRASTRUCTURE_ID=fedora` and the
+   existing `CODEX_MEMBER_PEER` source restriction.
+3. Use the normal verified adapter publisher on Atlas and the existing
+   immutable receiver release on Fedora. Reload only the affected broker
+   configuration. Verify the old HTTP callback still denies peer access,
+   unsigned requests to the new path are refused, and the normal human
+   MCP path still uses its own resource bearer. Qualify the
+   [V2 consumer contract](../../../docs/communications-native-inboxes.md#communications-v2-consumer-contract)
+   against the exact original inboxes and current member grant.
+
+For scoped rollback, withdraw the Fedora validation public key from its
+trusted path. The next proof request fails closed while the existing
+human MCP route remains available. Remove the Atlas validation credential
+drop-in through the native unit manager if rolling back the feature.
+Keep all inbox IDs, owner credentials, native sessions, and Codex request
+pins. Use the ordinary adapter rollback only if the affected release
+needs to be reverted.
+
 ## Stage a reproducible release
 
 Run as the existing source owner, using a new persistent private output
