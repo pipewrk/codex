@@ -103,7 +103,8 @@ in the runner.
 
 Release enrollment, real same-member MCP commissioning, the paired
 Communications callback validation, and production reconnect/rollback
-acceptance remain open. Use the
+acceptance remain open. The candidate is in
+[Codex PR #18](https://github.com/pipewrk/codex/pull/18). Use the
 [Fedora release and rollback procedure](../../integration/worker-mcp/deploy/README.md#fedora-member-route).
 No production policy or service was changed.
 
