@@ -84,7 +84,7 @@ Three established Tailnet pings measured 5 ms each. Three fresh authorised
 SSH no-ops took 660–880 ms. Fedora local WebSocket initialize took 8–56 ms
 and model-list responses 23–57 ms. Fixture-bearer project listing and
 context through the Fedora loopback MCP receiver took 296 ms and 92 ms.
-Three capability responses took 151–244 ms. The production Codex
+Three capability responses took 151–244 ms. The candidate Codex
 validator proved the two exact Fedora inbox destinations locally in
 678–849 ms. A disposable Fedora App Server using the installed binary
 became ready in 1,196 ms, rejected attachment after stop, and reached
@@ -93,6 +93,13 @@ The existing Fedora boot journal showed supervisor activation 20 seconds
 after the last boot and daemon startup another 9 seconds later. These
 measurements do not establish live MCP dispatch, mobile recovery or
 first-model-response latency.
+
+Candidate verification passed 85 focused adapter checks on Atlas and
+both fixed-peer receiver checks on Fedora. The existing isolated native
+commissioning fixture passed eight scenarios in 66.2 seconds using
+Fedora's installed 0.178.0 binary and a synthetic provider. Optional Pulse
+projection skipped because the native TaskGraph CLI contract was absent
+in the runner.
 
 Release enrollment, real same-member MCP commissioning, the paired
 Communications callback validation, and production reconnect/rollback
