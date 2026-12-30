@@ -8,7 +8,7 @@ import {assignmentGoalObjective,goalDigest,goalMetrics,matchingGoal,readNativeGo
 import {createHash} from 'node:crypto';
 import {createConnection} from 'node:net';
 import {homedir,userInfo} from 'node:os';
-import {join,isAbsolute} from 'node:path';
+import {basename,join,isAbsolute} from 'node:path';
 import {realpath,stat,readFile} from 'node:fs/promises';
 import WS from 'ws';
 import {operations} from './operations.mjs';
@@ -336,6 +336,20 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
             const active=(await rpc('thread/goal/set',{threadId,origin:'user',status:'active'})).goal;
             if(!matchingGoal(active,goalBinding,threadId))throw Error('native goal activation unconfirmed');
           }
+        }
+        // Presentation follows durable acceptance and Goal activation. A failed
+        // metadata write must never change dispatch or cause a second turn.
+        if(!r.continuation&&!t.thread.name&&t.model){
+          try{
+            const {thread}=await rpc('thread/read',{threadId,includeTurns:false});
+            if(thread?.id!==threadId||thread.projectId!==project.id||thread.name)return;
+            const label=r.assignmentTitle??r.taskgraph?.taskId.split('/').at(-1).replace(/[-_]+/g,' ')
+              ??((mode==='implement'?'Implementation':'Review')+' '+r.requestId.slice(0,8));
+            const model=[t.model,t.reasoningEffort].filter(Boolean).join(' ');
+            const name=['Work',project.name?.trim()||basename(roots[0]),model,label].join(' · ');
+            await checkAuthority();
+            await rpc('thread/name/set',{threadId,name});
+          }catch{ /* Optional metadata. Never retry against a later user name. */ }
         }
       });
     },
