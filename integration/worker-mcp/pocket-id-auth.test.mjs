@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateKeyPair,SignJWT} from 'jose';
+import {createRemoteJWKSet,customFetch,exportJWK,generateKeyPair,SignJWT} from 'jose';
+import {operations} from './operations.mjs';
 import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
 import {parseIdentityPolicy} from './identity-policy.mjs';
 const policy=parseIdentityPolicy(JSON.stringify({schemaVersion:1,issuer:'https://id.fixture.invalid',resource:'https://codex.fixture.invalid/mcp',permission:'urn:fixture:codex:workers',requiredGroup:'fixture-admin',clients:['https://chatgpt.com/oauth/client.json','https://chatgpt.com/oauth/codex/client.json'],members:[{username:'fixture',uid:1001,subject:'test-subject'}]}));
@@ -11,6 +12,27 @@ const now=Math.floor(Date.now()/1000);
 const claims={iss:issuer,aud:[issuer,resource],sub:'test-subject',iat:now,exp:now+300,jti:'fixture',client_id:'https://chatgpt.com/oauth/client.json',scope:scopes.join(' ')};
 const issue=(changes={},type='at+jwt')=>new SignJWT({...claims,...changes}).setProtectedHeader({alg:'RS256',typ:type}).sign(privateKey);
 const auth=(groups=['fixture-admin'],sub='test-subject')=>createPocketIdAuthenticator({policy,isCurrent:()=>true,keys:publicKey,fetcher:async()=>Response.json({sub,groups})});
+test('stalled shared key response fails closed and a later request reloads once', {timeout:operations.authenticationTimeoutMs+5000}, async()=>{
+  const jwk=await exportJWK(publicKey);
+  let loads=0,checks=0;
+  const verify=createPocketIdAuthenticator({
+    policy,isCurrent:()=>true,reportUnavailable:true,
+    createKeys:()=>createRemoteJWKSet(new URL('/keys',issuer),{
+      timeoutDuration:operations.authenticationTimeoutMs,
+      [customFetch]:async()=>++loads===1
+        ? new Response(new ReadableStream({}))
+        : Response.json({keys:[jwk]}),
+    }),
+    fetcher:async()=>{checks++;return Response.json({sub:claims.sub,groups:['fixture-admin']})},
+  });
+  const token=await issue();
+  await Promise.all([1,2].map(()=>assert.rejects(verify(token,ctx),{name:'AuthenticationUnavailable'})));
+  assert.equal(loads,1);
+  assert.equal(checks,0);
+  assert.deepEqual(await verify(token,ctx),{issuer,subject:claims.sub});
+  assert.equal(loads,2);
+  assert.equal(checks,1);
+});
 test('exact individual resource and stable admitted clients',async()=>{
   for(const client_id of ['https://chatgpt.com/oauth/client.json','https://chatgpt.com/oauth/codex/client.json'])
     assert.deepEqual(await auth()(await issue({client_id}),ctx),{issuer,subject:'test-subject'});
