@@ -6,6 +6,22 @@ The existing Pocket ID resource uses its exact delegated scope
 credential-free ingress verifies the bearer and current workforce membership.
 Each per-member broker independently verifies the original token and subject.
 
+## Work and chat titles
+
+On a new direct `member_commission`, supply a short, non-sensitive
+`assignmentTitle` such as `Repair inbox registration`. It appears in the
+native catalogue as `Work · Project · gpt-6-luna high · Repair inbox registration`
+when those settings are effective. Omit it on continuations. The same
+request ID retains its label across pending resume and replay. Without a
+label, the broker uses the TaskGraph task slug or the mode and a request
+reference. It never copies the brief into a title.
+
+Naming is a best-effort metadata write after acceptance. Existing names,
+continuations and ordinary chats are left alone. Search for `Work ·` to
+distinguish commissioned threads. Source and originator are unreliable for
+this purpose. For exact catalogue checks use `includedThreadIds` on the
+original host without narrowing sources to exec and appServer.
+
 ## Direct worker selection
 
 Use `member_capabilities` with the intended hostId to see that owner's visible

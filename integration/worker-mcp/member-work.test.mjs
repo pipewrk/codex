@@ -21,11 +21,11 @@ async function startLockHolder(directory,requestId){
  }
  child.kill('SIGKILL');throw Error('lock holder did not acquire the kernel lock');
 }
-async function fixture(t,{modelMismatch=false,allowed=true,change=false,scopeMismatch=false,placement=false,lostReply=false,historyMode='match',nativePermissionProfile=':workspace',staleResumeProfile=false,denySettings=false}={}){
+async function fixture(t,{existingName,denyName=false,modelMismatch=false,allowed=true,change=false,scopeMismatch=false,placement=false,lostReply=false,historyMode='match',nativePermissionProfile=':workspace',staleResumeProfile=false,denySettings=false}={}){
  const dir=await mkdtemp(join(tmpdir(),'member-work-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const store=createMemberReceiptStore(dir),threadId=randomUUID(),turnId=randomUUID(),calls=[];
  let identity='account-a',userId='user-a',entitled=allowed,submitted=null,profile=null,prompt=null,resumed=false,writerBusy=false;
- const history=[];
+ const history=[],names=[];
  const roots=['/fixture/project'];
  const rpc=async(method,params)=>{
   calls.push(method);
@@ -34,7 +34,7 @@ async function fixture(t,{modelMismatch=false,allowed=true,change=false,scopeMis
    case 'account/read':return {account:{type:'chatgpt'},userId};
    case 'account/rateLimits/read':if(params.threadId&&submitted&&!resumed)throw Error('thread not found: cold thread');return {accountId:identity,ordinaryUsageAllowed:entitled,rateLimits:{spendControlReached:false}};
    case 'project/list':return {data:[{id:'p',name:'Project',roots:[{path:roots[0]}]}]};
-   case 'project/read':return {project:{id:'p',roots:[{path:roots[0]}]}};
+   case 'project/read':return {project:{id:'p',name:'Project',roots:[{path:roots[0]}]}};
    case 'thread/goal/get':return {goal:null};
    case 'thread/settings/update':if(denySettings)throw Error('managed policy denied');profile=params.permissions;staleResumeProfile=false;return {};
    case 'thread/resume':
@@ -43,7 +43,8 @@ async function fixture(t,{modelMismatch=false,allowed=true,change=false,scopeMis
     resumed=true;
    case 'thread/start':assert.equal(params.approvalsReviewer,'auto_review');assert.equal(params.approvalPolicy,params.permissions===':workspace'?'on-request':'never');profile=resumed&&staleResumeProfile?':workspace':params.permissions;if(change)identity='account-b';return {model:modelMismatch?'different':params.model,reasoningEffort:params.config?.model_reasoning_effort,thread:{id:threadId,projectId:'p'},cwd:roots[0],modelProvider:'openai',activePermissionProfile:{id:scopeMismatch?':read-only':profile},approvalPolicy:params.approvalPolicy,approvalsReviewer:params.approvalsReviewer,sandbox:profile===':danger-full-access'?{type:'dangerFullAccess'}:profile===':workspace'?{type:'workspaceWrite',networkAccess:false,writableRoots:roots}:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:roots};
    case 'turn/start':{if(params.model){assert.equal(params.model,'gpt-6-luna');assert.equal(params.effort,'high')}submitted=params.clientUserMessageId;prompt=params.input[0].text;const id=history.length?randomUUID():turnId;history.unshift({id,clientTurnId:null,status:'completed',items:[{type:'userMessage',clientId:submitted},{type:'agentMessage',text:'audit result'},{type:'commandExecution',exitCode:0}]});if(lostReply)throw Error('lost submission response');return {turn:{id}};}
-   case 'thread/read':return {thread:{id:threadId,projectId:'p',status:{type:'notLoaded'}}};
+   case 'thread/name/set':names.push(params);if(denyName)throw Error('unsupported');return {};
+   case 'thread/read':return {thread:{id:threadId,projectId:'p',name:existingName,status:{type:'notLoaded'}}};
    case 'thread/turns/list':{
     const turn=history[0];
     if(params.limit===1)return {data:history.slice(0,1),nextCursor:null};
@@ -66,7 +67,7 @@ async function fixture(t,{modelMismatch=false,allowed=true,change=false,scopeMis
  const args={projectId:'p',brief:'Audit the project',requestId:randomUUID()};
  const commission=()=>work.callTool(caller,{name:'member_commission',arguments:args});
  const result=()=>work.callTool(caller,{name:'member_result',arguments:{requestId:args.requestId}});
- return {work,store,dir,threadId,turnId,calls,args,commission,result,profile:()=>profile,prompt:()=>prompt,changeIdentity:()=>{userId='user-b'},expireAllowance:()=>{entitled=false},restoreAllowance:()=>{entitled=true},changeRoots:()=>{roots[0]='/fixture/replacement'},resume:()=>work.callTool(caller,{name:'member_resume',arguments:{requestId:args.requestId}}),restart:()=>{const restartedStore=createMemberReceiptStore(dir);return {store:restartedStore,work:createWork(restartedStore)}},routes,placementCount:()=>placements,changeSelection:()=>{selected='worker-c'},revoke:()=>{revoked=true},setWriterBusy:value=>{writerBusy=value}};
+ return {work,store,dir,threadId,turnId,calls,names,args,commission,result,profile:()=>profile,prompt:()=>prompt,changeIdentity:()=>{userId='user-b'},expireAllowance:()=>{entitled=false},restoreAllowance:()=>{entitled=true},changeRoots:()=>{roots[0]='/fixture/replacement'},resume:()=>work.callTool(caller,{name:'member_resume',arguments:{requestId:args.requestId}}),restart:()=>{const restartedStore=createMemberReceiptStore(dir);return {store:restartedStore,work:createWork(restartedStore)}},routes,placementCount:()=>placements,changeSelection:()=>{selected='worker-c'},revoke:()=>{revoked=true},setWriterBusy:value=>{writerBusy=value}};
 }
 test('locked native writer leaves continuation on its original thread until the lease releases',async t=>{
  const f=await fixture(t);
@@ -546,5 +547,31 @@ test('commission identity is the original user message only, never a steer or a 
  assert.equal(matchesCommission({clientTurnId:null,items:[{type:'hookPrompt'},start,steer]},id),true);
  for(const items of [undefined,[],[steer],[steer,start],[start,start],[{type:'userMessage'},start]]){
   assert.equal(matchesCommission({clientTurnId:id,items},id),false);
+ }
+});
+
+test('new direct work gets one native title from effective settings and safe assignment metadata',async t=>{
+ const f=await fixture(t);
+ Object.assign(f.args,{assignmentTitle:'Repair inbox registration',model:'gpt-6-luna',effort:'high'});
+ assert.equal((await f.commission()).structuredContent.status,'accepted');
+ assert.deepEqual(f.names,[{threadId:f.threadId,name:'Work · Project · gpt-6-luna high · Repair inbox registration'}]);
+ assert.equal((await f.commission()).structuredContent.status,'accepted');
+ f.args.assignmentTitle='Different';
+ assert.equal((await f.commission()).structuredContent.status,'request_conflict');
+ const child={...f.args,requestId:randomUUID(),continueFrom:f.args.requestId};
+ const follow=()=>f.work.callTool(caller,{name:'member_commission',arguments:child});
+ assert.equal((await follow()).structuredContent.status,'invalid_request');
+ delete child.assignmentTitle;
+ assert.equal((await follow()).structuredContent.status,'accepted');
+ assert.equal(f.names.length,1);
+});
+test('preserve user names and accepted turns when naming is unavailable',async t=>{
+ for(const existingName of ['Personal title',null]){
+  const f=await fixture(t,{existingName,denyName:true});
+  Object.assign(f.args,{model:'gpt-6-luna',effort:'high'});
+  assert.equal((await f.commission()).structuredContent.status,'accepted');
+  assert.equal(f.names.length,existingName?0:1);
+  if(!existingName)assert.equal(f.names[0].name,'Work · Project · gpt-6-luna high · Review '+f.args.requestId.slice(0,8));
+  assert.equal(f.calls.filter(m=>m==='turn/start').length,1);
  }
 });
