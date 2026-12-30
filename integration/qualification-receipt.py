@@ -34,6 +34,7 @@ MEMBER_SMOKE_PREFIXES = (
     "PASS actual native hook and verified TaskGraph binding",
     "PASS native execution completes when the capture sink is unavailable",
     "PASS native goal without a budget",
+    "PASS managed continuation of wrapped Goal completion",
 )
 
 

@@ -49,11 +49,16 @@ PASS native recipient session activity
 PASS actual native hook and verified TaskGraph binding
 PASS native execution completes when the capture sink is unavailable
 PASS native goal without a budget
+PASS managed continuation of wrapped Goal completion reuses the original owner, project and thread
 EOF
 python3 "$here/qualification-receipt.py" member-smoke member-work-native-smoke.log
 cp member-work-native-smoke.log member-work-native-smoke.valid
 sed -i '$d' member-work-native-smoke.log
-head -n1 member-work-native-smoke.valid >> member-work-native-smoke.log
+if python3 "$here/qualification-receipt.py" member-smoke member-work-native-smoke.log >/dev/null 2>&1; then
+    echo 'missing managed continuation accepted' >&2; exit 1
+fi
+sed '/^PASS native goal without a budget/d' member-work-native-smoke.valid > member-work-native-smoke.log
+tail -n1 member-work-native-smoke.valid >> member-work-native-smoke.log
 if python3 "$here/qualification-receipt.py" member-smoke member-work-native-smoke.log >/dev/null 2>&1; then
     echo 'duplicate smoke result accepted in place of missing goal result' >&2; exit 1
 fi
