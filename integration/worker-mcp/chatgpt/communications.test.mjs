@@ -147,3 +147,19 @@ test('progress can only call operations discovered on the original connected rou
  assert.equal(f.calls.some(x=>x.method==='turn/start'),false);
  await f.client.close();
 });
+
+test('disconnected owner route reads rediscover once while sends never replay',async()=>{
+ const tools=Object.fromEntries(['assistant_route','assistant_send','assistant_history'].map(method=>{
+  const name='owner.'+method;
+  return [name,{name,_meta:{connector_id:'owner'}}];
+ }));
+ const f=fixture({catalogue:()=>({data:[{name:'codex_apps',tools}]}),invoke:({tool},connection)=>{
+  if(connection===1||tool.endsWith('assistant_send'))throw new NativeChatError('native_connection_lost','closed');
+  return {structuredContent:{state:'active'}};
+ }});
+ assert.deepEqual(await f.client.route({inbox_id:'one'}),{state:'active'});
+ assert.equal(f.connections,2);
+ await assert.rejects(f.client.assistant_send({message_id:'one'}),{code:'native_connection_lost'});
+ assert.equal(f.calls.filter(c=>c.args?.tool==='owner.assistant_send').length,1);
+ await f.client.close();
+});

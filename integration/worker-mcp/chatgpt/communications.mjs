@@ -91,7 +91,7 @@ export function createOwnCommunications({
     })();
     try { return await opening; } finally { opening = undefined; }
   };
-  async function invoke(method,args) {
+  async function invoke(method,args,reconnect=false) {
       const value = await open();
       try {
         const tool = value.routeTool[method];
@@ -105,14 +105,18 @@ export function createOwnCommunications({
         }
         return result.structuredContent;
       } catch (error) {
-        // Next use rediscovers the native connection after a grant/app refresh.
-        // Never retry an operation here or start an inference turn.
         discard(value);
+        // A cached control socket can outlive the daemon. Rediscover once
+        // only for a disconnected route read, never for sends or denied grants.
+        if (reconnect && method === 'route' && error instanceof NativeChatError
+            && ['native_connection_closed','native_connection_lost'].includes(error.code)) {
+          return invoke(method,args);
+        }
         throw error;
       }
   }
   return {
-    route:args=>invoke('route',args),
+    route:args=>invoke('route',args,true),
     assistant_send:args=>invoke('assistant_send',args),
     assistant_history:args=>invoke('assistant_history',args),
     async close() {

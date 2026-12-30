@@ -6,13 +6,16 @@ import {workerContext} from './worker-context.mjs';
 import {goalDigest} from './native-goal.mjs';
 const caller={issuer:'issuer',subject:'member'};
 const threadId=randomUUID(),turnId=randomUUID(),requestId=randomUUID(),otherTurn=randomUUID();
-function fixture(){
+const defaultThread=threadId;
+function fixture({threadId:destination,inject}={}){
+ const threadId=destination??defaultThread;
  let current=true,active=true,approval=false,account='owner',threadAccount='owner',uncertain=false,latest=turnId,goal=null,trace=null;
  const calls=[];
  const fp=createHash('sha256').update(JSON.stringify(['user','owner'])).digest('hex');
  const receipt={issuer:caller.issuer,subject:caller.subject,threadId,turnId,projectId:'p',workerEvidence:{ownerFingerprint:fp,nativeProjectId:'p'}};
  const rpc=async(method,p)=>{
   calls.push({method,p});
+  inject?.(method,p);
   switch(method){
    case 'account/read':return {account:{type:'chatgpt'},userId:'user'};
    case 'account/rateLimits/read':return {accountId:p.threadId?threadAccount:account};
@@ -129,4 +132,35 @@ test('read-only launch batches local reads without assuming tool availability or
  assert.match(prompt,/Stay within the native read-only profile/);
  assert.match(prompt,/context_unavailable/);
  assert.doesNotMatch(prompt,/Broker PATH|require_escalated|TaskGraph task|tg context/);
+});
+
+test('independent observations isolate failures, redact diagnostics and allow a fresh read',async t=>{
+ const logs=[];
+ t.mock.method(console,'warn',line=>logs.push(JSON.parse(line)));
+ let fault;
+ const first=fixture({inject:method=>{if(method==='thread/items/list'&&fault)throw fault}});
+ const other=randomUUID(),second=fixture({threadId:other});
+ const read=f=>f.call('member_activity',{requestId}).then(r=>r.structuredContent);
+ assert.equal((await read(first)).threadId,threadId);
+ assert.equal((await read(second)).threadId,other);
+ for(const [error,errorClass,retryable] of [
+  [Object.assign(Error('private '+requestId),{code:'ECONNRESET'}),'transport',true],
+  [Error('native deadline exceeded'),'deadline',true],
+  [Error('native payload limit'),'payload_limit',false],
+  [Error('native request rejected'),'rpc_rejected',false],
+  [Error('native transcript scope mismatch'),'scope',false]
+ ]){
+  fault=error;
+  const [failed,ok]=await Promise.all([read(first),read(second)]);
+  assert.equal(ok.threadId,other);
+  const event=logs.at(-1);
+  assert.equal(event.stage,'thread/items/list');
+  assert.equal(event.errorClass,errorClass);
+  assert.ok(Number.isFinite(Date.parse(event.at)));
+  assert.deepEqual(failed,{status:'native_observation_unavailable',correlationId:event.correlationId,retryable});
+ }
+ assert.equal(new Set(logs.map(e=>e.correlationId)).size,5);
+ for(const value of [requestId,threadId,other,'private','Implementing'])assert.ok(!JSON.stringify(logs).includes(value));
+ fault=null;
+ assert.equal((await read(first)).observation,'native_page');
 });

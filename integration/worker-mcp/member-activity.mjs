@@ -1,6 +1,6 @@
 // Use the same authenticated member broker and native private App Server.
 // Never expose another member's transcript, raw reasoning or arbitrary RPC.
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {captureNativeWindow} from './native-events.mjs';
 import {openOwnRpc,resolveNativeProject} from './native-worker.mjs';
@@ -35,18 +35,39 @@ function visible(entry,includeOutput,delegated=false){
  if(['reasoning','hookPrompt','functionCallOutput'].includes(i.type))return null;
  return {...base,status:i.status??null};
 }
+// Emit only fixed vocabulary. Native errors can include arbitrary private data.
+const failureClasses=new Map([
+  ['native payload limit','payload_limit'],['native connection closed','transport'],['native closed','transport'],['native unavailable','transport'],
+  ['native deadline exceeded','deadline'],['Opening handshake has timed out','deadline'],
+  ['native request rejected','rpc_rejected'],['native server request','server_request'],
+  ['native protocol error','protocol'],['native home mismatch','identity'],
+  ['owner unavailable','identity'],['owner changed','identity'],['active owner mismatch','identity'],
+  ['receipt owner mismatch','receipt'],['session receipt mismatch','receipt'],['collaboration receipt mismatch','receipt'],
+  ['native binding mismatch','binding'],['native transcript binding changed','binding'],['thread binding changed','binding'],
+  ['native Goal binding mismatch','goal_binding'],['native transcript scope mismatch','scope'],
+  ['unattested historical thread','unattested'],['denied','authority']
+]);
+function observationFailure(error,stage,observe){
+ const errorClass=
+  ['ECONNREFUSED','ECONNRESET','EPIPE','ETIMEDOUT'].includes(error?.code)?'transport':
+  failureClasses.get(error?.message)??'unexpected';
+ const correlationId=randomUUID(),retryable=observe&&['transport','deadline'].includes(errorClass);
+ console.warn(JSON.stringify({event:'native_observation_failure',at:new Date().toISOString(),correlationId,stage,errorClass,retryable}));
+ return result({status:'native_observation_unavailable',correlationId,retryable},true);
+}
 export function createMemberActivity({issuer,subject,memberName,store,isCurrent,withRpc=openOwnRpc({respondToApprovals:false}),resolveProject=resolveNativeProject,session=null,collaborationAuthority=null,readGoalTrace=readNativeGoalTrace}){
  const delegated=Boolean(session||collaborationAuthority);
  const allowed=c=>c?.issuer===issuer&&isCurrent()&&(collaborationAuthority?
   !c.runner&&[collaborationAuthority.sender,collaborationAuthority.recipient].includes(c.subject)&&collaborationAuthority.recipient===subject:
   Boolean(c.runner)===Boolean(session)&&c.subject===subject);
  const identity=async(rpc,threadId)=>owner(await rpc('account/read',{refreshToken:false}),await rpc('account/rateLimits/read',{excludeResetCreditDetails:true,...(threadId?{threadId}:{})}));
- async function target(c,rpc,a){
+ async function target(c,rpc,a,mark){
   if(!allowed(c))throw Error('denied');
   const current=await identity(rpc);
   if(!current)throw Error('owner unavailable');
   let r,threadId,projectId,retainedTurn;
   if(a.requestId){
+   mark('receipt');
    r=await store.read(a.requestId);
    if(!r||r.issuer!==issuer||r.subject!==subject||!uuid.test(r.threadId??'')||(r.workerEvidence?.ownerFingerprint??r.accountFingerprint)!==current)throw Error('receipt owner mismatch');
    if(session&&(r.binding?.id!=='session-'+session.id||r.binding?.revision!=='1'||r.binding?.ownerRef!==session.ownerFingerprint||r.projectId!==session.projectId||r.workerEvidence?.ownerFingerprint!==session.ownerFingerprint||r.workerEvidence?.projectFingerprint!==session.projectFingerprint||!r.turnId))throw Error('session receipt mismatch');
@@ -59,10 +80,12 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
    // Redundant selector fields are assertions, not a second authority.
    if(a.threadId&&a.threadId!==threadId)return {selectorConflict:'threadId does not match the retained request'};
    if(a.projectId){
+    mark('project');
     const selected=await resolveProject(rpc,a.projectId);
     if(selected.project.id!==projectId)return {selectorConflict:'projectId does not match the retained request'};
    }
   }else{
+   mark('project');
    const selected=await resolveProject(rpc,a.projectId);projectId=selected.project.id;threadId=a.threadId;
   }
   const {thread}=await rpc('thread/read',{threadId,includeTurns:false});
@@ -77,6 +100,7 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
   // restriction. Only native Goal-attributed successor turns can extend it.
   const lineage=new Set(retainedTurn?[retainedTurn]:[]);
   if(r?.nativeGoal&&thread.path){
+   mark('goal_trace');
    const trace=await readGoalTrace({path:thread.path,threadId,turnId:retainedTurn,requestId:r.requestId??a.requestId,ownerFingerprint:current,binding:r.goalBinding});
    if(trace&&!trace.conflict&&trace.turnIds[0]===retainedTurn)for(const id of trace.turnIds)if(uuid.test(id))lineage.add(id);
   }
@@ -100,9 +124,15 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
     if(a.waitMs!==undefined&&(!Number.isInteger(a.waitMs)||a.waitMs<0||a.waitMs>8000||a.cursor!==undefined))return fail('invalid_request','waitMs requires newest page and must be between 0 and 8000');
     if(a.eventWaitMs!==undefined&&(!Number.isInteger(a.eventWaitMs)||a.eventWaitMs<0||a.eventWaitMs>8000||a.cursor!==undefined||a.waitMs!==undefined))return fail('invalid_request','eventWaitMs requires newest page, no waitMs, and a value between 0 and 8000');
    }else if(!uuid.test(a.expectedTurnId??'')||!uuid.test(a.messageId??'')||!str(a.message,8000)||!a.message.trim())return fail('invalid_request','steer requires expectedTurnId, messageId and a nonempty message');
-   let submitted=false;
-   try{return await withRpc(async (rpc,notifications)=>{
-    const t=await target(c,rpc,a);
+   let submitted=false,stage='connect';
+   const mark=value=>{stage=value};
+   try{return await withRpc(async (request,notifications)=>{
+    const rpc=(method,params)=>{
+     mark(['account/read','account/rateLimits/read','thread/read','thread/goal/get','thread/turns/list',
+      'thread/items/list','turn/steer'].includes(method)?method:'native_read');
+     return request(method,params);
+    };
+    const t=await target(c,rpc,a,mark);
     if(t.selectorConflict)return fail('invalid_request',t.selectorConflict);
     const base={threadId:t.threadId,...(t.retainedTurn?{anchorTurnId:t.retainedTurn}:{}),nativeProjectId:t.projectId,executor:{member:memberName,accountRef:'codex-'+t.current.slice(0,12)},threadStatus:t.thread.status,latestTurnId:t.latest?.id??null,latestTurnStatus:t.latest?.status??null,...(t.nativeGoal?{nativeGoal:goalMetrics(t.nativeGoal)}:{})};
     if(observe){
@@ -126,6 +156,7 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
        const current=(await rpc('thread/read',{threadId:t.threadId,includeTurns:false})).thread;
        if(current?.id!==t.threadId||current.projectId!==t.projectId||current.status?.type==='active'&&await identity(rpc,t.threadId)!==t.current)throw Error('thread binding changed');
       };
+      mark('event_window');
       capture=await captureNativeWindow({rpc,notifications,threadId:t.threadId,turnId,projectId:t.projectId,waitMs:a.eventWaitMs,includeOutput:a.includeCommandOutput===true,delegated,visible,checkAuthority});
      }
      let page=await readPage();
@@ -146,7 +177,7 @@ export function createMemberActivity({issuer,subject,memberName,store,isCurrent,
     const answer=await rpc('turn/steer',{threadId:t.threadId,expectedTurnId:a.expectedTurnId,clientUserMessageId:a.messageId,input:[{type:'text',text:a.message}]});
     if(answer?.turnId!==a.expectedTurnId||!allowed(c))return fail('steer_unconfirmed');
     return result({...base,turnId:answer.turnId,messageId:a.messageId,accepted:true,deliveryStatus:'inspect_transcript'});
-   })}catch{return fail(submitted?'steer_unconfirmed':'native_observation_unavailable')}
+   })}catch(error){return submitted?fail('steer_unconfirmed'):observationFailure(error,stage,observe)}
   }
  };
 }
