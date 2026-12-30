@@ -72,32 +72,35 @@ async fn enrich_loaded_thread(
             })
             .collect(),
     );
-    if !matches!(
+    if matches!(
         &thread.source,
         SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
     ) {
-        return;
-    }
-    match loaded_thread.agent_status().await {
-        AgentStatus::Running => {
-            if watched_status.is_none() {
-                thread.status =
-                    resolve_thread_status(ThreadStatus::Idle, /*has_in_progress_turn*/ true);
+        match loaded_thread.agent_status().await {
+            AgentStatus::Running => {
+                if watched_status.is_none() {
+                    thread.status = resolve_thread_status(
+                        ThreadStatus::Idle,
+                        /*has_in_progress_turn*/ true,
+                    );
+                }
+            }
+            AgentStatus::PendingInit | AgentStatus::Interrupted | AgentStatus::Completed(_) => {
+                if watched_status.is_none() {
+                    thread.status = ThreadStatus::Idle;
+                }
+            }
+            AgentStatus::Errored(_) => {
+                thread.status = ThreadStatus::SystemError;
+            }
+            AgentStatus::Shutdown | AgentStatus::NotFound => {
+                thread.status = ThreadStatus::NotLoaded;
+                return;
             }
         }
-        AgentStatus::PendingInit | AgentStatus::Interrupted | AgentStatus::Completed(_) => {
-            if watched_status.is_none() {
-                thread.status = ThreadStatus::Idle;
-            }
-        }
-        AgentStatus::Errored(_) => {
-            thread.status = ThreadStatus::SystemError;
-        }
-        AgentStatus::Shutdown | AgentStatus::NotFound => {
-            thread.status = ThreadStatus::NotLoaded;
-            return;
-        }
     }
+    // Ordinary loaded threads expose the same input capability as thread/read.
+    // Only spawned children need the additional agent status lookup above.
     thread.can_accept_direct_input = Some(can_accept_direct_input(
         loaded_thread.multi_agent_version(),
         &settings.session_source,

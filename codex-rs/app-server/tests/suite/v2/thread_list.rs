@@ -1879,7 +1879,7 @@ async fn thread_list_empty_source_kinds_defaults_to_interactive_only() -> Result
 }
 
 #[tokio::test]
-async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result<()> {
+async fn thread_list_reports_loaded_direct_input_capability() -> Result<()> {
     let server = create_mock_responses_server_repeating_assistant("Done").await;
     let codex_home = TempDir::new()?;
     MockResponsesConfig::new(&server.uri())
@@ -1904,7 +1904,7 @@ async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result
     )
     .await?;
     // Legacy children resume before the root restores the V2 registry from persisted spawn edges.
-    let mut expected = vec![(cli_id.clone(), None, false)];
+    let mut expected = vec![(cli_id.clone(), Some(true), false)];
     let mut threads_to_resume = vec![(cli_id.clone(), SessionSource::Cli, Some(true))];
 
     for (filename_ts, timestamp, version, capability, should_resume) in [
