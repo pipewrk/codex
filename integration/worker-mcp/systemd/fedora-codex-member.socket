@@ -1,7 +1,7 @@
 [Unit]
 Description=Private Atlas-to-Fedora Codex member transport
-After=tailscaled.service
-Requires=tailscaled.service
+# FreeBind permits early binding. Ordering after networking cycles through sockets.target.
+Wants=tailscaled.service
 
 [Socket]
 ListenStream=100.99.59.98:18847

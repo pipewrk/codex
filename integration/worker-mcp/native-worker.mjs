@@ -32,13 +32,13 @@ export function openOwnRpc({respondToApprovals=true}={}) {
     let seq=0,pending=new Map(),ended=false;
     const listeners=new Set();
     const notifications={listen:fn=>{listeners.add(fn);return ()=>listeners.delete(fn)},closed:()=>ended};
-    const stop=()=>{ended=true;listeners.clear();for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error('native connection closed'))}pending.clear();ws.terminate()};
+    const stop=(reason=Error('native connection closed'))=>{ended=true;listeners.clear();for(const p of pending.values()){clearTimeout(p.timer);p.reject(reason)}pending.clear();ws.terminate()};
     const deadline=Date.now()+operations.runtimeStatusTimeoutMs;
-    const timer=setTimeout(stop,operations.runtimeStatusTimeoutMs);
-    ws.on('close',()=>{if(!ended)stop()});ws.on('error',()=>{if(!ended)stop()});
+    const timer=setTimeout(()=>stop(Error('native deadline exceeded')),operations.runtimeStatusTimeoutMs);
+    ws.on('close',()=>{if(!ended)stop()});ws.on('error',error=>{if(!ended)stop(Error(error.code==='WS_ERR_UNSUPPORTED_MESSAGE_LENGTH'?'native payload limit':'native connection closed'))});
     ws.on('message',raw=>{
       try{const m=JSON.parse(raw);
-        if(m.method){if(m.id!==undefined){if(respondToApprovals)ws.send(JSON.stringify({id:m.id,error:{code:-32000,message:'No additional approval granted by autonomous worker'}}));stop()}else for(const listener of listeners)listener(m);return}
+        if(m.method){if(m.id!==undefined){if(respondToApprovals)ws.send(JSON.stringify({id:m.id,error:{code:-32000,message:'No additional approval granted by autonomous worker'}}));stop(Error('native server request'))}else for(const listener of listeners)listener(m);return}
         const p=pending.get(m.id);if(!p)return;
         pending.delete(m.id);clearTimeout(p.timer);
         if(m.error){
@@ -47,7 +47,7 @@ export function openOwnRpc({respondToApprovals=true}={}) {
             error.code='native_thread_writer_busy';
           p.reject(error);
         }else p.resolve(m.result);
-      }catch{stop()}
+      }catch{stop(Error('native protocol error'))}
     });
     const rpc=(method,params)=>new Promise((resolve,reject)=>{
       if(ended||ws.readyState!==WS.OPEN)return reject(Error('native unavailable'));

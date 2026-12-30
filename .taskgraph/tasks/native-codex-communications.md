@@ -8,7 +8,7 @@ priority: "normal"
 depends_on: []
 decision_dependencies: []
 conflicts_with: []
-updated_at: "2026-12-29"
+updated_at: "2026-12-30"
 ---
 
 # native-codex-communications: Deliver Communications messages to existing Codex worker threads
@@ -85,6 +85,27 @@ for a pending Fedora inbox was refused. Production deployment still needs
 the per-member Atlas signing credential and its Fedora public trust anchor,
 followed by the paired Communications V2 rollout and a real worker-owned
 report to Trix.
+
+### 30 December 2026 reliability follow-up
+
+Atlas registration succeeded and Communications queued a worker report.
+Fedora's managed daemon was active but the enrolled peer refused connections.
+The boot journal recorded deletion of the member socket start job. Offline
+default-target verification reproduced the cycle with installed units and
+scheduled the job with the candidate pair. The exact worker's saved thread
+and scoped account matched on Fedora. Its working root was enrolled without
+a thread project ID. Preserve the existing inbox eligibility rule.
+
+Both adapters remain at c5d814493a. No production activation or worker changes.
+Qualify the candidate unit pair and adapter per the deployment guide before
+retrying the original pending route. Receipt by the recipient and live Fedora
+recovery remain unverified. The earlier Atlas observation failures have no
+attributable cause in the available evidence.
+
+Review branch `fix/native-read-reliability` against `federated-workers`,
+implementation 519e188f67. Focused checks passed (53 Codex, 34 Communications).
+GitHub accepted the branch push but denied GraphQL CreatePullRequest for
+pipewrk. PR creation remains pending with an authorised publisher.
 
 ## Handoff
 

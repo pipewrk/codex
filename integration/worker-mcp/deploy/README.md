@@ -287,3 +287,29 @@ Follow the [account authority release order](../../../docs/federated-account-acc
 The new account-grant storage is not compatible with an older runner after new
 credentials are saved. Preserve private state and use the documented forward
 recovery boundary.
+
+### Fedora boot and observation regression checks
+
+Verify the candidate unit pair in an isolated Fedora systemd load path with
+the socket enabled under `sockets.target.wants`. Compare against the installed
+pair using `SYSTEMD_LOG_LEVEL=debug systemd-analyze verify --generators=yes default.target`.
+Require an installed socket start job and reject any cycle or deleted job
+even on exit zero. FreeBind permits the private listener before networking.
+Keep Tailscale ordering on the service and retain both peer restrictions.
+
+Before normal promotion, use an isolated owner and the actual registration
+entry point. Prove a pending same-host registration recovers the original ID,
+a wrong host fails, the worker can report to its intended test recipient,
+and inbound correspondence remains pull-only. Check regular chat and event
+subscriptions independently. After approval publish the exact reviewed adapter
+on both hosts and install the reviewed Fedora unit pair through the existing
+service home. Verify the listener from Atlas, the original inbox and a claimed
+report. Confirm boot persistence at the next authorised maintenance boot.
+For rollback restore the prior immutable adapters and saved unit pair together
+through the same installer. Recheck the listener explicitly because the old
+boot ordering can drop its job. Preserve inbox rows, keys and host pins.
+
+For failed activity reads, match the returned correlationId to the member
+journal's native_observation_failure event. A retryable transport or deadline
+permits a fresh authorised read. Reconcile uncertain steering from native
+history. Never replay a mutation based on this signal.

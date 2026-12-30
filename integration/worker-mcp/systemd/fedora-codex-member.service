@@ -1,7 +1,7 @@
 [Unit]
 Description=Fedora Codex private member broker
-Requires=fedora-codex-member.socket
-After=fedora-codex-member.socket
+Requires=fedora-codex-member.socket tailscaled.service
+After=fedora-codex-member.socket tailscaled.service
 
 [Service]
 Type=simple
