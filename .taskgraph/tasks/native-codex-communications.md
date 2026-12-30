@@ -102,6 +102,11 @@ retrying the original pending route. Receipt by the recipient and live Fedora
 recovery remain unverified. The earlier Atlas observation failures have no
 attributable cause in the available evidence.
 
+Review branch `fix/native-read-reliability` against `federated-workers`,
+implementation 519e188f67. Focused checks passed (53 Codex, 34 Communications).
+GitHub accepted the branch push but denied GraphQL CreatePullRequest for
+pipewrk. PR creation remains pending with an authorised publisher.
+
 ## Handoff
 
 Independent review of the paired focused PRs, followed by the existing exact-merge Codex adapter publisher and Communications MCP installer. Revalidate the same Estate Work Reuse inbox from the existing connected account using thread_id, not chat_id. Verify the resulting active original inbox, an actual worker → Trix message, the correlated native recipient claim/reply and final completion. Preserve the historical uncertain receipts and unrelated event subscription IDs. Review coordinator reviews; implementation coordinator owns publication after merge.
