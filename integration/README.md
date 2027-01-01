@@ -160,6 +160,50 @@ bridge. Check Android on the matching host while a managed turn is active
 to verify that the same thread is writable there. The native registration
 and catalogue are separate evidence from either client.
 
+## Retain the active distribution and one rollback
+
+Successful qualification publishes one content-addressed package under
+`packages/<digest>`. The qualification directory retains its receipts,
+profile and test logs. Its `package` entry points to the canonical payload
+while that digest is retained. An interrupted publication can leave staged
+bytes that the controller reconciles under the existing qualification and
+cycle locks.
+
+The Atlas CLI controller journals a selection change before replacing
+`/opt/codex/current`. It records the previous actual target only after
+observing the replacement. Policy-only and repeated selections preserve
+that rollback. On the first transition from a legacy installation, the
+controller preserves the existing candidates until it can record an actual
+previous selection. The active and previous shared paths, published desired
+package, pending and last verified host activations, and packages with live
+executables survive pruning. Select the verified rollback from
+`atlas-cli-selection.json` and use its canonical package with the existing
+recovery procedure. Reconcile package state before any binary rollback.
+
+The existing release timer reconciles retention daily and requests it after
+publication or actual shared activation. Cleanup defers when qualification
+or activation holds the relevant lock. It removes unreferenced native
+payloads from the Atlas distribution, canonical package store and build
+stages. Qualification logs, receipts and native per-account installer
+state stay in their owning stores.
+
+### Qualify a smaller native profile
+
+Atlas’s measured dev package contains 774,506,333 bytes, including
+505,441,304 for `codex`, 177,734,296 for `codex-exec-server` and
+85,682,720 for `codex-code-mode-host`. Packaging already applies
+`--strip all`. ELF inspection found no debug or symbol table sections.
+Executable code, read-only data and unwind tables account for most of the
+footprint.
+
+After CI recovery, compare the retained dev baseline with a release
+candidate using the same revision, target, pinned compiler and V8 inputs.
+Measure executable and complete package bytes, build time and disk usage,
+and bounded CLI and App Server startup. Run the existing native
+qualification and managed continuity smokes against the candidate,
+then verify activation and rollback in isolated state before selecting a
+profile for production.
+
 ## Inspect, transfer or recover a package
 
 The transfer command stages and verifies a complete package without activating it:
