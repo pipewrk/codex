@@ -13,6 +13,14 @@ mkdir -p -m700 "$state" "$state/packages"
 profile="$here/features.toml"
 live="$HOME/.codex/packages/app-server-daemon/current"
 source "$here/package-manifest.sh"
+reconcile_retention() {
+    # The enclosing controller holds cycle.lock. An active qualification
+    # wins immediately; the request survives for the next timer run.
+    if ! flock -n -o "$state/qualification.lock" \
+        python3 "$here/release-retention.py" prune "$state" /opt/codex --daily --sudo; then
+        echo 'Release retention deferred to the next coordinator cycle' >&2
+    fi
+}
 mode=${1:-automatic}
 policy_input=''
 if [[ "$mode" == policy ]]; then
@@ -46,6 +54,7 @@ elif [[ "$mode" != automatic ]]; then
 fi
 if [[ -z ${candidate:-} ]]; then
     if [[ -s "$state/desired-package" ]]; then
+        reconcile_retention
         mapfile -t desired < "$state/desired-package"
         candidate=${desired[0]}
         if [[ -n ${desired[1]:-} ]]; then
@@ -291,8 +300,7 @@ publish_atlas_cli() (
     [[ $(package_content_sha256 "$artifact") == "$expected" ]]
     [[ $(readlink /usr/local/bin/codex) == /opt/codex/bin/codex ||
        $(readlink /usr/local/bin/codex) == /opt/codex/current/bin/codex ]]
-    sudo -n ln -sfnT "releases/$(basename "$artifact")" /opt/codex/current.new
-    sudo -n mv -Tf /opt/codex/current.new /opt/codex/current
+    python3 "$here/release-retention.py" activate "$state" /opt/codex "$artifact" --sudo
     sudo -n ln -sfnT /opt/codex/current/bin/codex /usr/local/bin/codex.estate-new
     sudo -n mv -Tf /usr/local/bin/codex.estate-new /usr/local/bin/codex
     echo "Atlas canonical CLI: $release"
@@ -369,4 +377,5 @@ publish_inventory
 inventory_rc=$?
 set -e
 if (( inventory_rc != 0 )); then echo 'Runtime inventory publication failed; prior observation retained' >&2; fi
+reconcile_retention
 (( a == 0 && f == 0 && p == 0 && (c == 0 || c == 75) ))

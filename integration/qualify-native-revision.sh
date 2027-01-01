@@ -139,7 +139,7 @@ if [[ -f "$build/reused-package-sha256" ]]; then
     }
 fi
 python3 "$here/qualification-receipt.py" create "$build" "$digest"
-"$here/publish-native-package.sh" "$build/package" "$build/qualification.json"
+CODEX_QUALIFICATION_LOCKED=1 "$here/publish-native-package.sh" "$build/package" "$build/qualification.json"
 printf '%s\n' "$fingerprint" > "$state/last-qualified-source.new"
 mv "$state/last-qualified-source.new" "$state/last-qualified-source"
 echo "Qualified and published $revision"
