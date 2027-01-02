@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
 import {createWorkforceRequests} from './workforce-requests.mjs';
+import {parseIdentityPolicy} from './identity-policy.mjs';
 import {createWorkNotificationPublisher,publishWorkNotifications,workforceNotificationEvent} from './workforce-notifications.mjs';
 import {createWorkerMcpHttp} from './http.mjs';
 import {brokerTools,composeIngressTools} from './ingress-tools.mjs';
@@ -239,6 +240,43 @@ test('only Events storage custody clears the workforce outbox after restart',asy
   assert.deepEqual(attempts,[attempts[0],attempts[0],attempts[0]]);
   assert.deepEqual(attempts[0].data,expected[0]);
  }finally{w.close();}
+});
+
+test('Events drains policy-supported 201- and 255-unit subjects before later outbound rows',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'workforce-subjects-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const recipients=[
+  {...members[1],subject:'b'.repeat(201)},
+  {...members[2],subject:'c'.repeat(255)},
+  {username:'last',uid:1004,subject:'last-subject'}
+ ];
+ const identity=parseIdentityPolicy(JSON.stringify({
+  schemaVersion:1,issuer,resource,permission:'urn:fixture:codex:workers',requiredGroup:'fixture',
+  clients:['https://client.fixture.invalid/client.json'],members:[members[0],...recipients]
+ }));
+ const w=createWorkforceRequests({databasePath:join(dir,'requests.sqlite'),policy:identity,isCurrent:()=>true});
+ const subjects=[];
+ const publish=createWorkNotificationPublisher({capabilities:{contract:'federation/1',durable:true},publish:async event=>{
+  subjects.push(event.data.subject);
+  return {state:'stored',sequence:subjects.length,stream:'WORKFORCE',duplicate:false};
+ }});
+ try{
+  for(const m of recipients){
+   await invoke(w,a,'workforce_request',{requestId:randomUUID(),recipient:m.username,projectRef:'native-project-id',brief:'Review fixture'});
+  }
+  const expected=recipients.map(m=>m.subject);
+  assert.deepEqual(w.pendingNotifications().map(row=>row.subject),expected);
+  await publishWorkNotifications(w,publish);
+  assert.deepEqual(subjects,expected);
+  assert.deepEqual(w.pendingNotifications(),[]);
+ }finally{w.close();}
+});
+
+test('workforce event projection rejects subjects excluded by the identity policy',()=>{
+ const requestId=randomUUID();
+ for(const subject of [undefined,42,'','a'.repeat(256),'embedded space','newline\n','null\0','delete\x7f']){
+  assert.throws(()=>workforceNotificationEvent({requestId,subject,stage:'offered'}),/Invalid workforce notification/);
+ }
 });
 
 test('workforce event identity matches the existing delivery key and isolates recovery incidents',()=>{

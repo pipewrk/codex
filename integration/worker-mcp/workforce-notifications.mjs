@@ -2,6 +2,7 @@
 // delivery. A lost acknowledgement is retried with the same semantic event.
 import {createHash} from 'node:crypto';
 import {request} from 'node:http';
+import {isPolicySubject} from './identity-policy.mjs';
 
 const source='urn:realtasia:codex:atlas:workforce';
 const type='sg.realtasia.codex.workforce.notification.v1';
@@ -10,8 +11,7 @@ const stages=new Set(['offered','accepted','declined','cancelled','pending','sta
 
 export function workforceNotificationEvent({requestId,subject,stage,incident}){
  const recovery=stage==='reauthorise';
- if(typeof requestId!=='string'||!uuid.test(requestId)||typeof subject!=='string'||
-    !subject.length||subject.length>200||!stages.has(stage)||
+ if(typeof requestId!=='string'||!uuid.test(requestId)||!isPolicySubject(subject)||!stages.has(stage)||
     (recovery?(typeof incident!=='string'||!uuid.test(incident)):incident!==undefined)){
   throw Error('Invalid workforce notification');
  }

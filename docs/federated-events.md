@@ -23,6 +23,21 @@ Use the canonical Events client as the `createWorkNotificationPublisher` depende
 
 The Communications consumer should negotiate the existing `federation/1` contract and create one named durable type-filtered subscription within the selected resource. Its sink verifies this source, type, exact data schema and recomputed ID, then commits to the existing notification ledger using that key. The existing synchronous ledger insert is the effect that can be acknowledged. Telegram routing and external outcomes stay asynchronous and use the existing delivery journal. Unexpected envelopes should use the coordinated operator recovery procedure and stay unacknowledged until disposition. A lost acknowledgement or disconnect reopens the same durable consumer and repeats the idempotent insert. Use a separate named consumer only for deliberate replay, with the same effect keys. Keep credentials scoped to the selected resource and role, under the installed service credential mechanism. Select a resource whose subscribers are authorized to read every notification it carries.
 
+## Producer service binding
+
+The deployed Workforce ingress is `atlas-codex-mcp.service`. It runs `estate-ingress.mjs` as the dynamic `atlas-codex-ingress` account and owns the `atlas-codex-workforce` state directory. The session runner and member brokers have separate authority.
+
+After the Communications consumer is qualified, use the existing managed Codex unit drop-in mechanism with the protected publisher file created by Federated Events. The proposed service binding is:
+
+```ini
+[Service]
+LoadCredential=workforce-events-publisher.json:/srv/events.realtasia.sg/private/credentials/codex-workforce-comms/publisher.json
+```
+
+For the paired cutover, the ingress must read `workforce-events-publisher.json` from `CREDENTIALS_DIRECTORY` and hand it to the canonical Events SDK. Its configured endpoint is the existing private `https://events.realtasia.sg` and its workload principal is `codex-workforce-comms.publisher`. The source stays root-owned with mode 0600. Keep the SDK version pinned in the release lockfile and the credential in systemd's per-unit store. An installation without the binding uses the current Unix sender. A configured publisher with a failed credential or unconfirmed storage keeps pending rows and reports a blocked transport. Rollback explicitly restores the Unix sender and preserves the durable consumer.
+
+Both sides validate the Workforce subject against the existing Codex identity rule. It accepts nonempty strings of at most 255 JavaScript code units and rejects ASCII space, control characters and DEL. Communications applies that rule to its existing ledger ingress as well as the Events sink, so replay and rollback accept the same outbox records.
+
 ## Paired rollout and qualification
 
 1. Events confirms the source, type and resource with both owners, and verifies existing private ingress and authenticated readiness under the intended publisher and subscriber roles.

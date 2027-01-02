@@ -5,6 +5,7 @@ import {closeSync,constants,fstatSync,lstatSync,openSync,readFileSync} from 'nod
 import {dirname,join,isAbsolute} from 'node:path';
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const bounded=v=>typeof v==='string'&&v.length>0&&v.length<=255&&!/[\x00-\x20\x7f]/.test(v);
+export {bounded as isPolicySubject};
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 function https(value,path) {
     if(typeof value!=='string')throw Error('Invalid identity URL');
