@@ -4,6 +4,8 @@ import {createHash} from 'node:crypto';
 
 const source='urn:realtasia:codex:worker-turn';
 const type='sg.realtasia.codex.worker.turn.ended.v1';
+// Match the Events HTTP ingress limit for the complete JSON request body.
+const withinBodyLimit=event=>Buffer.byteLength(JSON.stringify(event),'utf8')<=65_536;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const opaque=/^[a-zA-Z0-9_-]{1,100}$/;
 const terminal=new Set(['completed','failed','interrupted','cancelled']);
@@ -27,10 +29,13 @@ export function stopTurnEvent(scope,receipt,hint,fact){
     fact.readback!=='native_history_verified'||fact.threadId!==hint.threadId||fact.turnId!==hint.turnId||
     !terminal.has(fact.turnStatus)||(!receipt.nativeGoal&&hint.turnId!==receipt.turnId))return null;
  const id=digest([scope.issuer,scope.subject,scope.hostId,hint.threadId,hint.turnId]);
- return {specversion:'1.0',source,id,type,datacontenttype:'application/json',data:{
-  issuer:scope.issuer,subject:scope.subject,hostId:scope.hostId,inboxId:scope.inboxId,
-  threadId:hint.threadId,turnId:hint.turnId,status:fact.turnStatus,...projection(fact.lastAssistantMessage)
- }};
+ const data={issuer:scope.issuer,subject:scope.subject,hostId:scope.hostId,inboxId:scope.inboxId,
+  threadId:hint.threadId,turnId:hint.turnId,status:fact.turnStatus};
+ const event={specversion:'1.0',source,id,type,datacontenttype:'application/json',
+  data:{...data,...projection(fact.lastAssistantMessage)}};
+ if(withinBodyLimit(event))return event;
+ const withheld={...event,data:{...data,messageState:'withheld'}};
+ return withinBodyLimit(withheld)?withheld:null;
 }
 
 export function createStopTurnReports({db,scope,events,verifyRoute}){

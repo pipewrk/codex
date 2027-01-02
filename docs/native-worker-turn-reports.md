@@ -13,10 +13,13 @@ status. A result read can recover a missed notification without replaying work.
 The hook retains IDs only. The producer reads the last visible assistant
 message from the exact verified turn. It omits other assistant messages,
 commentary, reasoning, tool output, the hook's raw stdin and transcript paths.
-Recognizable credentials and oversized text are withheld. The pending private
-outbox keeps the projected message until broker storage is confirmed. It
-then retains the event identity, fingerprint and storage sequence without
-the local text payload.
+Recognizable credentials and oversized text are withheld. Before enqueueing,
+the broker checks the complete serialized CloudEvent against the Events HTTP
+limit of 65,536 UTF-8 bytes. A summary that would exceed that limit becomes a
+`withheld` event with the same turn ID and event ID. An already queued payload
+keeps its original bytes until broker storage is confirmed. The outbox then
+retains the event identity, fingerprint and storage sequence without the
+local text payload.
 
 ## Existing service binding
 

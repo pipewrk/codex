@@ -72,6 +72,49 @@ const secondTurn={
  checkAuthority
 };
 
+const eventsWireLimit=65536;
+const wireBytes=event=>Buffer.byteLength(JSON.stringify(event),'utf8');
+
+test('the complete CloudEvent preserves the exact Events UTF-8 boundary',()=>{
+ const project=message=>stopTurnEvent(scope,receipt,hint,{...fact,lastAssistantMessage:message});
+ const envelopeBytes=wireBytes(project('x'))-1;
+ const escaped=eventsWireLimit-envelopeBytes-Buffer.byteLength('é','utf8');
+ const atLimit='é'+'\0'.repeat(Math.floor(escaped/6))+'x'.repeat(escaped%6);
+ const accepted=project(atLimit);
+ assert.equal(wireBytes(accepted),eventsWireLimit);
+ assert.equal(accepted.data.lastAssistantMessage,atLimit);
+ const over=project(atLimit+'x');
+ assert.equal(over.id,accepted.id);
+ assert.equal(over.data.messageState,'withheld');
+ assert.equal(Object.hasOwn(over.data,'lastAssistantMessage'),false);
+ assert.ok(wireBytes(over)<=eventsWireLimit);
+});
+
+test('an oversized escaped summary retains its ID and a following valid turn drains',async()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  const publications=[];
+  const reports=createStopTurnReports({db,scope,verifyRoute:async()=>true,
+   events:{capabilities,publish:async event=>{
+    if(wireBytes(event)>eventsWireLimit)throw Object.assign(Error('BODY_TOO_LARGE'),{status:413});
+    publications.push(event);
+    return {...stored,sequence:publications.length};
+   }}});
+  const oversized='\0'.repeat(16000);
+  const normal=stopTurnEvent(scope,receipt,hint,fact);
+  assert.ok(wireBytes({...normal,data:{...normal.data,lastAssistantMessage:oversized}})>eventsWireLimit);
+  assert.equal(await reports.accept({...firstTurn,fact:{...fact,lastAssistantMessage:oversized}}),'recorded');
+  assert.equal(await reports.accept(secondTurn),'recorded');
+  await reports.flush(()=>true);
+  assert.deepEqual(publications.map(event=>event.data.turnId),[turnId,followupTurnId]);
+  assert.equal(publications[0].id,normal.id);
+  assert.equal(publications[0].data.messageState,'withheld');
+  assert.equal(Object.hasOwn(publications[0].data,'lastAssistantMessage'),false);
+  assert.equal(publications[1].data.lastAssistantMessage,secondTurn.fact.lastAssistantMessage);
+  assert.equal(db.prepare('SELECT count(*) AS pending FROM stop_turn_outbox WHERE sequence IS NULL').get().pending,0);
+ }finally{db.close()}
+});
+
 test('a second turn accepted during publication drains without another wake',async()=>{
  const db=new DatabaseSync(':memory:');
  try{
