@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
 import {createWorkforceRequests} from './workforce-requests.mjs';
+import {createWorkNotificationPublisher,publishWorkNotifications,workforceNotificationEvent} from './workforce-notifications.mjs';
 import {createWorkerMcpHttp} from './http.mjs';
 import {brokerTools,composeIngressTools} from './ingress-tools.mjs';
 const issuer='https://id.fixture.invalid',resource='https://codex.fixture.invalid/mcp',scopes=['fixture:workers'];
@@ -196,7 +197,6 @@ test('notification outbox follows durable assignment transitions and retries una
  const opts={databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true};
  let w=createWorkforceRequests(opts);
  const requestId=randomUUID(),args={requestId,recipient:'b',projectRef:'native-project-id',brief:'Private project review'};
- const {publishWorkNotifications}=await import('./workforce-notifications.mjs');
  try{
   await invoke(w,a,'workforce_request',args);
   await invoke(w,a,'workforce_request',args);
@@ -209,6 +209,55 @@ test('notification outbox follows durable assignment transitions and retries una
   await invoke(w,b,'workforce_accept',{requestId,decision:'accept'});
   assert.deepEqual(w.pendingNotifications(),[{requestId,subject:a.subject,stage:'accepted'}]);
  }finally{w.close();}
+});
+
+test('only Events storage custody clears the workforce outbox after restart',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'workforce-events-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const opts={databasePath:join(dir,'requests.sqlite'),policy,isCurrent:()=>true};
+ let w=createWorkforceRequests(opts);
+ const requestId=randomUUID();
+ const attempts=[];
+ const capabilities={contract:'federation/1',durable:true};
+ const publish=createWorkNotificationPublisher({capabilities,publish:async event=>{
+  attempts.push(event);
+  if(attempts.length===1)throw Error('lost publish response');
+  if(attempts.length===2)return {state:'stored',sequence:0,stream:'WORKFORCE',duplicate:false};
+  return {state:'stored',sequence:9,stream:'WORKFORCE',duplicate:true};
+ }});
+ try{
+  await invoke(w,a,'workforce_request',{requestId,recipient:'b',projectRef:'native-project-id',brief:'Private project review'});
+  const expected=[{requestId,subject:b.subject,stage:'offered'}];
+  await assert.rejects(publishWorkNotifications(w,publish),/lost publish response/);
+  w.close();
+  w=createWorkforceRequests(opts);
+  assert.deepEqual(w.pendingNotifications(),expected);
+  await publishWorkNotifications(w,publish);
+  assert.deepEqual(w.pendingNotifications(),expected);
+  await publishWorkNotifications(w,publish);
+  assert.deepEqual(w.pendingNotifications(),[]);
+  assert.deepEqual(attempts,[attempts[0],attempts[0],attempts[0]]);
+  assert.deepEqual(attempts[0].data,expected[0]);
+ }finally{w.close();}
+});
+
+test('workforce event identity matches the existing delivery key and isolates recovery incidents',()=>{
+ const requestId='01a2c000-0000-7000-8000-000000000001';
+ const offered=workforceNotificationEvent({requestId,subject:'subject-fixture',stage:'offered',brief:'private'});
+ assert.equal(offered.id,'3858b0780004d196603450f881fcc729e7a7436298f819fefa800c73fef6b45d');
+ assert.equal(offered.source,'urn:realtasia:codex:atlas:workforce');
+ assert.equal(offered.type,'sg.realtasia.codex.workforce.notification.v1');
+ assert.deepEqual(offered.data,{requestId,subject:'subject-fixture',stage:'offered'});
+ const recovery={requestId,subject:'subject-fixture',stage:'reauthorise'};
+ assert.throws(()=>workforceNotificationEvent(recovery),/Invalid workforce notification/);
+ const first='01a2c000-0000-7000-8000-000000000002';
+ const second='01a2c000-0000-7000-8000-000000000003';
+ const event=workforceNotificationEvent({...recovery,incident:first});
+ assert.equal(event.data.incident,first);
+ assert.notEqual(event.id,workforceNotificationEvent({...recovery,incident:second}).id);
+ assert.notEqual(event.id,workforceNotificationEvent({...recovery,incident:first,subject:'other'}).id);
+ assert.throws(()=>workforceNotificationEvent({...recovery,stage:'offered',incident:first}),/Invalid workforce notification/);
+ assert.throws(()=>createWorkNotificationPublisher({capabilities:{contract:'federation/1'},publish(){}}),/Durable Federated Events/);
 });
 
 test('one durable session decision, silent repeated jobs, scoped revocation and consolidated close',async t=>{
