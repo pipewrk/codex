@@ -44,7 +44,7 @@ async function discoverRouteTool(control, threadId) {
   }
   const [[name,id]] = candidates;
   const catalogue = {route:name};
-  for(const method of ['assistant_send','assistant_history']){
+  for(const method of ['assistant_send','assistant_history','assistant_register']){
     const advertised = name.replace(/assistant_route$/,method);
     if(tools.get(advertised)===id) catalogue[method]=advertised;
   }
@@ -118,6 +118,7 @@ export function createOwnCommunications({
   return {
     route:args=>invoke('route',args,true),
     assistant_send:args=>invoke('assistant_send',args),
+    assistant_register:args=>invoke('assistant_register',args),
     assistant_history:args=>invoke('assistant_history',args),
     async close() {
       const value = connection ?? (opening ? await opening.catch(() => null) : null);
