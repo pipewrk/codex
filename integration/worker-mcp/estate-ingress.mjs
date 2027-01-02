@@ -3,7 +3,7 @@ import {operations} from './operations.mjs';
 // Existing native operations continue through the caller's own private broker.
 import {join} from 'node:path';
 import {createRecoveryIngress} from './session-recovery.mjs';
-import {publishWorkNotifications} from './workforce-notifications.mjs';
+import {createWorkNotificationDrain} from './workforce-notification-drain.mjs';
 import {createWorkerMcpHttp} from './http.mjs';
 import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
 import {createIdentityPolicyView,memberForSubject,brokerSocket} from './identity-policy.mjs';
@@ -49,6 +49,8 @@ if(process.env.LISTEN_FDS){
   createRecoveryIngress(local.recordGrantFailure).listen({fd:3+names.indexOf('atlas-codex-recovery')});
  }
 }
-const notificationTimer=setInterval(()=>publishWorkNotifications(local).catch(()=>{}),1000);
-notificationTimer.unref();
+const drainNotifications=createWorkNotificationDrain(local,{hostId:localHostId,
+ onStatus:status=>console.log(JSON.stringify({operation:'workforce_events_publisher',status}))
+});
+if(drainNotifications)setInterval(()=>drainNotifications().catch(()=>{}),1000).unref();
 server.listen(18846,'127.0.0.1',()=>console.log('Codex MCP listening on loopback 18846'));

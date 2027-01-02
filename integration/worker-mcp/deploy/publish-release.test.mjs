@@ -48,6 +48,11 @@ test('publisher refuses release payload that escaped its receipt digest',async t
 test('template rollback restores the previous service pointer after adapter health failure',async t=>{
  const f=await fixture(t,{rollback:true}),old='e'.repeat(40),r=publish(f);assert.notEqual(r.status,0);assert.match(r.stderr,/Activation failed/);
  assert.equal(await readlink(join(f.root,'current')),`releases/${old}`);
- const calls=(await readFile(f.calls,'utf8')).trim().split('\n');assert.deepEqual(calls.map(x=>x.split(' ')[0]),['restart','health','restart','health']);
- assert.ok(calls[1].endsWith(id));assert.ok(calls[3].endsWith(old));
+ const calls=(await readFile(f.calls,'utf8')).trim().split('\n');
+ // Newer estate templates check the rollback target before activation.
+ const activation=calls[0]===`health ${f.root} ${old}`?calls.slice(1):calls;
+ assert.deepEqual(activation,[
+  `restart ${f.root} ${id}`,`health ${f.root} ${id}`,
+  `restart ${f.root} ${old}`,`health ${f.root} ${old}`
+ ]);
 });

@@ -2,6 +2,8 @@
 
 Architecture and delivery direction · 20 December 2026
 
+See [Federated Events integration](federated-events.md) for asynchronous notification and receipt boundaries.
+
 We want a collaborative engineering workforce: commission, observe,
 intervene, continue and verify independently authorised workers on their
 actual hosts. An authenticated commissioner coordinates work, not inference
