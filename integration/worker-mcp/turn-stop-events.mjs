@@ -46,7 +46,7 @@ export function createStopTurnReports({db,scope,events,verifyRoute}){
  `);
  const insert=db.prepare('INSERT OR IGNORE INTO stop_turn_outbox(id,route,fingerprint,event) VALUES(?,?,?,?)');
  const lookup=db.prepare('SELECT route,fingerprint FROM stop_turn_outbox WHERE id=?');
- const pending=db.prepare('SELECT id,event FROM stop_turn_outbox WHERE route=? AND sequence IS NULL ORDER BY rowid');
+ const pending=db.prepare('SELECT id,event FROM stop_turn_outbox WHERE route=? AND sequence IS NULL ORDER BY rowid LIMIT 1');
  const stored=db.prepare('UPDATE stop_turn_outbox SET sequence=?,event=NULL WHERE id=? AND route=? AND sequence IS NULL');
  let draining=false;
  return {
@@ -65,8 +65,10 @@ export function createStopTurnReports({db,scope,events,verifyRoute}){
    if(draining)return;
    draining=true;
    try{
-    for(const row of pending.all(routeKey)){
-     if(!isCurrent()||!await verifyRoute(scope)||!isCurrent())break;
+    while(isCurrent()){
+     // An overlapping flush can leave its new row to this active drain.
+     const row=pending.get(routeKey);
+     if(!row||!await verifyRoute(scope)||!isCurrent())break;
      const receipt=await events.publish(JSON.parse(row.event));
      if(receipt?.state!=='stored'||!Number.isSafeInteger(receipt.sequence)||receipt.sequence<1||
         typeof receipt.stream!=='string'||!receipt.stream||typeof receipt.duplicate!=='boolean')break;

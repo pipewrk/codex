@@ -62,6 +62,78 @@ test('retains exact broker custody and rechecks the originally enrolled webhook 
  }finally{db.close()}
 });
 
+const firstTurn={receipt,hint,fact,checkAuthority};
+const followupTurnId='44444444-4444-4444-8444-444444444444';
+const secondTurn={
+ receipt:{...receipt,turnId:followupTurnId,requestId:'55555555-5555-4555-8555-555555555555'},
+ hint:{...hint,turnId:followupTurnId},
+ fact:{...fact,turnId:followupTurnId,lastAssistantMessage:'The second turn completed.'},
+ checkAuthority
+};
+
+test('a second turn accepted during publication drains without another wake',async()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),sent=[];
+  const reports=createStopTurnReports({db,scope,verifyRoute:async()=>true,
+   events:{capabilities,publish:async event=>{
+    sent.push(event);
+    if(sent.length===1){entered.resolve();await release.promise;}
+    return {...stored,sequence:sent.length};
+   }}});
+  assert.equal(await reports.accept(firstTurn),'recorded');
+  const active=reports.flush(()=>true);
+  await entered.promise;
+  assert.equal(await reports.accept(secondTurn),'recorded');
+  const overlapping=reports.flush(()=>true);
+  release.resolve();
+  await Promise.all([active,overlapping]);
+  assert.deepEqual(sent.map(event=>event.data.turnId),[turnId,followupTurnId]);
+  assert.deepEqual(db.prepare('SELECT sequence,event FROM stop_turn_outbox ORDER BY rowid').all().map(r=>[r.sequence,r.event]),
+   [[1,null],[2,null]]);
+ }finally{db.close()}
+});
+
+test('two turns retain custody after a lost response and replay in order on restart',async t=>{
+ const directory=await mkdtemp(join(tmpdir(),'atlas-stop-replay-'));
+ t.after(()=>rm(directory,{recursive:true,force:true}));
+ const path=join(directory,'outbox.sqlite');
+ const entered=Promise.withResolvers(),release=Promise.withResolvers(),committed=new Map(),requests=[];
+ const events={capabilities,publish:async event=>{
+  requests.push(event);
+  const key=event.source+' '+event.id;
+  const previous=committed.get(key);
+  if(previous){assert.deepEqual(event,previous.event);return {...previous.receipt,duplicate:true};}
+  const response={...stored,sequence:committed.size+1};
+  committed.set(key,{event,receipt:response});
+  if(requests.length===1){entered.resolve();await release.promise;throw Error('lost storage response');}
+  return response;
+ }};
+ let db=new DatabaseSync(path);
+ try{
+  const openReports=()=>createStopTurnReports({db,scope,events,verifyRoute:async()=>true});
+  let reports=openReports();
+  assert.equal(await reports.accept(firstTurn),'recorded');
+  const active=assert.rejects(reports.flush(()=>true),/lost storage response/);
+  await entered.promise;
+  assert.equal(await reports.accept(secondTurn),'recorded');
+  const overlapping=reports.flush(()=>true);
+  release.resolve();
+  await Promise.all([active,overlapping]);
+  assert.equal(requests.length,1);
+  assert.equal(db.prepare('SELECT count(*) AS pending FROM stop_turn_outbox WHERE sequence IS NULL').get().pending,2);
+  db.close();
+  db=new DatabaseSync(path);
+  reports=openReports();
+  await reports.flush(()=>true);
+  await reports.flush(()=>true);
+  assert.deepEqual(requests.map(event=>event.data.turnId),[turnId,turnId,followupTurnId]);
+  assert.equal(committed.size,2);
+  assert.deepEqual(db.prepare('SELECT sequence,event FROM stop_turn_outbox ORDER BY rowid').all().map(r=>[r.sequence,r.event]),
+   [[1,null],[2,null]]);
+ }finally{db.close()}
+});
+
 test('tracked Stop and verified terminal recovery share one exact native turn effect',async t=>{
  const directory=await mkdtemp(join(tmpdir(),'atlas-stop-events-'));
  const db=new DatabaseSync(':memory:');
