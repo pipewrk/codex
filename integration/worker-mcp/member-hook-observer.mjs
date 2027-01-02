@@ -5,7 +5,7 @@ import {mkdir,readFile,writeFile,rename,unlink,rmdir,readdir,lstat} from 'node:f
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {nativeHookHint} from './native-hook-hint.mjs';
+import {appendObservedTurn,nativeHookHint} from './native-hook-hint.mjs';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const hex=/^[a-f0-9]{64}$/;
 const terminal=new Set(['completed','failed','interrupted','cancelled']);
@@ -20,7 +20,7 @@ async function atomic(path,value){
  try{await writeFile(tmp,JSON.stringify(value),{flag:'wx',mode:0o600,flush:true});await rename(tmp,path)}
  finally{await unlink(tmp).catch(()=>{})}
 }
-export async function createMemberHookObserver({directory,store,worker,issuer,subject,isCurrent,delays=[0,200,500,1000,2000,4000],now=Date.now,onError=()=>{}}){
+export async function createMemberHookObserver({directory,store,worker,issuer,subject,isCurrent,turnReports=null,delays=[0,200,500,1000,2000,4000],now=Date.now,onError=()=>{}}){
  const tracked=join(directory,'tracked'),observed=join(directory,'observed');
  // Directory is explicitly enrolled by the owner. Do not enable other members.
  const root=await lstat(directory);
@@ -29,6 +29,7 @@ export async function createMemberHookObserver({directory,store,worker,issuer,su
  const valid=r=>r?.issuer===issuer&&r.subject===subject&&r.binding?.id==='member-own'&&r.binding.revision==='1'&&uuid.test(r.requestId??'')&&uuid.test(r.threadId??'')&&hex.test(r.workerEvidence?.ownerFingerprint??'')&&hex.test(r.workerEvidence?.projectFingerprint??'');
  let stopped=false,busy=false,dirty=false;
  const authorised=r=>!stopped&&isCurrent()&&valid(r);
+ const flushReports=()=>turnReports?.flush(()=>!stopped&&isCurrent()).catch(()=>onError('turn_report_custody_unconfirmed'));
  const remove=async path=>{await unlink(path).catch(e=>{if(e.code!=='ENOENT')throw e})};
  const read=async id=>{
   if(!uuid.test(id??''))return null;
@@ -36,7 +37,7 @@ export async function createMemberHookObserver({directory,store,worker,issuer,su
  };
  const processHint=async file=>{
   const path=join(directory,file),hint=await json(path);
-  const canonical=nativeHookHint({hook_event_name:hint.boundary,session_id:hint.threadId,turn_id:hint.turnId});
+  const canonical=nativeHookHint({hook_event_name:hint.boundary,session_id:hint.threadId,turn_id:hint.turnId},Date.now,{observed:true});
   if(!canonical||canonical.id+'.json'!==file||hint.id!==canonical.id||!Number.isSafeInteger(hint.observedAt)){await remove(path);return}
   const threadDir=join(tracked,hint.threadId);
   let entries;
@@ -49,8 +50,9 @@ export async function createMemberHookObserver({directory,store,worker,issuer,su
    if(!authorised(r)||r.threadId!==hint.threadId||!['submitting','accepted','reconciliation_required'].includes(r.status)){if(isCurrent())await remove(marker);continue}
    if(!r.nativeGoal&&r.turnId&&r.turnId!==hint.turnId)continue;
    const previous=await read(id);
-   if((r.nativeGoal?previous?.completionTurnId&&previous?.turnId===r.turnId:previous?.turnId===hint.turnId)&&terminal.has(previous.turnStatus)){await remove(marker);continue}
-   let verified=false;
+   const alreadyObserved=(r.nativeGoal?previous?.completionTurnId&&previous?.turnId===r.turnId:previous?.turnId===hint.turnId)&&terminal.has(previous.turnStatus);
+   if(alreadyObserved&&!turnReports){await remove(marker);continue}
+   let verified=false,reported=!turnReports;
    for(const delay of delays){
     if(delay)await sleep(delay);
     if(stopped||!isCurrent())return;
@@ -58,11 +60,22 @@ export async function createMemberHookObserver({directory,store,worker,issuer,su
     if(!authorised(r)||r.threadId!==hint.threadId||!r.nativeGoal&&r.turnId&&r.turnId!==hint.turnId)break;
     const binding=JSON.stringify([r.binding,r.workerEvidence,r.projectId,r.threadId,r.turnId??null,r.goalBinding??null]);
     try{
-     const result=await worker.result({receipt:r,checkAuthority:async()=>{
+     const checkAuthority=async()=>{
       const latest=await store.read(id);
       // The accepted turn may become known while the native result is read.
       if(!authorised(latest)||JSON.stringify([latest.binding,latest.workerEvidence,latest.projectId,latest.threadId,r.turnId??null,latest.goalBinding??null])!==binding||!r.nativeGoal&&latest.turnId&&latest.turnId!==hint.turnId)throw Error('receipt changed');
-     }});
+     };
+     if(!reported){
+      if(r.status!=='accepted')continue;
+      const fact=await worker.result({receipt:r,reportTurnId:hint.turnId,checkAuthority});
+      if(fact?.readback!=='native_history_verified'||!terminal.has(fact.turnStatus))continue;
+      const state=await turnReports.accept({receipt:r,hint,fact,checkAuthority});
+      if(state==='conflict'){onError('turn_report_conflict');break}
+      reported=true;
+      void flushReports();
+     }
+     if(alreadyObserved){await remove(marker);verified=true;break}
+     const result=await worker.result({receipt:r,checkAuthority});
      if(result.readback!=='native_history_verified')continue;
      const latest=await store.read(id);
      if(!authorised(latest)||latest.threadId!==hint.threadId||!r.nativeGoal&&latest.turnId&&latest.turnId!==hint.turnId)break;
@@ -105,12 +118,22 @@ export async function createMemberHookObserver({directory,store,worker,issuer,su
  });
  watcher.on('error',()=>onError('hook_watch_unavailable'));
  void drain(); // recover durable hints after restart
+ void flushReports(); // recover durable publication custody after restart
  return {
   async track(r){
    if(!authorised(r)||r.status!=='submitting')return;
    const threadDir=join(tracked,r.threadId);
    await privateDir(threadDir);
    await atomic(join(threadDir,r.requestId+'.json'),{requestId:r.requestId});
+  },
+  async observeCompletion(frame){
+   if(!turnReports||stopped||!isCurrent()||frame?.method!=='turn/completed')return;
+   const {threadId,turn}=frame.params??{};
+   return appendObservedTurn(directory,{threadId,turnId:turn?.id,status:turn?.status,boundary:'Completion'});
+  },
+  async observeHistory({threadId,turnId,turnStatus,readback}){
+   if(!turnReports||stopped||!isCurrent()||readback!=='native_history_verified'||!terminal.has(turnStatus))return;
+   return appendObservedTurn(directory,{threadId,turnId,status:turnStatus,boundary:'History'});
   },
   async read(id){return isCurrent()?read(id):null},
   close(){stopped=true;watcher.close()}

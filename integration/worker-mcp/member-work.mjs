@@ -215,6 +215,12 @@ export function createMemberWork({issuer,subject,memberName,store,isCurrent=()=>
           }
           const deliveryStatus=output.turnStatus==='completed'?'needs_review':output.assignmentStatus==='blocked'?'blocked':['failed','interrupted','cancelled'].includes(output.turnStatus)?'failed':'not_verified';
           let hookObservation;
+          if(hookObserver?.observeHistory&&output.readback==='native_history_verified'){
+            const turnId=output.latestTurnId??output.turnId;
+            const turnStatus=output.nativeTurnStatus??output.turnStatus;
+            // This recovery uses the bound native history, never synthetic Stop evidence.
+            try{await hookObserver.observeHistory({threadId:observed.threadId,turnId,turnStatus,readback:output.readback})}catch{}
+          }
           if(hookObserver)try{const h=await hookObserver.read(r.requestId);if(h?.threadId===observed.threadId&&h.turnId===observed.turnId&&(!observed.nativeGoal||h.completionTurnId===output.completionTurnId))hookObservation=h}catch{}
           return result({...safeReceipt(observed,memberName),...(hookObservation?{hookObservation}:{}),turnStatus:output.turnStatus,deliveryStatus,...(observed.nativeGoal?Object.fromEntries(['goalStatus','assignmentStatus','goalTelemetry','goalReason','latestTurnId','nativeTurnStatus','completionTurnId','goalTurnIds'].filter(key=>output[key]!==undefined).map(key=>[key,output[key]])):{}),...(output.executionEvidence?{executionEvidence:output.executionEvidence}:{}),...(legacyBinding&&output.usageTelemetry?{usageTelemetry:output.usageTelemetry}:{}),...(output.readback?{readback:output.readback}:{}),...(output.failureCode?{failureCode:output.failureCode}:{}),output:output.output});
         }

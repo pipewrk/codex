@@ -130,7 +130,7 @@ export async function visibleModels(rpc){
   return models;
 }
 
-export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null,expectedProject=null,readTaskGraph=inspectTaskGraph,readKey=readProjectKey,now=Date.now,nativePermissionProfile=defaultNativeExecutionProfile,readGoalTrace=readNativeGoalTrace,federation=null}={}) {
+export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots,expectedOwner=null,expectedProject=null,readTaskGraph=inspectTaskGraph,readKey=readProjectKey,now=Date.now,nativePermissionProfile=defaultNativeExecutionProfile,readGoalTrace=readNativeGoalTrace,federation=null,onTurnCompleted}={}) {
   const resolveProject=(rpc,ref,options={})=>federation?federation.resolve(rpc,ref,{...options,resolveNative:()=>resolveNativeProject(rpc,ref,{resolveRoots,readKey})}):resolveNativeProject(rpc,ref,{resolveRoots,readKey});
   return Object.freeze({
     async capabilities(){
@@ -176,7 +176,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
       });
     },
     async execute({receipt:r,brief,persist,checkAuthority}){
-      return withRpc(async rpc=>{
+      return withRpc(async (rpc,notifications)=>{
         const observe=async threadId=>{
           const account=await rpc('account/read',{refreshToken:false});
           const usage=await rpc('account/rateLimits/read',{...(threadId?{threadId}:{}),excludeResetCreditDetails:true});
@@ -321,6 +321,11 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
           await persist('submitting',{threadId,goalBinding});
         }else await persist('submitting',{threadId,workerEvidence});
         await checkAuthority();
+        if(onTurnCompleted&&r.binding?.id==='member-own')notifications?.listen(frame=>{
+          if(frame.method==='turn/completed'&&frame.params?.threadId===threadId){
+            void Promise.resolve().then(()=>onTurnCompleted(frame)).catch(()=>{});
+          }
+        });
         const turn=await rpc('turn/start',{...requested,threadId,clientUserMessageId:r.requestId,input:[{type:'text',text:prompt}]});
         if(typeof turn?.turn?.id!=='string'||!turn.turn.id)throw Error('native turn unavailable');
         // Persist the initial turn before activating the native Goal. A
@@ -395,7 +400,7 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         return matchingGoal(active,r.goalBinding,r.threadId)?{status:'accepted',goalStatus:active.status}:{status:'reconciliation_required'};
       });
     },
-    async result({receipt:r,checkAuthority}){
+    async result({receipt:r,checkAuthority,reportTurnId}){
       return withRpc(async rpc=>{
         // Cold/unloaded native threads retain durable history but cannot
         // answer thread-scoped rate-limit RPCs. This is a read, not admission.
@@ -431,6 +436,29 @@ export function createNativeWorker({withRpc=openOwnRpc(),resolveRoots=validRoots
         if(await identity()!==retainedOwner)return mismatch;
         if(!complete||!turn?.id)return {turnStatus:'unknown',output:'',readback:complete?'turn_not_observed':'history_incomplete'};
         const anchorTurn=turn;
+        if(reportTurnId!==undefined){
+          if(!uuid.test(reportTurnId??'')||!matchesCommission(anchorTurn,r.requestId))return null;
+          if(reportTurnId!==anchorTurn.id){
+            const trace=r.nativeGoal&&r.goalBinding&&thread.path
+              ?await readNativeGoalTrace({path:thread.path,threadId:r.threadId,turnId:anchorTurn.id,requestId:r.requestId,ownerFingerprint:retainedOwner,binding:r.goalBinding}):null;
+            if(!trace||trace.conflict||trace.turnIds[0]!==anchorTurn.id||!trace.turnIds.includes(reportTurnId))return null;
+            let next;
+            const visited=new Set();
+            turn=null;
+            do{
+              const page=await rpc('thread/turns/list',{threadId:r.threadId,limit:10,itemsView:'full',sortDirection:'desc',...(next?{cursor:next}:{})});
+              if(!Array.isArray(page?.data))break;
+              turn=page.data.find(t=>t.id===reportTurnId);
+              if(turn||!page.nextCursor||visited.has(page.nextCursor))break;
+              next=page.nextCursor;visited.add(next);
+            }while(true);
+          }
+          if(turn?.id!==reportTurnId)return null;
+          await checkAuthority();
+          if(await identity()!==retainedOwner)return mismatch;
+          const last=turn.items?.findLast(item=>item.type==='agentMessage'&&(item.phase==null||item.phase==='final_answer')&&typeof item.text==='string');
+          return {threadId:r.threadId,turnId:turn.id,turnStatus:turn.status,readback:'native_history_verified',lastAssistantMessage:last?.text};
+        }
         let goalObservation=null,goalTurns=null;
         if(r.nativeGoal){
           const native=(await rpc('thread/goal/get',{threadId:r.threadId})).goal;
