@@ -21,6 +21,8 @@ import {createMemberActivity} from '../worker-mcp/member-activity.mjs';
 import {createWorkforceRequests} from '../worker-mcp/workforce-requests.mjs';
 import {nativeHookHint} from '../worker-mcp/native-hook-hint.mjs';
 import {createMemberHookObserver} from '../worker-mcp/member-hook-observer.mjs';
+import {createStopTurnReports} from '../worker-mcp/turn-stop-events.mjs';
+import {DatabaseSync} from 'node:sqlite';
 import {composeIngressTools} from '../worker-mcp/ingress-tools.mjs';
 import {exportPulsePage} from '../worker-mcp/taskgraph-pulse-export.mjs';
 import {publishPage,publishWork} from '../worker-mcp/taskgraph-pulse-import.mjs';
@@ -168,7 +170,15 @@ try{
     assert.equal(trusted?.trustStatus,'trusted');
     const {project}=await rpc('project/create',{name:'Native commissioning fixture',roots:[{path:cwd}],idempotencyKey:randomUUID()});
     const caller={issuer:'fixture',subject:'fixture-member'};
-    hookObserver=await createMemberHookObserver({directory:trackedHints,store:createMemberReceiptStore(receipts),worker:createNativeWorker({withRpc:fn=>fn(rpc),readGoalTrace:args=>readNativeGoalTrace({...args,home})}),...caller,isCurrent:()=>true});
+    const publishedTurnReports=[];
+    const fixtureScope={...caller,hostId:'atlas',inboxId:'sub_owner_fixture',ownerFingerprint:createHash('sha256').update(JSON.stringify([user,account])).digest('hex')};
+    const turnReports=createStopTurnReports({db:new DatabaseSync(':memory:'),scope:fixtureScope,
+      verifyRoute:async candidate=>candidate.subject===caller.subject&&candidate.inboxId===fixtureScope.inboxId,
+      events:{capabilities:{contract:'federation/1',durable:true},publish:async event=>{
+        publishedTurnReports.push(event);
+        return {state:'stored',stream:'FIXTURE',sequence:publishedTurnReports.length,duplicate:false};
+      }}});
+    hookObserver=await createMemberHookObserver({directory:trackedHints,turnReports,store:createMemberReceiptStore(receipts),worker:createNativeWorker({withRpc:fn=>fn(rpc),readGoalTrace:args=>readNativeGoalTrace({...args,home})}),...caller,isCurrent:()=>true});
     const work=createDirectMemberWork({...caller,hookObserver,withRpc:fn=>fn(async(m,p)=>{const r=await rpc(m,p);if(m==='thread/start'){assert.equal(r.activePermissionProfile?.id,':workspace');assert.equal(r.approvalPolicy,'on-request');assert.equal(r.approvalsReviewer,'auto_review');console.log('effective',JSON.stringify({projectId:r.thread.projectId,cwd:r.cwd,provider:r.modelProvider,permission:r.activePermissionProfile,approval:r.approvalPolicy,reviewer:r.approvalsReviewer,sandbox:r.sandbox,roots:r.runtimeWorkspaceRoots}));}return r}),store:createMemberReceiptStore(receipts),isCurrent:()=>true});
     const requestId=randomUUID();
     const args={requestId,projectId:project.id,brief:'Reply with exactly OK.'};
@@ -199,6 +209,14 @@ try{
     assert.equal(nativeResult.commissionMatched,true,'original commission must match native initiating message');
     assert.equal(nativeResult.turnId,turnId);
     assert.equal(automatic.turnId,turnId);assert.equal(automatic.turnStatus,'completed');
+    await turnReports.flush(()=>true);
+    assert.equal(publishedTurnReports.length,1);
+    assert.equal(publishedTurnReports[0].data.threadId,threadId);
+    assert.equal(publishedTurnReports[0].data.turnId,turnId);
+    assert.equal(publishedTurnReports[0].data.inboxId,fixtureScope.inboxId);
+    assert.equal(publishedTurnReports[0].data.lastAssistantMessage,'OK');
+    console.log('PASS actual native Stop reaches the exact owner-bound turn Events publisher fixture');
+
     console.log('PASS owner broker automatically verifies native terminal receipt from tracked hook before result call');
 
     const output=await work.callTool(caller,{name:'member_result',arguments:{requestId}});
@@ -207,6 +225,10 @@ try{
     console.log('PASS actual trusted native Stop hook, durable exact-turn hint and verified original result');
     assert.equal((await work.callTool(caller,{name:'member_commission',arguments:args})).structuredContent.turnId,turnId);
     assert.equal(modelRequests,1);
+    // The earlier proof exercises the Events bridge. Later cases retain the
+    // installed receipt-only assembly used for the incumbent Goal contract.
+    hookObserver.close();
+    hookObserver=await createMemberHookObserver({directory:trackedHints,store:createMemberReceiptStore(receipts),worker:createNativeWorker({withRpc:fn=>fn(rpc),readGoalTrace:args=>readNativeGoalTrace({...args,home})}),...caller,isCurrent:()=>true});
     const fingerprint=createHash('sha256').update(JSON.stringify([user,account])).digest('hex');
     const placements=new Map();
     let placementCalls=0;

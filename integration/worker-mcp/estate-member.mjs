@@ -9,6 +9,7 @@ import {userInfo} from 'node:os';
 import {join} from 'node:path';
 import {createNativeWorker,openOwnRpc,defaultNativeExecutionProfile,readProjectKey} from './native-worker.mjs';
 import {createMemberHookObserver} from './member-hook-observer.mjs';
+import {openMemberTurnReports} from './member-turn-reports.mjs';
 import {createWorkerMcpHttp} from './http.mjs';
 import {createPocketIdAuthenticator} from './pocket-id-auth.mjs';
 import {createIdentityPolicyView,memberForUser} from './identity-policy.mjs';
@@ -36,9 +37,13 @@ if(process.argv[2]==='--probe') {
   const authenticate=async(token,context)=>{const c=await verify(token,context);return c?.subject===subject&&(!process.env.CODEX_MEMBER_PEER||!c.runner)?c:null};
   const runtime=createRuntimeTools({subject,readInventory:readRuntimeInventory,mayReadInventory:caller=>isCurrent()&&policy.inventoryReaders.includes(caller.subject)});
   const store=process.env.STATE_DIRECTORY?createMemberReceiptStore(process.env.STATE_DIRECTORY):null;
-  let hookObserver=null;
+  let hookObserver=null,turnReports=null;
+  if(store&&!process.env.CODEX_MEMBER_PEER)try{
+    turnReports=await openMemberTurnReports({directory:process.env.STATE_DIRECTORY,issuer,subject,
+      hostId:process.env.CODEX_INFRASTRUCTURE_ID??'atlas',isCurrent});
+  }catch(e){if(e.code!=='ENOENT')console.warn('Worker turn Events binding unavailable')}
   if(store)try{
-    hookObserver=await createMemberHookObserver({directory:join(process.env.STATE_DIRECTORY,'native-hook-hints'),store,worker:workerFactory({withRpc:openOwnRpc({respondToApprovals:false})}),issuer,subject,isCurrent,onError:message=>console.warn(message)});
+    hookObserver=await createMemberHookObserver({directory:join(process.env.STATE_DIRECTORY,'native-hook-hints'),store,worker:workerFactory({withRpc:openOwnRpc({respondToApprovals:false})}),issuer,subject,isCurrent,turnReports,onError:message=>console.warn(message)});
     console.log('Native hook observer ready');
   }catch(e){if(e.code!=='ENOENT')console.warn('Native hook observer unavailable')}
   if(hookObserver&&!process.env.CODEX_MEMBER_PEER)try{
@@ -47,7 +52,7 @@ if(process.argv[2]==='--probe') {
     console.log('Owner worker progress ready');
   }catch(e){if(e.code!=='ENOENT')console.warn('Owner worker progress unavailable')}
   const nativePermissionProfile=process.env.CODEX_MEMBER_EXECUTION_PROFILE??(federation?':danger-full-access':defaultNativeExecutionProfile);
-  const work=store?createDirectMemberWork({issuer,subject,memberName:member.username,isCurrent,store,hookObserver,nativePermissionProfile,worker:workerFactory({nativePermissionProfile})}):null;
+  const work=store?createDirectMemberWork({issuer,subject,memberName:member.username,isCurrent,store,hookObserver,nativePermissionProfile,worker:workerFactory({nativePermissionProfile,onTurnCompleted:frame=>hookObserver?.observeCompletion(frame)})}):null;
   console.log('Native member execution profile: '+nativePermissionProfile);
   const runner=process.env.STATE_DIRECTORY?createMemberSessionRunner({issuer,subject,memberName:member.username,directory:process.env.STATE_DIRECTORY,nativePermissionProfile,isCurrent,workerFactory}):null;
   const activity=process.env.STATE_DIRECTORY?createMemberActivity({issuer,subject,memberName:member.username,store:createMemberReceiptStore(process.env.STATE_DIRECTORY),isCurrent:()=>isCurrent()}):null;
