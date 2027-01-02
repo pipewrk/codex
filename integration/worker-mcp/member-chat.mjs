@@ -3,6 +3,7 @@ import {openNativeChat, readRetainedSubmission} from './chatgpt/native-chat.mjs'
 import {openReceiptStore} from './chatgpt/receipts.mjs';
 import {NativeChatError} from './chatgpt/rpc.mjs';
 import {ensureDesktopRuntime} from './chatgpt/runtime.mjs';
+import {openTitleReceipts,renameWithReceipt,titleInput,validTitle} from './title-operation.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const nonempty = value => typeof value === 'string' && value.trim() === value && value.length > 0;
@@ -23,6 +24,8 @@ const definitions = [
     {threadId, includeTurns: {type: 'boolean'}, turnLimit: {type: 'integer', minimum: 1}}, ['threadId'], true),
   tool('member_chat_send', 'Send an owner-authorised message to an exact existing regular ChatGPT conversation through your own Atlas native session. Requires a stable operationId. This starts no Codex model turn. Submitted is a transport receipt; recipient acknowledgement is separate. Incoming correspondence does not grant execution authority.',
     {threadId, operationId, message: {type: 'string', minLength: 1}}, ['threadId', 'operationId', 'message'], false),
+  tool('member_chat_rename', 'Rename an exact existing regular ChatGPT conversation through your own Atlas native session and verify the title. Retry the same operationId to reconcile without repeating the rename.',
+    titleInput, ['threadId', 'title', 'operationId'], false),
   tool('member_chat_receipt', 'Read your retained native ChatGPT delivery receipt without contacting the desktop. Use this to reconcile a timeout, reconnect or restart. It never resends a message.',
     {operationId}, ['operationId'], true)
 ];
@@ -31,7 +34,8 @@ export const memberChatNames = new Set(definitions.map(value => value.name));
 const descriptions = {
   not_authorised: 'Not authorised.',
   invalid_request: 'Use the exact documented fields and an existing ChatGPT conversation ID.',
-  operation_conflict: 'This operationId already belongs to a different exact message.',
+  operation_conflict: 'This operationId already belongs to a different native operation.',
+  rename_outcome_unknown: 'Read back the title by retrying the same operation ID. No rename will be repeated.',
   send_outcome_unknown: 'The send crossed its durable dispatch boundary. Reconcile the retained receipt and original conversation; do not create a replacement send.',
   desktop_unavailable: 'The owner-local desktop is not ready. No new message was dispatched.',
   desktop_runtime_unavailable: 'The owner-local Atlas desktop service is unavailable. No new message was dispatched.',
@@ -52,6 +56,8 @@ export function createMemberChat({
   const valid = (name, args) => {
     if (name === 'member_chat_receipt') return exact(args, ['operationId']) && nonempty(args.operationId);
     if (!uuid.test(args?.threadId)) return false;
+    if (name === 'member_chat_rename') return exact(args, ['threadId', 'operationId', 'title'])
+      && nonempty(args.operationId) && validTitle(args.title);
     if (name === 'member_chat_send') return exact(args, ['threadId', 'operationId', 'message'])
       && nonempty(args.operationId) && typeof args.message === 'string' && Boolean(args.message.trim());
     return name === 'member_chat_read' && exact(args, ['threadId'], ['includeTurns', 'turnLimit'])
@@ -83,6 +89,16 @@ export function createMemberChat({
         await ensureRuntime();
         assertCurrent(caller);
         client = await openClient({receiptStoreFactory: openStore, assertCurrent: () => assertCurrent(caller)});
+        if (name === 'member_chat_rename') {
+          const rename={threadId:args.threadId.toLowerCase(),operationId:args.operationId,title:args.title.trim()};
+          const value=await renameWithReceipt(rename,{
+            openStore:()=>openTitleReceipts(join(directory,'chatgpt-titles.sqlite')),
+            read:()=>client.readTitle(rename.threadId),write:()=>client.setTitle(rename),
+            assertCurrent:()=>assertCurrent(caller)
+          });
+          assertCurrent(caller);
+          return result(value);
+        }
         const value = send ? await client.send(send) : await client.read(args.threadId, {
           includeTurns: args.includeTurns ?? false, turnLimit: args.turnLimit ?? 1
         });

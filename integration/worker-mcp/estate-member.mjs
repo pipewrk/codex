@@ -1,6 +1,7 @@
 import {createWorkerProgress} from './worker-progress.mjs';
 import {createFederatedProjects,estateRepositoryPolicy} from './federated-projects.mjs';
 import {createMemberChat,memberChatNames} from './member-chat.mjs';
+import {createMemberThreadName,memberThreadRename} from './member-thread-name.mjs';
 import {readNativeContext} from './native-context-reader.mjs';
 import {operations} from './operations.mjs';
 // Per-member broker with a separate Unix identity. Inherited listener from
@@ -52,11 +53,13 @@ if(process.argv[2]==='--probe') {
   const runner=process.env.STATE_DIRECTORY?createMemberSessionRunner({issuer,subject,memberName:member.username,directory:process.env.STATE_DIRECTORY,nativePermissionProfile,isCurrent,workerFactory}):null;
   const activity=process.env.STATE_DIRECTORY?createMemberActivity({issuer,subject,memberName:member.username,store:createMemberReceiptStore(process.env.STATE_DIRECTORY),isCurrent:()=>isCurrent()}):null;
   const chat=store?createMemberChat({subject,directory:process.env.STATE_DIRECTORY,isCurrent}):null;
+  const threadName=store?createMemberThreadName({issuer,subject,directory:process.env.STATE_DIRECTORY,isCurrent,store}):null;
   const tools={
-    async listTools(caller){if(caller.runner)return {tools:[]};return {tools:[...(await runtime.listTools(caller)).tools,...(work?(await work.listTools(caller)).tools:[]),...(activity?(await activity.listTools(caller)).tools:[]),...(chat?(await chat.listTools(caller)).tools:[])]}},
+    async listTools(caller){if(caller.runner)return {tools:[]};return {tools:[...(await runtime.listTools(caller)).tools,...(work?(await work.listTools(caller)).tools:[]),...(activity?(await activity.listTools(caller)).tools:[]),...(chat?(await chat.listTools(caller)).tools:[]),...(threadName?(await threadName.listTools(caller)).tools:[])]}},
     async callTool(caller,request){
       if(caller.runner||runnerNativeOps.has(request.name))return runner&&caller.runner&&runnerNativeOps.has(request.name)?runner.callTool(caller,request):{structuredContent:{status:'not_authorised'},content:[{type:'text',text:'Not authorised'}],isError:true};
       if(memberChatNames.has(request.name))return chat?chat.callTool(caller,request):{structuredContent:{status:'native_chat_unavailable'},isError:true};
+      if(request.name===memberThreadRename)return threadName?threadName.callTool(caller,request):{structuredContent:{status:'not_authorised'},isError:true};
       if(memberActivityNames.has(request.name))return activity?activity.callTool(caller,request):{structuredContent:{status:'not_authorised'},isError:true};
       const result=await (work&&['member_projects','member_capabilities','member_project_context','member_commission','member_resume','member_result'].includes(request.name)?work.callTool(caller,request):runtime.callTool(caller,request));
       // Service governance is read under this member's own Unix identity, not

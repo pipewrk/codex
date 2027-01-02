@@ -16,7 +16,7 @@ import {inspectTaskGraph} from './taskgraph-binding.mjs';
 import {usageState} from './usage-state.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hash=v=>createHash('sha256').update(v).digest('hex');
-const accountFingerprint=(account,usage)=>account?.account?.type==='chatgpt'&&typeof account.userId==='string'&&account.userId&&typeof usage?.accountId==='string'&&usage.accountId?hash(JSON.stringify([account.userId,usage.accountId])):null;
+export const accountFingerprint=(account,usage)=>account?.account?.type==='chatgpt'&&typeof account.userId==='string'&&account.userId&&typeof usage?.accountId==='string'&&usage.accountId?hash(JSON.stringify([account.userId,usage.accountId])):null;
 export const validExecutionMode=v=>v==='review'||v==='implement';
 export const nativeExecutionProfiles=Object.freeze([':read-only',':workspace',':danger-full-access']);
 export const defaultNativeExecutionProfile=':workspace';

@@ -203,3 +203,27 @@ test('authenticated MCP ingress forwards only to the caller broker and preserves
     await rm(directory, {recursive: true, force: true});
   }
 });
+
+test('ChatGPT rename is owner-local, verifies the title and retains a separate exact receipt', async t=>{
+ const f=await fixture(t);
+ let title='Initial title', writes=0;
+ const tools=createMemberChat({...f.options,openClient:async({assertCurrent})=>({
+  readTitle:async id=>{assert.equal(id,threadId);assertCurrent();return {title,binding:'owner-native',kind:'chatgpt'}},
+  setTitle:async args=>{assertCurrent();writes++;title=args.title},
+  close:async()=>{}
+ })});
+ const rename={threadId,operationId:'rename-verification',title:' Revised title '};
+ assert.equal((await call(tools,'member_chat_rename',rename,{subject:'foreign'})).structuredContent.status,'not_authorised');
+ assert.equal((await call(tools,'member_chat_rename',rename,{...owner,runner:true})).structuredContent.status,'not_authorised');
+ assert.equal((await call(tools,'member_chat_rename',{...rename,title:'bad\nname'})).structuredContent.status,'invalid_request');
+ assert.equal((await call(tools,'member_chat_rename',{...rename,hostId:'fedora'})).structuredContent.status,'invalid_request');
+ const verified=await call(tools,'member_chat_rename',rename);
+ assert.deepEqual(verified.structuredContent,{status:'verified',kind:'chatgpt',threadId,title:'Revised title',operationId:rename.operationId});
+ title='Owner renamed it again';
+ const replay=await call(tools,'member_chat_rename',rename);
+ assert.equal(replay.structuredContent.duplicate,true);
+ assert.equal(title,'Owner renamed it again');
+ assert.equal(writes,1);
+ assert.equal((await call(tools,'member_chat_rename',{...rename,title:'Changed'})).structuredContent.status,'operation_conflict');
+ assert.equal((await call(tools,'member_chat_receipt',{operationId:rename.operationId})).structuredContent.status,'not_found');
+});

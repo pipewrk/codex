@@ -27,7 +27,7 @@ async function fixture(t, options = {}) {
   const pipePath = join(directory, 'desktop.sock');
   const receiptPath = join(directory, 'state', 'codex-native-chat', 'native-chat.sqlite');
   const calls = [], clients = new Set();
-  let sends = 0;
+  let sends = 0, title = 'Existing regular chat';
   const http = createHttpServer();
   const webSockets = new WebSocketServer({server: http});
   webSockets.on('connection', socket => {
@@ -38,7 +38,9 @@ async function fixture(t, options = {}) {
       const values = {
         initialize: {userAgent: 'native-test/0.178.0', codexHome: options.codexHome ?? join(process.env.HOME, '.codex')},
         'thread/start': {thread: {id: source, ephemeral: options.ephemeral !== false, turns: []}},
-        'thread/unsubscribe': {status: 'unsubscribed'}
+        'thread/unsubscribe': {status: 'unsubscribed'},
+        'account/read': {account: {type: 'chatgpt'}, userId: 'owner-fixture'},
+        'account/rateLimits/read': {accountId: 'workspace-fixture'}
       };
       socket.send(JSON.stringify({id: request.id, result: values[request.method] ?? {}}));
     });
@@ -71,16 +73,22 @@ async function fixture(t, options = {}) {
           continue;
         }
         if (request.method === 'tools/list') {
-          reply(request.id, catalogue);
+          reply(request.id, options.renameEnabled
+            ? {tools: [...catalogue.tools, {name: 'set_thread_title', namespace: 'codex_app'}]} : catalogue);
           continue;
         }
         if (request.params.tool === 'read_thread') {
           options.beforeReadReply?.();
           reply(request.id, response({
-            thread: {id: request.params.arguments.threadId, kind: options.kind ?? 'chatgpt', title: 'Existing regular chat', status: {type: 'idle'}},
+            thread: {id: request.params.arguments.threadId, kind: options.kind ?? 'chatgpt', title, status: {type: 'idle'}},
             // A stale snapshot is deliberately not a recipient receipt.
             turns: [{id: 'older-turn', status: 'completed', items: []}]
           }));
+          continue;
+        }
+        if (request.params.tool === 'set_thread_title') {
+          title=request.params.arguments.title;
+          reply(request.id,response({threadId: request.params.arguments.threadId}));
           continue;
         }
         if (request.params.tool === 'send_message_to_thread') {
@@ -371,4 +379,20 @@ test('authority checks finish before the durable send reservation', async t => {
     assert.ok(authorityChecks > 1);
     assert.equal(f.sends, 1);
   } finally { await client.close(); }
+});
+
+test('native desktop rename targets a regular ChatGPT ID and reads back without starting a turn',async t=>{
+ const f=await fixture(t,{renameEnabled:true});
+ const client=await f.open();
+ try{
+  const before=await client.readTitle(destination);
+  assert.equal(before.kind,'chatgpt');
+  await client.setTitle({threadId:destination,title:'Named chat',operationId:'rename-one'});
+  const after=await client.readTitle(destination);
+  assert.deepEqual(after,{binding:before.binding,title:'Named chat',kind:'chatgpt'});
+  const mutation=f.calls.find(call=>call.params?.tool==='set_thread_title');
+  assert.equal(mutation.params.callId,'chat-title-rename-one');
+  assert.deepEqual(mutation.params.arguments,{threadId:destination,title:'Named chat',source:'chatgpt'});
+  assert.equal(f.calls.some(call=>call.method==='turn/start'),false);
+ }finally{await client.close();}
 });

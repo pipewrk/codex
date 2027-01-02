@@ -22,6 +22,12 @@ test('single ingress exposes host selection, pins remote requests and never move
  assert.equal(requests[0].arguments.hostId,undefined);
  assert.equal((await tools.callTool(caller,{name:'member_result',arguments:{requestId}})).structuredContent.hostId,'fedora');
  assert.equal((await tools.callTool(caller,{name:'member_resume',arguments:{requestId,hostId:'atlas'}})).structuredContent.status,'host_conflict');
+ const rename={requestId,threadId:randomUUID(),operationId:'rename-fixture',title:'Native title'};
+ const renamed=await tools.callTool(caller,{name:'member_thread_rename',arguments:rename});
+ assert.equal(renamed.structuredContent.hostId,'fedora');
+ assert.deepEqual(requests.at(-1),{name:'member_thread_rename',arguments:rename});
+ assert.equal((await tools.callTool(caller,{name:'member_thread_rename',arguments:{...rename,hostId:'atlas'}})).structuredContent.status,'host_conflict');
+
  assert.equal((await tools.callTool(caller,{name:'member_commission',arguments:{requestId:randomUUID(),continueFrom:requestId}})).structuredContent.hostId,'fedora');
  assert.equal((await tools.callTool(caller,{name:'member_result',arguments:{requestId:randomUUID(),hostId:'fedora'}})).structuredContent.status,'host_conflict');
  assert.equal((await tools.callTool(caller,{name:'member_projects',arguments:{hostId:'oci'}})).structuredContent.status,'host_unavailable');
