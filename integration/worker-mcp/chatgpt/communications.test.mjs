@@ -163,3 +163,24 @@ test('disconnected owner route reads rediscover once while sends never replay',a
  assert.equal(f.calls.filter(c=>c.args?.tool==='owner.assistant_send').length,1);
  await f.client.close();
 });
+
+
+test('registration uses only the discovered same-connector operation and never replays a disconnect',async()=>{
+ const input={inbox:'work',chat_id:'exact-chat-id'};
+ const catalogue=connector=>()=>({data:[{name:'codex_apps',tools:{
+  'owner.assistant_route':{name:'owner.assistant_route',_meta:{connector_id:'owner'}},
+  'owner.assistant_register':{name:'owner.assistant_register',_meta:{connector_id:connector}}
+ }}]});
+ const wrong=fixture({catalogue:catalogue('other')});
+ await assert.rejects(wrong.client.assistant_register(input),{code:'communications_connection_unavailable'});
+ assert.equal(wrong.calls.some(c=>c.method==='mcpServer/tool/call'),false);
+ const connected=fixture({catalogue:catalogue('owner'),invoke:()=>{
+  throw new NativeChatError('native_connection_lost','closed');
+ }});
+ await assert.rejects(connected.client.assistant_register(input),{code:'native_connection_lost'});
+ const calls=connected.calls.filter(c=>c.method==='mcpServer/tool/call');
+ assert.equal(connected.connections,1);
+ assert.deepEqual(calls.map(c=>c.args),[{
+  threadId:'empty-1',server:'codex_apps',tool:'owner.assistant_register',arguments:input
+ }]);
+});
