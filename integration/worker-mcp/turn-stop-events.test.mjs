@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdtemp,rm,readdir} from 'node:fs/promises';
+import {setTimeout as delay} from 'node:timers/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createStopTurnReports,stopTurnEvent} from './turn-stop-events.mjs';
@@ -132,6 +133,46 @@ test('two turns retain custody after a lost response and replay in order on rest
   assert.deepEqual(db.prepare('SELECT sequence,event FROM stop_turn_outbox ORDER BY rowid').all().map(r=>[r.sequence,r.event]),
    [[1,null],[2,null]]);
  }finally{db.close()}
+});
+
+test('a quiet owner broker recovers a consumed Stop hint after a lost Events reply',async t=>{
+ const directory=await mkdtemp(join(tmpdir(),'atlas-stop-retry-'));
+ const db=new DatabaseSync(':memory:');
+ const committed=new Map(),publications=[],errors=[];
+ let nativeReads=0;
+ const reports=createStopTurnReports({db,scope,verifyRoute:async()=>true,
+  events:{capabilities,publish:async event=>{
+   publications.push(event);
+   const previous=committed.get(event.id);
+   if(previous){assert.deepEqual(event,previous);return {...stored,duplicate:true};}
+   committed.set(event.id,event);
+   throw Object.assign(Error('lost Events reply'),{status:503});
+  }}});
+ const observer=await createMemberHookObserver({directory,store:{read:async()=>receipt},
+  worker:{result:async()=>{nativeReads++;return fact;}},issuer:scope.issuer,subject:scope.subject,
+  isCurrent:()=>true,turnReports:reports,delays:[0],onError:e=>errors.push(e)});
+ t.after(async()=>{observer.close();db.close();await rm(directory,{recursive:true,force:true})});
+ await observer.track({...receipt,status:'submitting'});
+ const captured=await appendNativeHookHint(directory,{hook_event_name:'Stop',session_id:threadId,turn_id:turnId},{trackedOnly:true});
+ assert.equal(captured.status,'recorded');
+ const found=async(predicate,description)=>{
+  const end=Date.now()+3500;
+  while(Date.now()<end){if(await predicate())return;await delay(10);}
+  assert.fail(description);
+ };
+ await found(async()=>publications.length===1&&await observer.read(requestId)&&
+  !(await readdir(directory)).includes(captured.id+'.json'),'broker did not consume the native hint');
+ const readsAfterStop=nativeReads;
+ const query=db.prepare('SELECT sequence,event FROM stop_turn_outbox');
+ assert.equal(query.get().sequence,null);
+ await found(()=>query.get().sequence===stored.sequence,'quiet broker did not recover pending publication');
+ assert.equal(nativeReads,readsAfterStop);
+ assert.equal(publications.length,2);
+ assert.deepEqual(publications,[publications[0],publications[0]]);
+ assert.equal(publications[0].id,stopTurnEvent(scope,receipt,hint,fact).id);
+ assert.equal(committed.size,1);
+ assert.equal(query.get().event,null);
+ assert.deepEqual(errors,['turn_report_custody_unconfirmed']);
 });
 
 test('tracked Stop and verified terminal recovery share one exact native turn effect',async t=>{

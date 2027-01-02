@@ -9,6 +9,7 @@ import {appendObservedTurn,nativeHookHint} from './native-hook-hint.mjs';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const hex=/^[a-f0-9]{64}$/;
 const terminal=new Set(['completed','failed','interrupted','cancelled']);
+const publicationRetryMs=[1000,2000,4000,8000,16000,30000];
 const json=async path=>JSON.parse(await readFile(path,'utf8'));
 async function privateDir(path){
  await mkdir(path,{mode:0o700,recursive:true});
@@ -29,7 +30,23 @@ export async function createMemberHookObserver({directory,store,worker,issuer,su
  const valid=r=>r?.issuer===issuer&&r.subject===subject&&r.binding?.id==='member-own'&&r.binding.revision==='1'&&uuid.test(r.requestId??'')&&uuid.test(r.threadId??'')&&hex.test(r.workerEvidence?.ownerFingerprint??'')&&hex.test(r.workerEvidence?.projectFingerprint??'');
  let stopped=false,busy=false,dirty=false;
  const authorised=r=>!stopped&&isCurrent()&&valid(r);
- const flushReports=()=>turnReports?.flush(()=>!stopped&&isCurrent()).catch(()=>onError('turn_report_custody_unconfirmed'));
+ let publicationRetry;
+ async function flushReports(attempt=0){
+  if(!turnReports||publicationRetry||stopped||!isCurrent())return;
+  try{await turnReports.flush(()=>!stopped&&isCurrent());}
+  catch(error){
+   onError('turn_report_custody_unconfirmed');
+   const status=error?.status;
+   const transient=status===undefined||status===408||status===429||(status>=500&&status<=599);
+   if(transient&&attempt<publicationRetryMs.length&&!publicationRetry&&!stopped&&isCurrent()){
+    publicationRetry=setTimeout(()=>{
+     publicationRetry=undefined;
+     void flushReports(attempt+1);
+    },publicationRetryMs[attempt]);
+    publicationRetry.unref();
+   }
+  }
+ }
  const remove=async path=>{await unlink(path).catch(e=>{if(e.code!=='ENOENT')throw e})};
  const read=async id=>{
   if(!uuid.test(id??''))return null;
@@ -139,6 +156,6 @@ export async function createMemberHookObserver({directory,store,worker,issuer,su
    return appendObservedTurn(directory,{threadId,turnId,status:turnStatus,boundary:'History'});
   },
   async read(id){return isCurrent()?read(id):null},
-  close(){stopped=true;watcher.close()}
+  close(){stopped=true;clearTimeout(publicationRetry);watcher.close()}
  };
 }

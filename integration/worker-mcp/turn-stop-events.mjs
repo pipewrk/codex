@@ -71,7 +71,9 @@ export function createStopTurnReports({db,scope,events,verifyRoute}){
      if(!row||!await verifyRoute(scope)||!isCurrent())break;
      const receipt=await events.publish(JSON.parse(row.event));
      if(receipt?.state!=='stored'||!Number.isSafeInteger(receipt.sequence)||receipt.sequence<1||
-        typeof receipt.stream!=='string'||!receipt.stream||typeof receipt.duplicate!=='boolean')break;
+        typeof receipt.stream!=='string'||!receipt.stream||typeof receipt.duplicate!=='boolean'){
+      throw Error('Events storage receipt unconfirmed');
+     }
      stored.run(receipt.sequence,row.id,routeKey);
     }
    }finally{draining=false;}

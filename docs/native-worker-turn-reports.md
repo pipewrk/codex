@@ -37,8 +37,13 @@ The event uses source `urn:realtasia:codex:worker-turn` and type
 `sg.realtasia.codex.worker.turn.ended.v1`. The ID hashes the exact issuer,
 subject, infrastructure host, thread and turn. Stop, Interrupt, Completion
 and History therefore share the same effect key. Route changes require
-reconciliation of pending custody. Reconnect or a new native hook wake can
-replay pending publication. The producer runs no periodic history poll.
+reconciliation of pending custody. The broker replays pending publication on
+startup or a new native hook wake. Transient publication failures and
+unconfirmed storage receipts also schedule one retry at a time after 1, 2,
+4, 8, 16 and 30 seconds. The retry reads only the pending outbox and rechecks
+the existing route. A denied route or exhausted retry window leaves custody
+pending. The native observer cancels the timer on close. The producer runs
+no periodic history or usage poll.
 
 ## Paired Communications activation
 
