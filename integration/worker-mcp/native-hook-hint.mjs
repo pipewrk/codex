@@ -3,7 +3,7 @@
 // permission, task transition or provider-neutral ledger event.
 import {createHash,randomUUID} from 'node:crypto';
 import {open,link,unlink,lstat,realpath,readdir} from 'node:fs/promises';
-import {join,isAbsolute,resolve} from 'node:path';
+import {join,isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const types=new Set(['Stop','Interrupt']);
@@ -57,7 +57,9 @@ async function main(){
  const result=await appendNativeHookHint(process.argv[2]??'',JSON.parse(Buffer.concat(chunks).toString('utf8')),{trackedOnly:process.argv.includes('--tracked-only')});
  if(result.status==='capture_full')console.error('codex native hook capture full');
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+// Node resolves symlinks in import.meta.url but retains the original argv path.
+const entryPoint=process.argv[1]&&await realpath(process.argv[1]).catch(()=>null);
+if(entryPoint&&import.meta.url===pathToFileURL(entryPoint).href){
  // Fail open, with no hook decision or payload in stdout/stderr.
  try{await main()}catch{console.error('codex native hook capture unavailable')}
 }

@@ -53,12 +53,36 @@ consumer acknowledgement loss, reconnect, route withdrawal, and a wrong-owner
 delivery before switching the scoped binding. A broker storage receipt and a
 Dot receipt are separate outcomes.
 
-The first live Atlas request completed with the intended visible message and
-the production owner webhook was verified. The trusted Stop declaration was
-visible, but this request produced no Stop hint or observed Stop receipt.
-The installed-binary isolated synthetic-provider smoke did exercise an actual
-Stop hook and independent readback. This source slice preserves that
-distinction. Production hook occurrence and actual paired Dot delivery need
-recorded acceptance before rollout. Delegated session coverage requires
-its own native receipt scope. The quota adapter also requires a proven
-account-scoped native feed before forwarding quota data outside the broker.
+## Atlas capture repair
+
+A retained owner hook pin used the old `/opt/codex/worker-mcp/releases` spelling
+for a release now stored under `/srv/codex/releases`. Node resolves the script
+URL through the symlink but retains the original argument. The old entry-point
+check treated that invocation as an import and exited successfully without
+reading the hook input. Exact-byte tests with the running managed binary
+confirmed that the native command started and completed with the old path.
+Using the canonical path produced the hint and terminal readback. The CLI
+regression covers a directory alias as well as the normal capture checks.
+
+For an existing pin, resolve the old installed script and verify the same
+member, immutable release, directory ownership and existing native trust.
+Back up the member's hook declaration privately. Atomically replace only the
+script path on the exact Stop and Interrupt commands. Read both declarations
+through `hooks/list` and use `config/batchWrite` to update their two trust
+hashes at the current user-config version. Verify both entries are enabled
+and trusted. No daemon or broker restart is needed for fresh managed threads.
+Loaded threads may still have their earlier hook snapshot. Coordinate native
+configuration refresh with their owners at a safe boundary.
+
+To roll back, compare with the known installed declaration before restoring
+the private backup. Use the same native owner to restore and verify the
+original two trust hashes. Keep the pinned release and receipts through the
+repair and rollback. Do not change unrelated declarations.
+
+The fresh production Atlas qualification after repair produced a native Stop
+hint and the broker recorded verified terminal history for the same turn
+836 ms later. The original member result returned only the expected final
+visible sentence. The local hook event is verified. The Events publisher
+credential and paired Communications webhook receipt are separate production
+acceptance. Chris and delegated session coverage still require independent
+owner-scoped qualification.
