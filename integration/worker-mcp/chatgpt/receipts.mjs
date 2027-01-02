@@ -12,7 +12,9 @@ export const defaultReceiptPath = () => process.env.STATE_DIRECTORY
 );
 
 /** Delivery receipts only. No identities, inbox bindings, prompts or tokens. */
-export function openReceiptStore(path = defaultReceiptPath()) {
+const messageFingerprint = ({threadId, prompt}) => createHash('sha256').update(JSON.stringify({threadId, prompt})).digest('hex');
+
+export function openReceiptStore(path = defaultReceiptPath(), {fingerprintOf = messageFingerprint} = {}) {
   mkdirSync(dirname(path), {recursive: true, mode: 0o700});
   if (existsSync(path)) {
     const file = lstatSync(path);
@@ -31,7 +33,6 @@ export function openReceiptStore(path = defaultReceiptPath()) {
       createdAt: row.created_at, updatedAt: row.updated_at
     } : null;
   };
-  const fingerprintOf = ({threadId, prompt}) => createHash('sha256').update(JSON.stringify({threadId, prompt})).digest('hex');
   const lookup = input => {
     const row = db.prepare('SELECT fingerprint FROM native_chat_receipts WHERE operation_id=?').get(input.operationId);
     if (!row) return null;
@@ -61,6 +62,10 @@ export function openReceiptStore(path = defaultReceiptPath()) {
     },
     submitted(operationId, receipt) {
       db.prepare("UPDATE native_chat_receipts SET state='submitted',receipt=?,updated_at=? WHERE operation_id=? AND state='sending'")
+        .run(JSON.stringify(receipt), new Date().toISOString(), operationId);
+    },
+    verified(operationId, receipt) {
+      db.prepare("UPDATE native_chat_receipts SET state='submitted',receipt=?,updated_at=? WHERE operation_id=? AND state IN ('sending','uncertain')")
         .run(JSON.stringify(receipt), new Date().toISOString(), operationId);
     },
     uncertain(operationId) {

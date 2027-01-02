@@ -22,11 +22,8 @@ function usage(value){
  return out;
 }
 
-// Find the latest complete native record for the exact turn, starting at
-// EOF. Partial trailing writes are ignored. Only usage records are parsed;
-// never expose transcript text or count inherited/foreign thread usage.
-export async function readNativeTurnUsage({path,threadId,turnId,ownerFingerprint,home=join(homedir(),'.codex'),signal=AbortSignal.timeout(operations.nativeReadTimeoutMs)}){
- if(typeof path!=='string'||!isAbsolute(path)||!uuid.test(threadId??'')||!uuid.test(turnId??'')||typeof ownerFingerprint!=='string')return null;
+async function withOwnedRollout({path,threadId,ownerFingerprint,home,signal},read){
+ if(typeof path!=='string'||!isAbsolute(path)||!uuid.test(threadId??'')||typeof ownerFingerprint!=='string')return null;
  let file;
  try{
   const actual=await realpath(path);
@@ -51,12 +48,25 @@ export async function readNativeTurnUsage({path,threadId,turnId,ownerFingerprint
    if(end>=0){head.push(chunk.subarray(0,end));break}
    head.push(chunk);offset+=bytesRead;
   }
-  const first=JSON.parse(Buffer.concat(head).toString('utf8'));head=[];
+  const first=JSON.parse(Buffer.concat(head).toString('utf8'));
   const meta=first.payload;
   if(first.type!=='session_meta'||meta?.id!==threadId||!meta.creator_user_id||!meta.creator_account_id||
      createHash('sha256').update(JSON.stringify([meta.creator_user_id,meta.creator_account_id])).digest('hex')!==ownerFingerprint)return null;
+  return await read(file,st.size);
+ }catch{return null}finally{await file?.close().catch(()=>{})}
+}
 
-  let end=st.size,parts=[],complete=false;
+export function verifyNativeRolloutOwner({path,threadId,ownerFingerprint,home=join(homedir(),'.codex'),signal=AbortSignal.timeout(operations.nativeReadTimeoutMs)}){
+ return withOwnedRollout({path,threadId,ownerFingerprint,home,signal},()=>true);
+}
+
+// Find the latest complete native record for the exact turn, starting at
+// EOF. Partial trailing writes are ignored. Only usage records are parsed;
+// never expose transcript text or count inherited/foreign thread usage.
+export async function readNativeTurnUsage({path,threadId,turnId,ownerFingerprint,home=join(homedir(),'.codex'),signal=AbortSignal.timeout(operations.nativeReadTimeoutMs)}){
+ if(!uuid.test(turnId??''))return null;
+ return withOwnedRollout({path,threadId,ownerFingerprint,home,signal},async(file,size)=>{
+  let end=size,parts=[],complete=false;
   // Read backwards in blocks; an incomplete trailing line is not evidence.
   // For a live file, native accounting is a best-effort observation.
   while(end>0){
@@ -90,5 +100,5 @@ export async function readNativeTurnUsage({path,threadId,turnId,ownerFingerprint
    end=begin;
   }
   return null;
- }catch{return null}finally{await file?.close().catch(()=>{})}
+ });
 }

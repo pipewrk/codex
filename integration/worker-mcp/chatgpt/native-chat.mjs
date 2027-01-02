@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {NativeChatError, openControl, discoverDesktop} from './rpc.mjs';
 import {openReceiptStore} from './receipts.mjs';
+import {accountFingerprint} from '../native-worker.mjs';
 
 const requiredId = value => typeof value === 'string' && value.trim() === value && value.length > 0;
 const threadIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -96,7 +97,7 @@ export async function openNativeChat({
       const reply = await desktop.pipe.request('tools/call', {
         arguments: args,
         callerSource: 'codex',
-        callId: 'communications-' + operationId,
+        callId: (tool==='set_thread_title'?'chat-title-':'communications-') + operationId,
         hostId: 'local',
         namespace: 'codex_app',
         threadId: sourceThreadId,
@@ -127,6 +128,23 @@ export async function openNativeChat({
         deliveryVerified: false
       }),
       read,
+      async readTitle(threadId) {
+        if(!desktop.catalogue.tools.some(t=>t.namespace==='codex_app'&&t.name==='set_thread_title')){
+          throw new NativeChatError('native_rename_unavailable','The native desktop does not advertise title updates.');
+        }
+        const identity=async()=>accountFingerprint(await control.request('account/read',{refreshToken:false}),
+          await control.request('account/rateLimits/read',{excludeResetCreditDetails:true}));
+        const binding=await identity();
+        if(!binding)throw new NativeChatError('not_authorised','Native account could not be verified.');
+        const {thread}=await read(threadId);
+        if(await identity()!==binding)throw new NativeChatError('not_authorised','Native account changed.');
+        await assertCurrent();
+        return {binding,title:thread.title??null,kind:'chatgpt'};
+      },
+      async setTitle({threadId,title,operationId}) {
+        await assertCurrent();
+        await dispatch('set_thread_title',{threadId,title,source:'chatgpt'},operationId);
+      },
       async send({threadId, prompt, operationId}) {
         const input = {threadId, prompt, operationId};
         validateSend(input);

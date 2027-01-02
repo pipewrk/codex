@@ -42,6 +42,7 @@ included. The production integration belongs here alongside the owner broker.
 | --- | --- | --- |
 | member_chat_read | Exact threadId; optional includeTurns and turnLimit | Native metadata or requested recent turns |
 | member_chat_send | Exact threadId, message, stable operationId | Durable submission receipt |
+| member_chat_rename | Exact ordinary chat threadId, title, stable operationId | Exact ordinary chat UUID, kind and title verified by native readback |
 | member_chat_receipt | Original operationId | Retained status without a native connection |
 
 These tools use the ingress's existing Atlas route. They expose no remote host
@@ -55,6 +56,69 @@ The destination conversation runs its normal ChatGPT response.
 Submitted records native dispatch acceptance. Recipient acknowledgement is
 separate. Native snapshots can lag. Reconcile the exact message and correlated
 reply before claiming recipient receipt.
+
+## Naming existing conversations and threads
+
+The owner-local desktop advertises `set_thread_title` with explicit
+`source: "chatgpt"`. `member_chat_rename` verifies the existing destination
+as `kind: "chatgpt"`, requires the same native account before and after
+dispatch, and reads the exact title back over the existing desktop pipe.
+
+Use `member_thread_rename` for an exact existing Codex thread. It sends
+`thread/name/set` to the selected host's existing managed App Server and
+verifies the title through `thread/read`. The broker checks the saved native
+rollout's creator against the current native account. An older thread without
+creator metadata can use its exact owner-bound accepted `requestId` as
+additional evidence. For a pinned request, use its original host. Rename
+changes thread metadata while preserving the original thread, project and
+any inbox binding.
+
+Both rename operations use separate owner-private receipt journals. Reuse the
+operation ID with the exact UUID and desired title to reconcile a lost
+response. If the desired title is visible on the exact destination, readback
+can settle a reserved or uncertain receipt. When the outcome remains unknown,
+the call leaves the original write fenced. A verified receipt reports the
+title at verification time. Later user edits can be inspected through
+native readback. The existing `member_chat_receipt` continues to address
+message delivery records.
+
+## Named ordinary ChatGPT creation and inbox enrollment
+
+The installed desktop can create an ordinary chat through its ChatGPT UI.
+Its `tools/list` catalogues for both `default` and `all` expose
+`create_thread` with only Codex project and projectless targets. The
+App Server `thread/start` creates Codex contexts. A composed native
+`member_chat_create` requires a supported ordinary ChatGPT create primitive
+that can confirm the exact owned conversation UUID and safely reconcile an
+ambiguous response. Desktop clicks, browser routing and private write
+endpoints are outside this broker contract.
+
+The proposed command accepts `{title, inbox, operationId}`. The receipt
+binds the original member, native account, title and inbox label before
+dispatch and progresses through the following stages.
+
+1. Create one named ordinary conversation under the member's own native
+   session. Confirm its exact UUID, `kind: "chatgpt"` and title through native
+   readback. Durably record the UUID before starting registration. If the
+   create outcome is unknown, return that outcome and reconcile the same
+   operation through provider support. A title search cannot establish
+   occurrence identity.
+2. Register the recorded UUID as `chat_id` through `assistant_register`
+   on the member's existing Communications connection. Extend the existing
+   connector discovery to bind the exact advertised operation under that
+   same connector. The server keeps one live or pending native registration
+   per owner and destination and returns its canonical `inbox_id`.
+3. Persist the exact `chat_id` and returned `inbox_id` together. Confirm
+   the current canonical route with `assistant_route`, including the same
+   owner, destination and `native_chatgpt` kind. A pending receipt includes
+   the chat UUID and any known subscription ID. Retrying the same operation
+   resumes registration only. A verified active binding completes the
+   receipt and remains pull-only.
+
+Renaming a chat and renaming an inbox label are independent operations.
+Communications `assistant_rename` changes the label on the existing
+subscription. The existing send, claim and completion behavior applies to
+enrolled ordinary chats.
 
 ## Duplicate handling and recovery
 
