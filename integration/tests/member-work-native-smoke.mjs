@@ -225,6 +225,10 @@ try{
     console.log('PASS actual trusted native Stop hook, durable exact-turn hint and verified original result');
     assert.equal((await work.callTool(caller,{name:'member_commission',arguments:args})).structuredContent.turnId,turnId);
     assert.equal(modelRequests,1);
+    // The earlier proof exercises the Events bridge. Later cases retain the
+    // installed receipt-only assembly used for the incumbent Goal contract.
+    hookObserver.close();
+    hookObserver=await createMemberHookObserver({directory:trackedHints,store:createMemberReceiptStore(receipts),worker:createNativeWorker({withRpc:fn=>fn(rpc),readGoalTrace:args=>readNativeGoalTrace({...args,home})}),...caller,isCurrent:()=>true});
     const fingerprint=createHash('sha256').update(JSON.stringify([user,account])).digest('hex');
     const placements=new Map();
     let placementCalls=0;

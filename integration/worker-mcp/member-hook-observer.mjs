@@ -52,7 +52,7 @@ export async function createMemberHookObserver({directory,store,worker,issuer,su
    const previous=await read(id);
    const alreadyObserved=(r.nativeGoal?previous?.completionTurnId&&previous?.turnId===r.turnId:previous?.turnId===hint.turnId)&&terminal.has(previous.turnStatus);
    if(alreadyObserved&&!turnReports){await remove(marker);continue}
-   let verified=false,reported=!turnReports;
+   let verified=false,reported=!turnReports,terminalObserved=alreadyObserved;
    for(const delay of delays){
     if(delay)await sleep(delay);
     if(stopped||!isCurrent())return;
@@ -65,16 +65,18 @@ export async function createMemberHookObserver({directory,store,worker,issuer,su
       // The accepted turn may become known while the native result is read.
       if(!authorised(latest)||JSON.stringify([latest.binding,latest.workerEvidence,latest.projectId,latest.threadId,r.turnId??null,latest.goalBinding??null])!==binding||!r.nativeGoal&&latest.turnId&&latest.turnId!==hint.turnId)throw Error('receipt changed');
      };
-     if(!reported){
-      if(r.status!=='accepted')continue;
+     if(!reported&&r.status==='accepted')try{
       const fact=await worker.result({receipt:r,reportTurnId:hint.turnId,checkAuthority});
-      if(fact?.readback!=='native_history_verified'||!terminal.has(fact.turnStatus))continue;
-      const state=await turnReports.accept({receipt:r,hint,fact,checkAuthority});
-      if(state==='conflict'){onError('turn_report_conflict');break}
-      reported=true;
-      void flushReports();
+      if(fact?.readback==='native_history_verified'&&terminal.has(fact.turnStatus)){
+       const state=await turnReports.accept({receipt:r,hint,fact,checkAuthority});
+       if(state==='conflict')onError('turn_report_conflict');
+       else{reported=true;void flushReports()}
+      }
+     }catch{onError('turn_report_reconciliation_unavailable')}
+     if(terminalObserved){
+      if(reported){await remove(marker);verified=true;break}
+      continue;
      }
-     if(alreadyObserved){await remove(marker);verified=true;break}
      const result=await worker.result({receipt:r,checkAuthority});
      if(result.readback!=='native_history_verified')continue;
      const latest=await store.read(id);
@@ -84,12 +86,13 @@ export async function createMemberHookObserver({directory,store,worker,issuer,su
       // this assignment only when native lineage includes that turn.
       if(result.turnId!==latest.turnId||!result.goalTurnIds?.includes(hint.turnId))continue;
       if(result.assignmentStatus!=='complete'||result.completionTurnId!==hint.turnId){
-       if(result.latestTurnId!==hint.turnId||result.assignmentStatus==='blocked'){verified=true;break}
+       if((result.latestTurnId!==hint.turnId||result.assignmentStatus==='blocked')&&reported){verified=true;break}
        continue; // Goal may still be completing; do not consume its final hint.
       }
      }else if(result.turnId!==hint.turnId||!terminal.has(result.turnStatus))continue;
      await atomic(join(observed,id+'.json'),{schemaVersion:1,requestId:id,threadId:hint.threadId,turnId:r.nativeGoal?result.turnId:hint.turnId,turnStatus:result.turnStatus,readback:'native_history_verified',deliveryStatus:result.turnStatus==='completed'?'needs_review':'failed',...(r.nativeGoal?{completionTurnId:result.completionTurnId,goalStatus:result.goalStatus,assignmentStatus:result.assignmentStatus,goalTelemetry:result.goalTelemetry}:{}),...(result.usageTelemetry?{usageTelemetry:result.usageTelemetry}:{}),boundary:hint.boundary,hintId:hint.id,hookObservedAt:hint.observedAt,verifiedAt:now()});
-     await remove(marker);verified=true;break;
+     terminalObserved=true;
+     if(reported){await remove(marker);verified=true;break}
     }catch{ /* read failure is not evidence of nonexecution */ }
    }
    if(!verified)pending=true;
